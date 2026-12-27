@@ -135,6 +135,9 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     container: nixos/nix:latest
+    env:
+      # Nix asks GitHub for nixpkgs. Without a token, everyone on the same address shares 60 requests an hour.
+      NIX_CONFIG: 'access-tokens = github.com=${{ github.token }}'
     steps:
       - run: git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" /src && cd /src && git fetch --depth 1 origin "$GITHUB_SHA" && git checkout -q "$GITHUB_SHA"
       - run: |
