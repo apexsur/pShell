@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Sets the version everywhere: packaging/bump.sh 26.12.1 (year, month, patch; the patch restarts at 0
-# each month). Then commit, tag v26.12.1 and push the tag to release.
+# each month). README.md says how to release it.
 set -eu
 cd "$(dirname "$0")/.."
 case $1 in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "Give a version such as 26.12.1"; exit 1 ;; esac

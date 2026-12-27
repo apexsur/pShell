@@ -145,8 +145,10 @@ Tests against a pretend modem, fingerprint reader and music player, on Linux:
 `vm/start` opens an Arch Linux ARM test machine in QEMU and `vm/sync` puts your build in it;
 `vm/build.sh` makes its disk.
 
-To release, run `packaging/bump.sh 26.12.4` (the next version), commit, and push the tag
-`v26.12.4`. CI builds every package and publishes them.
+To release, run `packaging/bump.sh 26.12.4` (the next version) and get that into `main`. Then, on
+GitHub, open **Actions > Packages > Run workflow**, tick **Publish the version in Cargo.toml as a new
+release** and run it. CI builds every package, makes the tag `v26.12.4` and publishes them. Pushing
+that tag yourself does the same.
 
 | Folder | Holds |
 | --- | --- |

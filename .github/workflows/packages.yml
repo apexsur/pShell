@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in Cargo.toml as a new release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -145,7 +150,8 @@ jobs:
           nix --extra-experimental-features 'nix-command flakes' shell .#default -c sh $SMOKE
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # For a version tag, or for "Run workflow" on main with the box ticked, which makes the tag.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.publish)
     needs: [tests, deb, rpm, arch, alpine, nix]
     runs-on: ubuntu-latest
     permissions:
@@ -155,12 +161,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { path: dist, merge-multiple: true }
       - run: |
-          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          # Without a tag yet, the release makes it, on the commit that was built.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$tag" = "$GITHUB_REF_NAME"; else set -- --target "$GITHUB_SHA"; fi
           rm -f dist/pshell-*
           # The terminal's own Debian and Fedora packages, of the version that comes with this release.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
           gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
           (cd dist && sha256sum -- * > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "pShellMaterial ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$tag" dist/* "$@" --title "pShellMaterial ${tag#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
