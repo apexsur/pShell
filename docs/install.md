@@ -109,6 +109,19 @@ every step can be skipped.
 **Just trying it?** Skip this step: log out, and pick **pShellMaterial** on your login screen
 instead.
 
+## Updating
+
+Download the two files of the [newest release](https://github.com/apexsur/pShellMaterial/releases/latest)
+and run the command from step 2 again, then restart.
+
+Up to 26.12.5, the terminal was called Poopterm. Arara takes its place, and two systems need a little
+help with that, once:
+
+| System | What to do |
+| --- | --- |
+| postmarketOS, Alpine | Run `sudo apk del poopterm` first. Poopterm stays until Arara is there |
+| Arch, Arch Linux ARM | Answer `y` when pacman asks whether to remove `poopterm` |
+
 ## Going back
 
 Do step 4 the other way round. On postmarketOS:
