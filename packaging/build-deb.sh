@@ -15,13 +15,13 @@ cat >"$root/DEBIAN/control" <<C
 Package: pshellmaterial
 Version: $version
 Architecture: $arch
-Maintainer: Poopware Laboratories <poopware-laboratories@users.noreply.github.com>
+Maintainer: apexsur <apexsur@users.noreply.github.com>
 Section: x11
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Homepage: https://github.com/poopware-laboratories/pShellMaterial
+Homepage: https://github.com/apexsur/pShellMaterial
 Depends: dbus, fonts-inter | fonts-noto-core | fonts-dejavu-core, hicolor-icon-theme
-Recommends: poopterm, network-manager, modemmanager, greetd, fprintd, qt6ct, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
+Recommends: arara | poopterm, network-manager, modemmanager, greetd, fprintd, qt6ct, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
 Suggests: mpv, waydroid, feedbackd, firefox-esr, firefox-esr-mobile-config
 Description: Android-style Material 3 shell for Linux phones and tablets
  Home screen, app drawer, quick settings, recent apps, lock screen, on-screen

@@ -1,11 +1,11 @@
-# Maintainer: Poopware Laboratories <poopware-laboratories@users.noreply.github.com>
+# Maintainer: apexsur <apexsur@users.noreply.github.com>
 # Build and install: makepkg -si
 pkgname=pshellmaterial
 pkgver=26.12.5
 pkgrel=1
 pkgdesc='Android-style Material 3 shell for Linux phones and tablets'
 arch=('x86_64' 'aarch64' 'armv7h')
-url='https://github.com/poopware-laboratories/pShellMaterial'
+url='https://github.com/apexsur/pShellMaterial'
 license=('AGPL-3.0-or-later' 'GPL-3.0-only' 'Apache-2.0' 'CC0-1.0' 'MIT' 'BSD-2-Clause' 'BSD-3-Clause' 'Zlib' 'Unicode-3.0' 'MPL-2.0' 'HPND-sell-variant')
 depends=('dbus' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'ttf-font' 'poopterm')
 makedepends=('cargo')

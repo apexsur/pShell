@@ -25,7 +25,7 @@ rustPlatform.buildRustPackage {
   passthru.providedSessions = [ "pshellmaterial" ];
   meta = {
     description = "Android-style Material 3 shell for Linux phones and tablets";
-    homepage = "https://github.com/poopware-laboratories/pShellMaterial";
+    homepage = "https://github.com/apexsur/pShellMaterial";
     license = with lib.licenses; [ agpl3Plus gpl3Only asl20 cc0 mit bsd2 bsd3 zlib unicode-30 hpndSellVariant ];
     platforms = lib.platforms.linux;
     mainProgram = "pshellmaterial";
