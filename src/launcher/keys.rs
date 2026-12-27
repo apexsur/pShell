@@ -161,11 +161,21 @@ impl Launcher {
     }
 
     pub(super) fn keys_height(&self) -> i32 {
+        if self.pane {
+            return 0; // the desktop has one for all of them
+        }
         4 * self.key_row() + self.px(8.0) + self.nav()
     }
 
+    /// For a field of a window that only takes numbers.
+    pub(super) fn desk_keys_again(&mut self) {
+        self.draw_keys();
+    }
     /// Draws all keys: when it comes up and when they change.
     fn draw_keys(&mut self) {
+        if self.pane {
+            return;
+        }
         let (w, h, row) = (self.w, self.keys_height(), self.key_row());
         let digits = self.keys.digits;
         // A number pad is no wider than a phone.
@@ -477,7 +487,11 @@ impl Launcher {
             }
             self.draw_keys();
         }
-        self.keys.up.go(self.keys_height() as f32, self.keys.up.v);
+        if self.pane {
+            self.keys.up.jump(0.0);
+        } else {
+            self.keys.up.go(self.keys_height() as f32, self.keys.up.v);
+        }
         if to == Typing::Search {
             self.draw_field();
         }
@@ -641,6 +655,7 @@ impl Launcher {
             (Typing::Settings, _) => self.settings_key(k),
             (Typing::Native, _) => self.host_key(k),
             (Typing::Lock, _) => self.lock_key(k),
+            (Typing::App, _) if self.desk.on => self.desk_typed(k),
             (Typing::App, _) => self.actions.push(Action::Type(k)),
             (Typing::Search, Key::Char(c)) => {
                 self.query.push(c);
@@ -667,7 +682,7 @@ impl Launcher {
         }
     }
 
-    fn written(&self, code: u16) -> Option<char> {
+    pub(super) fn written(&self, code: u16) -> Option<char> {
         let (shift, caps) = self.keys.hard;
         let c = char_for(code, shift)?;
         Some(if caps && c.is_ascii_alphabetic() {
@@ -703,14 +718,7 @@ impl Launcher {
             return;
         }
         if self.desk.on && self.window.is_none() && !self.locked() {
-            // Windows keep their keys, and the key with the logo opens the start menu.
-            if code == META {
-                if v == 1 {
-                    self.desk_menu_key();
-                }
-                return;
-            }
-            return self.actions.push(Action::Key(code, v));
+            return self.desk_key(code, v);
         }
         if code == META && v == 1 && !self.locked() {
             return if self.window.is_some() {
@@ -762,6 +770,35 @@ impl Launcher {
                     return self.search();
                 }
                 _ => {}
+            }
+        }
+        if self.front() == Some(super::calculator::ID) && self.shade.open.to == 0.0 {
+            // The keys beside the letters count too.
+            const PAD: [(u16, char); 15] = [
+                (71, '7'),
+                (72, '8'),
+                (73, '9'),
+                (74, '-'),
+                (75, '4'),
+                (76, '5'),
+                (77, '6'),
+                (78, '+'),
+                (79, '1'),
+                (80, '2'),
+                (81, '3'),
+                (82, '0'),
+                (83, '.'),
+                (55, '*'),
+                (98, '/'),
+            ];
+            let pad = PAD.iter().find(|p| p.0 == code).map(|p| p.1);
+            let key = match code {
+                14 => Some(Key::Back),
+                28 | 96 => Some(Key::Enter),
+                _ => pad.or_else(|| self.written(code)).map(Key::Char),
+            };
+            if key.is_some_and(|k| self.calc_typed(k)) {
+                return;
             }
         }
         match (code, self.keys.to) {

@@ -34,6 +34,40 @@ The keys a device has always work, whichever is chosen.
 Screenshots go to **Pictures/Screenshots** (using your configured Pictures folder). Tap the saved
 notification to open that image in Gallery. Capture is available in an unlocked session after leaving setup.
 
+## Desktop mode
+
+**Settings > Desktop and tablet** turns it on, and so does the **Desktop** tile in the quick settings on larger
+screens. Every app gets a window, the shell's own too.
+
+- **Dock:** the ring at its left end opens the start menu. Then come all apps, open windows, the apps you keep there
+  and those that are open. A click with the right button keeps or removes one.
+- **Bars:** one at the top and one at the bottom, or everything at the bottom. The dock can hide behind windows.
+- **Windows:** drag one to a side or a corner to snap it, or to the top to make it as large as the screen. Rest on the
+  large button in its title bar to choose from more layouts. Two windows side by side share the edge between them.
+- **Notifications** are at the left end of the bar, **quick settings** at the right.
+- A finger that rests is the right button.
+
+| Keys | Do |
+| --- | --- |
+| Logo | Start menu; type to search |
+| Logo + arrow | Snap left or right, make larger, make smaller |
+| Alt + Tab, Logo + Tab | Choose a window |
+| Logo + 1 to 9 | The apps in the dock |
+| Logo + D | Show the desktop, and the windows again |
+| Logo + S, A, N | All apps, quick settings, notifications |
+| Logo + E, I, T | Files, Settings, the terminal |
+| Logo + L | Lock |
+| Alt + F4 | Close the window; Ctrl + Q or W does it in the shell's own |
+
+On a tablet without desktop mode, the dock shows the last three apps you used behind a thin line. The same page turns
+that off.
+
+## Other apps' looks
+
+With **Settings > Wallpaper and colour > Colour other apps too** on, GTK 3, GTK 4, libadwaita, Qt and KDE apps take the
+shell's colours. In the Harpia style they also take its shapes. Your own theme files are kept and come back when you
+turn it off. Qt Widgets apps need `qt6ct`.
+
 ## Home widgets
 
 Hold the wallpaper, choose **Widgets**, then select **Clock** or **Calendar Agenda**. Hold a

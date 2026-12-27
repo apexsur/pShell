@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const PANEL: &str = "@settings";
 /// Each page: its name in prefs, symbol, title and what it holds.
-pub const PAGES: [(&str, &str, &str, &str); 16] = [
+pub const PAGES: [(&str, &str, &str, &str); 17] = [
     (
         "Network",
         "wifi",
@@ -30,6 +30,12 @@ pub const PAGES: [(&str, &str, &str, &str); 16] = [
         "Background, accent and style",
     ),
     ("Home", "home", "Home screen", "Grid, dock and search bar"),
+    (
+        "Desktop",
+        "computer",
+        "Desktop and tablet",
+        "Windows, bars and the dock",
+    ),
     ("Icons", "star", "Icons", "Size, shape and icon packs"),
     (
         "StatusBar",
@@ -81,6 +87,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "StatusBar" => {
             "battery percent number pill seconds time clock notch camera cutout punch hole s10 island"
         }
+        "Desktop" => "taskbar mouse pointer laptop monitor start menu recent split",
         "Home" => "labels apps rows columns date glance",
         "Display" => "font scale dark theme sleep timeout animations motion",
         "Colour" => "accent material theme background",
@@ -105,6 +112,7 @@ pub fn page_colour(page: &str, dark: bool) -> u32 {
         "Notifications" => 0xe2574c,
         "Colour" => 0xd65aa6,
         "Home" => 0x5e8e3e,
+        "Desktop" => 0x4f86a8,
         "Icons" => 0x8a63d2,
         "StatusBar" => 0x3d9c94,
         "QuickSettings" => 0x5b74d6,

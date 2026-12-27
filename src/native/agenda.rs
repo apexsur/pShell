@@ -134,8 +134,13 @@ pub fn due(
 }
 
 pub fn now() -> NaiveDateTime {
-    Local::now().naive_local()
+    (*STILL).unwrap_or_else(|| Local::now().naive_local())
 }
+/// The moment every picture for the documentation is taken: noon on a Monday, 1 January.
+static STILL: std::sync::LazyLock<Option<NaiveDateTime>> = std::sync::LazyLock::new(|| {
+    std::env::var_os("PSHELL_STILL")?;
+    NaiveDate::from_ymd_opt(2029, 1, 1)?.and_hms_opt(12, 0, 0)
+});
 
 #[cfg(test)]
 mod tests {

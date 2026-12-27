@@ -1,6 +1,6 @@
 <p align="center"><img src="data/logos/pshell.webp" width="168" alt="pShell's logo: the head of a harpy eagle, folded from steel"></p>
 <h1 align="center">pShell</h1>
-<p align="center">A quiet, solid home for Linux phones and tablets.</p>
+<p align="center">A quiet, solid home for Linux phones, tablets and laptops.</p>
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> ·
   <a href="docs/guide.md">Guide</a> ·
@@ -49,8 +49,14 @@ playback go to YouTube.
 
 ![The home screen and Settings on a tablet](docs/pictures/tablet.webp)
 
-Everything fits larger screens, both ways round. **Desktop mode** (Settings > Display) gives windows, a taskbar and a
-mouse.
+Everything fits larger screens, both ways round, and a tablet's dock keeps the apps you used last.
+
+![Desktop mode: windows over a dark wallpaper, and a light one with everything in one bar and the quick settings open](docs/pictures/desktop.webp)
+
+**Desktop mode** (Settings > Desktop and tablet) makes a laptop, or a tablet with a keyboard, a computer: windows
+that snap side by side, a dock, a start menu, all apps with a search, and notifications and quick settings at the top.
+It works with a mouse, a touchpad, a finger or the [keyboard](docs/guide.md#desktop-mode). GTK, Qt and other Wayland
+apps get matching frames and colours.
 
 ### And the rest
 

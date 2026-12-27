@@ -19,6 +19,15 @@ pub struct System {
     pub torch: Option<bool>,
 }
 
+/// The desktop shows its two parts by themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Side {
+    #[default]
+    Both,
+    Notes,
+    Controls,
+}
+
 /// Something to change about the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
@@ -86,6 +95,7 @@ pub(super) const SCREENSHOT_NOTE: u32 = u32::MAX - 1;
 pub struct Shade {
     screenshot: Option<std::path::PathBuf>,
     pub open: Spring,
+    pub(super) side: Side,
     pub notes: Vec<Note>,
     pub(super) hits: Vec<(Rect, Item)>,
     card: Rect, // in its layer
@@ -116,6 +126,7 @@ impl Shade {
     pub fn new() -> Shade {
         Shade {
             open: Spring::new(0.0, 16.0, 0.002),
+            side: Side::Both,
             notes: vec![],
             screenshot: None,
             hits: vec![],
@@ -170,6 +181,15 @@ impl Launcher {
     /// Where its layer is when it is open.
     pub(super) fn shade_at(&self) -> Rect {
         let (w, st) = (self.px(400.0), self.d.status);
+        if self.desk.on {
+            // Below the end of the bar that opened it, or above it.
+            let m = self.px(8.0);
+            let w = w.min(self.w - 2 * m);
+            let left = self.shade.side == Side::Notes && !self.desk_low();
+            let x = if left { m } else { self.w - w - m };
+            let h = self.h - self.desk_top() - self.taskbar() - 2 * m;
+            return Rect::new(x, self.desk_top() + m, w, h);
+        }
         if self.shade_wide() && self.shade_low() {
             // Controls and notifications beside each other.
             let w = (self.w - self.px(20.0)).min(self.px(760.0));
@@ -191,6 +211,9 @@ impl Launcher {
     }
     /// Too low for everything below each other: a phone on its side.
     fn shade_low(&self) -> bool {
+        if self.desk.on {
+            return false;
+        }
         self.h < self.px(480.0) && self.w > self.px(560.0)
     }
 
@@ -316,6 +339,8 @@ impl Launcher {
             ),
         ]
         .into_iter()
+        // Windows make no sense on a phone, unless a big screen is plugged in.
+        .filter(|t| t.0 != "desktop" || self.desk.on || self.w.min(self.h) >= self.px(480.0))
         .filter(|t| wanted(t.0) && (!matches!(t.0, "torch" | "rotate" | "night") || t.4.is_some()))
         .map(|(_, i, n, g, on, d)| (i, n, g, on, d))
         .collect()
@@ -377,14 +402,26 @@ impl Launcher {
             .tiles()
             .into_iter()
             .partition(|t| matches!(t.0, Item::Wifi | Item::Bluetooth));
+        let side = if self.desk.on {
+            self.shade.side
+        } else {
+            Side::Both
+        };
+        let (notes, switches) = (side != Side::Controls, side != Side::Notes);
+        let (pair, small) = if switches {
+            (pair, small)
+        } else {
+            (vec![], vec![])
+        };
         let sliders: Vec<(Item, f32)> = [
             (Item::Light, self.system.brightness),
             (Item::Sound, self.system.volume),
         ]
         .into_iter()
         .filter_map(|(i, v)| Some((i, v?)))
+        .filter(|_| switches)
         .collect();
-        let media = self.pop.media.is_some();
+        let media = self.pop.media.is_some() && switches;
         let upper = media || !sliders.is_empty();
         // With nothing playing the two large tiles are where that would be.
         let below = !pair.is_empty() && (media || sliders.is_empty());
@@ -401,14 +438,19 @@ impl Launcher {
             controls += px(6.0) + rows * px(SMALL);
         }
         let (note, foot) = (px(NOTE), px(26.0));
-        let head = px(HEAD) + px(6.0);
+        let head = if switches { px(HEAD) + px(6.0) } else { 0 };
+        let title = if notes { px(48.0) } else { 0 };
         let above = if beside {
             top + head
         } else {
             top + head + controls
-        } + px(48.0);
+        } + title;
         let room = ((at.h - above - foot) / (note + px(8.0))).max(0) as usize;
-        let shown = self.shade.notes.len().min(room);
+        let shown = if notes {
+            self.shade.notes.len().min(room)
+        } else {
+            0
+        };
         let h = (above + shown as i32 * (note + px(8.0)))
             .max(if beside { top + controls } else { 0 })
             .min(at.h - foot)
@@ -433,7 +475,9 @@ impl Launcher {
 
         let mut hits = vec![];
         let mut y = top;
-        self.shade_head(&mut s, y, right, &mut hits);
+        if switches {
+            self.shade_head(&mut s, y, right, &mut hits);
+        }
         if !beside {
             y += head;
         }
@@ -488,8 +532,10 @@ impl Launcher {
         if beside {
             y = top + head;
         }
-        self.shade_title(&mut s, y, right, shown, &mut hits);
-        y += px(48.0);
+        if notes {
+            self.shade_title(&mut s, y, right, shown, &mut hits);
+        }
+        y += title;
         for i in 0..shown {
             let r = Rect::new(right.x, y, right.w, note);
             self.shade_note(&mut s, r, i);
@@ -878,6 +924,9 @@ impl Launcher {
 
     /// A new notification, or a new text for one that is there.
     pub fn note(&mut self, n: Note) {
+        if self.pane {
+            return self.passed.push(pane::Pass::Note(n));
+        }
         // Other programs' names are kept, so that Settings can offer to silence them.
         if !n.app.is_empty()
             && !matches!(n.from.as_str(), "prefs" | "clock" | "call" | "screenshot")
@@ -1018,12 +1067,20 @@ impl Launcher {
         self.shade.from = self.shade.open.x - y / self.shade_travel();
         self.actions.push(Action::Change(Change::Refresh));
     }
+    /// Where its card is while it is open.
+    fn shade_seen(&self) -> Rect {
+        let mut at = self.shade_at();
+        if self.desk.on && self.desk_low() {
+            at.y += at.h - self.shade.card.h;
+        }
+        at
+    }
     fn shade_travel(&self) -> f32 {
         (self.shade.card.h.max(1) + self.shade_at().y) as f32
     }
 
     pub(super) fn shade_touch(&mut self, what: Touch, x: f32, y: f32, t: f64) {
-        let at = self.shade_at();
+        let at = self.shade_seen();
         let (lx, ly) = (x - at.x as f32, y - at.y as f32);
         match what {
             Touch::Down => {
@@ -1504,9 +1561,25 @@ impl Launcher {
 
     pub(super) fn shade_put(&self) -> Option<Put> {
         let (at, c) = (self.shade_at(), self.shade.card);
+        let on = Rect::new(0, 0, self.w, self.h);
+        if self.desk.on {
+            if self.shade.open.x <= 0.0 {
+                return None;
+            }
+            // Out from under the bar it belongs to.
+            let gone = (1.0 - self.shade.open.x.clamp(0.0, 1.0)) * c.h as f32;
+            let from = Rect::new(0, 0, at.w, c.h);
+            let edge = Rect::new(0, self.desk_top(), self.w, self.dock_y() - self.desk_top());
+            let y = if self.desk_low() {
+                at.y + at.h - c.h + gone as i32
+            } else {
+                at.y - gone as i32
+            };
+            return super::moves::seen(Id::Shade, from, at.x, y, edge.clip(&on));
+        }
         let y = (at.y as f32 - (1.0 - self.shade.open.x.clamp(0.0, 1.0)) * self.shade_travel())
             .round() as i32;
-        let to = Rect::new(at.x, y, at.w, c.h).clip(&Rect::new(0, 0, self.w, self.h));
+        let to = Rect::new(at.x, y, at.w, c.h).clip(&on);
         (self.shade.open.x > 0.0 && !to.empty()).then_some(Put {
             id: Id::Shade,
             from: Rect::new(0, to.y - y, to.w, to.h),

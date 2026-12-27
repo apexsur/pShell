@@ -491,9 +491,10 @@ impl Launcher {
         if asking {
             self.draw_pad(&mut s);
         } else {
+            let by_key = self.way() == nav::Way::Key;
             let l = self.text.line(
                 if self.lock.hint.is_empty() {
-                    if self.way() == nav::Way::Key {
+                    if by_key {
                         "Press home to open"
                     } else {
                         "Swipe up to open"

@@ -158,11 +158,9 @@ pShell is early. Before you put it on the only phone you have:
 - **No X11 apps.** Wayland apps work: GTK, Qt, Firefox, and Android apps through Waydroid.
 - **Apps it didn't start don't show.** Open apps from its home screen or drawer.
 - **No picture messages** (MMS), and no mobile data settings.
-- **Desktop mode is new** (Settings > Display > Desktop mode, or `pshell --desktop`). Other apps
-  get framed windows you can move, resize, maximise and minimise, with a taskbar, a start menu and a mouse.
-  The shell's own apps (Settings, Files, Gallery and the rest) still open full-screen over it, with the logo
-  key to go back, and there are no snapping, virtual desktops, shortcuts for windows or a notification panel
-  yet. Mouse support in the shell's own apps is a pointer acting as a finger.
+- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has no virtual desktops, one
+  screen at a time, and no picture under the pointer while something is dragged from one app to another. Apps that
+  don't know fractional scaling are drawn larger and made smaller, which is a little softer.
 - **English only**, and real keyboards use the American layout. The touch keyboard has QWERTY, QWERTZ
   and AZERTY.
 - **It draws with the processor, not the graphics chip.** That keeps it working anywhere, but blur and

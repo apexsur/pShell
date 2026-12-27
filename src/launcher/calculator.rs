@@ -279,6 +279,33 @@ impl Launcher {
         }
         self.drew(Id::App, r);
     }
+    /// A key of a keyboard. False when it means nothing here.
+    pub(super) fn calc_typed(&mut self, k: Key) -> bool {
+        let digit;
+        let key = match k {
+            Key::Back => "⌫",
+            Key::Enter | Key::Char('=') => "=",
+            Key::Char(c) => match c {
+                '0'..='9' => {
+                    digit = c.to_string();
+                    &digit
+                }
+                '.' | ',' => ".",
+                '+' => "+",
+                '-' => "−",
+                '*' | 'x' => "×",
+                '/' | ':' => "÷",
+                '%' => "%",
+                '(' | ')' => "( )",
+                'c' => "C",
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.calc.press(key);
+        self.calc_readout();
+        true
+    }
     pub(super) fn calc_touch(&mut self, what: Touch, id: i32, x: f32, y: f32) {
         if what == Touch::Down
             && self.calc.held.is_none()

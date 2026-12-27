@@ -187,6 +187,10 @@ impl Inputs {
         }
     }
 
+    /// Whether there is a keyboard with letters.
+    pub fn keyboard(&self) -> bool {
+        self.all.iter().any(|d| d.keyboard)
+    }
     /// Whether the device has a home button.
     pub fn home_button(&self) -> bool {
         self.all.iter().any(|d| d.home)

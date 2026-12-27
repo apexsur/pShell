@@ -125,7 +125,7 @@ mod setup;
 pub mod storage;
 
 #[cfg(test)]
-pub const PREFS: [&str; 18] = prefs::PAGES;
+pub const PREFS: [&str; 19] = prefs::PAGES;
 
 /// The app with this id, if it is one of ours.
 pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {

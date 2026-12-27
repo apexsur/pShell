@@ -41,9 +41,9 @@ fn defaults() -> Map<String, Value> {
         "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockNotes": true,
         "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
-        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "turned": 0, "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
+        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
         "termSize": 13.0, "termKeys": true, "termColors": true, "termAuto": false,
-        "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock"]
+        "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock","desktop"]
     });
     let mut all = v.as_object().cloned().unwrap_or_default();
     all.extend(more.as_object().cloned().unwrap_or_default());

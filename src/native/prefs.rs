@@ -164,12 +164,6 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Blur",
                     "Behind the app list. Off is faster on older devices",
                 ),
-                Switch(
-                    "desktop",
-                    "computer",
-                    "Desktop mode",
-                    "Windows, a taskbar and a mouse, for big screens",
-                ),
                 Head("Night light"),
                 Switch(
                     "nightLight",
@@ -283,6 +277,39 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Switch("showGlance", "event", "Time and date", ""),
                 Switch("showSearch", "search", "Search bar", ""),
                 Say("Hold an app to move it. Drop one app on another to make a folder."),
+            ],
+        ),
+        "Desktop" => (
+            "Desktop and tablet",
+            &[
+                Switch(
+                    "desktop",
+                    "computer",
+                    "Desktop mode",
+                    "Windows, a dock and a mouse, for laptops, big screens and tablets with a keyboard",
+                ),
+                Head("Desktop"),
+                Pick(
+                    "deskLayout",
+                    "Bars",
+                    &[("top", "Top and bottom"), ("bottom", "Only at the bottom")],
+                ),
+                Switch(
+                    "dockHides",
+                    "visibility_off",
+                    "Hide the dock behind windows",
+                    "It comes back when the pointer is at the lower edge",
+                ),
+                Head("Tablet"),
+                Switch(
+                    "dockRecent",
+                    "schedule",
+                    "Recent apps in the dock",
+                    "Where the home screen has room for them",
+                ),
+                Say(
+                    "A click with the right button on the desktop, on the dock or on a title bar has more.",
+                ),
             ],
         ),
         "StatusBar" => (
@@ -654,12 +681,13 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 18] = [
+pub const PAGES: [&str; 19] = [
     "Network",
     "Display",
     "Notifications",
     "Colour",
     "Home",
+    "Desktop",
     "Icons",
     "StatusBar",
     "QuickSettings",

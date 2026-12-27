@@ -39,6 +39,9 @@ struct Picture {
     solid: framebuffer::Handle,
 }
 
+/// How large the picture of a pointer is: every display that has a plane for one can show this.
+const MARK: i32 = 64;
+
 pub struct Screen {
     card: Card,
     pub w: i32,
@@ -57,9 +60,11 @@ pub struct Screen {
     layered: bool,
     pictures: [Option<Picture>; LAYERS],
     whole: Vec<Picture>,
-    /// A mark for a pointer on the cursor plane: its pictures when up and pressed, which one is shown,
-    /// and whether the hardware took it. Phones' touchscreens need none.
-    mark: Option<([DumbBuffer; 2], Option<bool>)>,
+    /// The pointer on the cursor plane: two pictures by turns, the number of the one that is shown, and which
+    /// point of it points. Phones' touchscreens need none.
+    mark: Option<([DumbBuffer; 2], Option<u64>, (i32, i32))>,
+    /// Where it was put last.
+    marked: Option<(i32, i32)>,
     no_mark: bool,
     /// How the picture lies on the panel.
     pub turn: Turn,
@@ -273,6 +278,7 @@ impl Screen {
             card,
             pictures: Default::default(),
             mark: None,
+            marked: None,
             no_mark: driver == "tegra",
             whole: vec![],
             turn: Turn {
@@ -394,74 +400,104 @@ impl Screen {
         }
     }
 
+    /// Shows where a mouse points when it acts as a finger: a ring, filled while pressed.
+    pub fn pointer(&mut self, x: f32, y: f32, down: bool) {
+        // Far from the numbers that the desktop uses.
+        self.point(x as i32, y as i32, u64::MAX - down as u64, || {
+            let mut s = Surface::new(MARK, MARK);
+            let c = MARK / 2;
+            let mut ring =
+                |r: i32, rgb: u32| s.round(Rect::new(c - r, c - r, 2 * r, 2 * r), r as f32, rgb);
+            if down {
+                ring(17, 0x5000_0000);
+                ring(15, 0xb0ff_ffff);
+            } else {
+                ring(11, 0xa000_0000);
+                ring(9, 0xffff_ffff);
+                ring(6, 0xa000_0000);
+                ring(5, 0);
+            }
+            (s, (c, c))
+        });
+    }
+
+    /// Shows a picture where a mouse points, on the cursor plane, which needs no layer of the shell's own and no
+    /// redrawing. `key` is another number for each picture, `draw` makes it and says which point of it points.
+    /// False when the display has no such plane.
     // The old cursor calls leave the cursor plane out of every atomic commit, which is what is wanted.
     #[allow(deprecated)]
-    /// Shows where a mouse points: a ring, filled while pressed. On the cursor plane, which needs no
-    /// layer of the shell's own and no redrawing.
-    pub fn pointer(&mut self, x: f32, y: f32, down: bool) {
-        const SIZE: i32 = 64;
+    pub fn point(
+        &mut self,
+        x: i32,
+        y: i32,
+        key: u64,
+        draw: impl FnOnce() -> (Surface, (i32, i32)),
+    ) -> bool {
         if self.no_mark {
-            return;
+            return false;
         }
-        if self.mark.is_none() {
-            let make = |pressed: bool| -> io::Result<DumbBuffer> {
-                let mut b = self.card.create_dumb_buffer(
-                    (SIZE as u32, SIZE as u32),
-                    DrmFourcc::Argb8888,
-                    32,
-                )?;
-                let mut s = Surface::new(SIZE, SIZE);
-                let c = SIZE / 2;
-                let ring = |s: &mut Surface, r: i32, rgb: u32| {
-                    s.round(Rect::new(c - r, c - r, 2 * r, 2 * r), r as f32, rgb)
-                };
-                if pressed {
-                    ring(&mut s, 17, 0x5000_0000);
-                    ring(&mut s, 15, 0xb0ff_ffff);
-                } else {
-                    ring(&mut s, 11, 0xa000_0000);
-                    ring(&mut s, 9, 0xffff_ffff);
-                    ring(&mut s, 6, 0xa000_0000);
-                    ring(&mut s, 5, 0);
-                }
-                let pitch = b.pitch() as usize;
-                let mut map = self.card.map_dumb_buffer(&mut b)?;
-                for y in 0..SIZE as usize {
-                    for x in 0..SIZE as usize {
-                        let p = s.px[y * SIZE as usize + x].to_le_bytes();
-                        map[y * pitch + x * 4..][..4].copy_from_slice(&p);
-                    }
-                }
-                drop(map);
-                Ok(b)
-            };
-            match make(false).and_then(|a| Ok([a, make(true)?])) {
-                Ok(m) => self.mark = Some((m, None)),
-                Err(_) => {
-                    self.no_mark = true;
-                    return;
-                }
-            }
-        }
-        let crtc = self.crtc;
-        let Some((pics, shown)) = &mut self.mark else {
-            return;
-        };
-        if *shown != Some(down) {
-            let half = SIZE / 2;
-            if self
+        if self.mark.as_ref().is_none_or(|m| m.1 != Some(key)) && self.draw_mark(key, draw).is_err()
+        {
+            self.no_mark = true;
+            let _ = self
                 .card
-                .set_cursor2(crtc, Some(&pics[down as usize]), (half, half))
-                .is_err()
-            {
-                self.no_mark = true;
-                return;
-            }
-            *shown = Some(down);
+                .set_cursor2(self.crtc, None::<&DumbBuffer>, (0, 0));
+            return false;
         }
-        let _ = self
-            .card
-            .move_cursor(crtc, (x as i32 - SIZE / 2, y as i32 - SIZE / 2));
+        let hot = self.mark.as_ref().map_or((0, 0), |m| m.2);
+        if self.marked != Some((x, y)) {
+            self.marked = Some((x, y));
+            let _ = (self.card).move_cursor(self.crtc, (x - hot.0, y - hot.1));
+        }
+        true
+    }
+    /// No pointer: a finger was used last.
+    pub fn no_pointer(&mut self) {
+        if self.mark.as_ref().is_some_and(|m| m.1 != Some(0)) {
+            self.point(0, 0, 0, || (Surface::new(MARK, MARK), (0, 0)));
+        }
+    }
+    #[allow(deprecated)]
+    fn draw_mark(
+        &mut self,
+        key: u64,
+        draw: impl FnOnce() -> (Surface, (i32, i32)),
+    ) -> io::Result<()> {
+        if self.mark.is_none() {
+            let size = (MARK as u32, MARK as u32);
+            let make = || self.card.create_dumb_buffer(size, DrmFourcc::Argb8888, 32);
+            self.mark = Some(([make()?, make()?], None, (0, 0)));
+        }
+        let Some((pics, shown, at)) = &mut self.mark else {
+            return Ok(());
+        };
+        let (mut s, mut hot) = draw();
+        let most = s.w.max(s.h);
+        if most > MARK {
+            // No display has to show larger ones.
+            let small = |v: i32| v * MARK / most;
+            s = s.resized(small(s.w).max(1), small(s.h).max(1));
+            hot = (small(hot.0), small(hot.1));
+        }
+        // The one that isn't on the screen gets the new picture.
+        pics.swap(0, 1);
+        let b = &mut pics[0];
+        let pitch = b.pitch() as usize;
+        let mut map = self.card.map_dumb_buffer(b)?;
+        for y in 0..MARK as usize {
+            map[y * pitch..][..MARK as usize * 4].fill(0);
+        }
+        super::turn::turned(&s, s.bounds(), self.turn, |x, y, row| {
+            let line = &mut map[y as usize * pitch + x as usize * 4..];
+            for (o, p) in line.chunks_exact_mut(4).zip(row) {
+                o.copy_from_slice(&p.to_le_bytes());
+            }
+        });
+        drop(map);
+        let p = (self.turn).inside(Rect::new(hot.0, hot.1, 1, 1), s.w, s.h);
+        self.card.set_cursor2(self.crtc, Some(&*b), (p.x, p.y))?;
+        (*shown, *at, self.marked) = (Some(key), (p.x, p.y), None);
+        Ok(())
     }
 
     fn picture(&self, w: i32, h: i32, only_solid: bool) -> Result<Picture, String> {

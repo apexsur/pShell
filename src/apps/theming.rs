@@ -4,8 +4,9 @@
 //! Existing files are never replaced outright: ours are separate files that one line pulls in, and what we must
 //! edit is backed up the first time.
 
-use crate::draw::theme::{colour, hue};
+use crate::draw::theme::{Theme, colour, hue};
 use crate::native::storage::xdg;
+use pshell_kit::pen::mix;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ const OLD: &str = "pshellmaterial";
 type Scheme = HashMap<&'static str, u32>;
 
 /// Role, palette, light tone, dark tone. Palettes: primary, secondary, tertiary, error, neutral, neutral variant.
-const ROLES: [(&str, usize, f64, f64); 32] = [
+const ROLES: [(&str, usize, f64, f64); 36] = [
     ("primary", 0, 40., 80.),
     ("onPrimary", 0, 100., 20.),
     ("primaryContainer", 0, 90., 30.),
@@ -50,9 +51,18 @@ const ROLES: [(&str, usize, f64, f64); 32] = [
     ("inverseSurface", 4, 20., 90.),
     ("inverseOnSurface", 4, 95., 20.),
     ("shadow", 4, 0., 0.),
+    // Only Harpia has these apart: bright metal where the light hits it and at its far end, a card, and
+    // the light on an upper edge.
+    ("primaryLit", 0, 40., 80.),
+    ("primaryDeep", 0, 40., 80.),
+    ("plate", 4, 92., 17.),
+    ("edge", 5, 80., 30.),
 ];
 
 fn scheme(seed: u32, dark: bool, style: &str) -> Scheme {
+    if style == "harpia" {
+        return harpia(dark);
+    }
     let h = hue(seed);
     let p: [(f64, f64); 5] = match style {
         "vibrant" => [(0., 200.), (15., 24.), (30., 32.), (0., 10.), (0., 12.)],
@@ -77,6 +87,67 @@ fn scheme(seed: u32, dark: bool, style: &str) -> Scheme {
             )
         })
         .collect()
+}
+/// The shell's own colours for its look of steel. Those come from no wallpaper, so the ones above would not match.
+fn harpia(dark: bool) -> Scheme {
+    let (t, other) = (
+        Theme::new(0, dark, "harpia"),
+        Theme::new(0, !dark, "harpia"),
+    );
+    let (white, black) = (0xff_ffff, 0);
+    let mut s = scheme(0, dark, "neutral"); // for the red of a mistake
+    s.extend([
+        ("primary", t.primary),
+        ("onPrimary", t.on_primary),
+        ("primaryContainer", t.primary_container),
+        ("onPrimaryContainer", t.on_primary_container),
+        ("inversePrimary", other.primary),
+        ("secondary", t.text_dim),
+        ("onSecondary", t.surface),
+        ("secondaryContainer", t.secondary_container),
+        ("onSecondaryContainer", t.on_secondary_container),
+        ("tertiary", t.tertiary),
+        ("onTertiary", t.surface),
+        ("tertiaryContainer", t.tertiary_container),
+        ("onTertiaryContainer", t.text),
+        ("surface", t.surface),
+        ("surfaceDim", mix(t.surface, black, 0.12)),
+        (
+            "surfaceBright",
+            if dark { t.container_highest } else { white },
+        ),
+        (
+            "surfaceContainerLowest",
+            if dark {
+                mix(t.surface, black, 0.3)
+            } else {
+                white
+            },
+        ),
+        ("surfaceContainerLow", mix(t.surface, t.container, 0.5)),
+        ("surfaceContainer", t.container),
+        ("surfaceContainerHigh", t.container_high),
+        ("surfaceContainerHighest", t.container_highest),
+        ("onSurface", t.text),
+        ("onSurfaceVariant", t.text_dim),
+        // Other apps write with it, so it has to be readable, unlike the shell's thin lines.
+        ("outline", mix(t.text_dim, t.surface, 0.3)),
+        ("outlineVariant", t.outline),
+        ("inverseSurface", other.surface),
+        ("inverseOnSurface", other.text),
+        ("primaryLit", t.lit[0]),
+        ("primaryDeep", t.lit[2]),
+        ("plate", t.plate),
+        (
+            "edge",
+            if dark {
+                mix(t.container_highest, white, 0.10)
+            } else {
+                mix(t.outline, white, 0.5)
+            },
+        ),
+    ]);
+    s
 }
 fn hex(c: u32) -> String {
     format!("#{c:06x}")
@@ -405,7 +476,9 @@ pub fn env() -> Vec<(&'static str, String)> {
     ]
 }
 
-fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool) -> io::Result<()> {
+fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::Result<()> {
+    // What Harpia changes comes after the rest.
+    let more = |css: &'static str| if steel { css } else { "" };
     let name = format!("{ID}-{}", if dark { "dark" } else { "light" });
     let base = if dark {
         "gtk-contained-dark.css"
@@ -413,9 +486,10 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool) -> io::Result<()> {
         "gtk-contained.css"
     };
     let gtk3 = format!(
-        "@import url(\"resource:///org/gtk/libgtk/theme/Adwaita/{base}\");\n{}\n{}",
+        "@import url(\"resource:///org/gtk/libgtk/theme/Adwaita/{base}\");\n{}\n{}{}",
         defines(s),
-        include_str!("../../data/theming/gtk3.css")
+        include_str!("../../data/theming/gtk3.css"),
+        more(include_str!("../../data/theming/harpia-gtk3.css"))
     );
     put(
         &data.join("themes").join(&name).join("gtk-3.0/gtk.css"),
@@ -432,9 +506,10 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool) -> io::Result<()> {
     put(
         &c.join("gtk-4.0").join(format!("{ID}.css")),
         &format!(
-            "{}\n{}",
+            "{}\n{}{}",
             defines(s),
-            include_str!("../../data/theming/gtk4.css")
+            include_str!("../../data/theming/gtk4.css"),
+            more(include_str!("../../data/theming/harpia-gtk4.css"))
         ),
     )?;
     for v in ["gtk-3.0", "gtk-4.0"] {
@@ -462,8 +537,12 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool) -> io::Result<()> {
                 hex(s["onPrimary"])
             ),
         )?;
-        let mut qss =
-            include_str!("../../data/theming/qt.qss").replace("{check}", &tick.to_string_lossy());
+        let mut qss = format!(
+            "{}{}",
+            include_str!("../../data/theming/qt.qss"),
+            more(include_str!("../../data/theming/harpia-qt.qss"))
+        )
+        .replace("{check}", &tick.to_string_lossy());
         for (r, ..) in ROLES {
             qss = qss.replace(&format!("{{{r}}}"), &hex(s[r]));
         }
@@ -530,7 +609,7 @@ fn remove_all(c: &Path, data: &Path, id: &str) {
     }
 }
 
-type Wish = (bool, u32, bool, String);
+type Wish = (bool, u32, bool, String, bool);
 
 /// Brings other apps in line with the settings, on a thread of its own. Only the latest wish counts.
 pub fn follow(cfg: &crate::config::Config) {
@@ -540,6 +619,7 @@ pub fn follow(cfg: &crate::config::Config) {
         cfg.seed(),
         cfg.on("dark"),
         cfg.str("style").to_owned(),
+        cfg.on("desktop"),
     );
     let mut w = WISH.lock().unwrap_or_else(|e| e.into_inner());
     if w.0.as_ref() == Some(&new) {
@@ -560,17 +640,18 @@ pub fn follow(cfg: &crate::config::Config) {
                 }
                 w.0.clone()
             };
-            if let Some((on, seed, dark, style)) = &next {
-                apply(*on, *seed, *dark, style);
+            if let Some((on, seed, dark, style, desktop)) = &next {
+                apply(*on, *seed, *dark, style, *desktop);
             }
             done = next;
         }
     });
 }
+const BUTTONS: [&str; 2] = ["org.gnome.desktop.wm.preferences", "button-layout"];
 fn there(c: &Path, id: &str) -> bool {
     c.join("gtk-4.0").join(format!("{id}.css")).exists()
 }
-fn apply(on: bool, seed: u32, dark: bool, style: &str) {
+fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool) {
     let (c, data) = (
         xdg("XDG_CONFIG_HOME", ".config"),
         xdg("XDG_DATA_HOME", ".local/share"),
@@ -583,7 +664,13 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str) {
         gsettings(&["reset", schema, "color-scheme"]);
     }
     if on {
-        if let Err(e) = write_all(&c, &data, &scheme(seed, dark, style), dark) {
+        if let Err(e) = write_all(
+            &c,
+            &data,
+            &scheme(seed, dark, style),
+            dark,
+            style == "harpia",
+        ) {
             eprintln!("colours for other apps: {e}");
         }
         gsettings(&[
@@ -598,10 +685,18 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str) {
             "color-scheme",
             if dark { "prefer-dark" } else { "default" },
         ]);
+        // Apps with title bars of their own have the buttons where the shell's windows have them.
+        let layout = if desktop {
+            "icon:maximize,minimize,close"
+        } else {
+            "icon:close"
+        };
+        gsettings(&["set", BUTTONS[0], BUTTONS[1], layout]);
     } else if there(&c, ID) {
         remove_all(&c, &data, ID);
         gsettings(&["reset", schema, "gtk-theme"]);
         gsettings(&["reset", schema, "color-scheme"]);
+        gsettings(&["reset", BUTTONS[0], BUTTONS[1]]);
     }
 }
 
@@ -630,8 +725,29 @@ mod tests {
         let (c, data) = (d.join("config"), d.join("data"));
         std::fs::create_dir_all(c.join("gtk-3.0")).unwrap();
         std::fs::write(c.join("gtk-3.0/gtk.css"), "window { color: red; }\n").unwrap();
-        for dark in [true, false] {
-            write_all(&c, &data, &scheme(0x4285f4, dark, "tonal"), dark).unwrap();
+        for (dark, style) in [
+            (true, "tonal"),
+            (false, "tonal"),
+            (true, "harpia"),
+            (false, "harpia"),
+        ] {
+            let steel = style == "harpia";
+            write_all(&c, &data, &scheme(0x4285f4, dark, style), dark, steel).unwrap();
+            // Every colour that is used is there.
+            for file in [
+                "config/gtk-4.0/pshell.css",
+                "data/themes/pshell-dark/gtk-3.0/gtk.css",
+            ] {
+                let css = std::fs::read_to_string(d.join(file)).unwrap();
+                for used in css.split("@m3_").skip(1) {
+                    let n: String = used.chars().take_while(|c| c.is_alphanumeric()).collect();
+                    assert!(
+                        css.contains(&format!("@define-color m3_{n} ")),
+                        "{file}: {n}"
+                    );
+                }
+                assert_eq!(css.matches('{').count(), css.matches('}').count());
+            }
         }
         let qss = std::fs::read_to_string(c.join("qt6ct/qss/pshell.qss")).unwrap();
         assert!(!ROLES.iter().any(|r| qss.contains(&format!("{{{}}}", r.0))) && qss.contains("#"));
@@ -650,6 +766,45 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[test]
+    fn harpia_is_the_shells_own_and_can_be_read() {
+        let light = |c: u32| {
+            let one = |v: u32| {
+                let v = v as f64 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * one(c >> 16) + 0.7152 * one(c >> 8 & 255) + 0.0722 * one(c & 255)
+        };
+        for dark in [true, false] {
+            let (s, t) = (
+                scheme(0x4285f4, dark, "harpia"),
+                Theme::new(0, dark, "harpia"),
+            );
+            assert_eq!((s["surface"], s["primary"]), (t.surface, t.primary));
+            assert_eq!(s.len(), ROLES.len());
+            for (ink, on, least) in [
+                ("onSurface", "surface", 7.0),
+                ("onSurface", "surfaceContainerHighest", 7.0),
+                ("onSurfaceVariant", "surfaceContainerHigh", 4.5),
+                ("onPrimary", "primary", 7.0),
+                ("onPrimary", "primaryLit", 4.5),
+                ("onPrimary", "primaryDeep", 4.5),
+                ("onTertiary", "tertiary", 4.5),
+                ("onErrorContainer", "errorContainer", 4.5),
+                ("inverseOnSurface", "inverseSurface", 7.0),
+                ("outline", "surface", 3.0),
+            ] {
+                let (a, b) = (light(s[ink]), light(s[on]));
+                let c = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(c >= least, "{ink} on {on}, dark {dark}: {c:.1}");
+            }
+        }
+    }
+
     /// Run with OUT=folder to compare with other versions.
     #[test]
     #[ignore]
@@ -658,7 +813,8 @@ mod tests {
         write_all(
             &d.join("c"),
             &d.join("d"),
-            &scheme(0x00897b, true, "tonal"),
+            &scheme(0x00897b, true, "harpia"),
+            true,
             true,
         )
         .unwrap();

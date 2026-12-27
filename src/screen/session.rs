@@ -2,7 +2,8 @@
 //! The shell on a real screen, from start to end: one round of the loop looks at the clock, the hands, what the
 //! launcher wants done, what the services report and what apps drew, shows a frame, and waits for the next thing.
 
-use crate::draw::surface::Surface;
+use crate::draw::cursor;
+use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
 use crate::screen::demo::{Demo, Meter};
 use crate::screen::kms::Screen;
@@ -10,7 +11,7 @@ use crate::screen::plugs::Plugs;
 use crate::screen::screenshot;
 use crate::screen::touch::{Event, Inputs};
 use crate::screen::turn::{self, Spin};
-use crate::screen::wl::{News, Server};
+use crate::screen::wl::{Look, News, Server};
 use crate::services::{
     player,
     status::{self, Traffic},
@@ -74,6 +75,9 @@ struct Session<'a> {
     inputs: Inputs,
     events: Vec<Event>,
     mouse_down: bool,
+    /// There is a mouse and it was used last, not a finger. And it says where it is, not how far it went.
+    mouse: bool,
+    absolute: bool,
     hold: Hold,
     spin: Option<Spin>,
     shots: Shots,
@@ -171,7 +175,7 @@ impl<'a> Session<'a> {
         let mut apps = if o.greeter {
             None
         } else {
-            Server::new(l.w, l.h, scale, l.app_area())
+            Server::new(l.w, l.h, scale, area_of(&l))
                 .inspect_err(|e| eprintln!("apps can't open: {e}"))
                 .ok()
         };
@@ -194,6 +198,8 @@ impl<'a> Session<'a> {
             inputs: Inputs::new(),
             events: vec![],
             mouse_down: false,
+            mouse: false,
+            absolute: false,
             hold: Hold { now, follow },
             spin: None,
             shots: Shots::default(),
@@ -213,6 +219,7 @@ impl<'a> Session<'a> {
             demo,
         };
         s.l.found_home_button(s.inputs.home_button());
+        s.l.desk_keyboard(s.inputs.keyboard());
         s.saved = s.written();
         Ok(s)
     }
@@ -253,6 +260,7 @@ impl<'a> Session<'a> {
         }
         self.reports();
         self.serve(t);
+        self.mark();
         self.frame(t)?;
         Ok(Next::On)
     }
@@ -289,20 +297,33 @@ impl<'a> Session<'a> {
         let new = Config::load(&self.file);
         let repaint = self.l.cfg.redraw_needed(&new);
         self.l.cfg = new;
-        let want = self.wants_desktop();
-        if want != self.l.desktop() {
-            self.l.set_desktop(want);
-            if let Some(a) = &mut self.apps {
-                a.s.set_desktop(want, self.l.desk_bar());
-                a.s.set_area(self.l.app_area());
-            }
-        }
+        self.follow_desktop();
         if repaint {
             self.l.reload();
             if let Some(a) = &mut self.apps {
                 a.s.all_again();
             }
         }
+    }
+
+    /// Goes over to windows or back, as the settings have it now.
+    fn follow_desktop(&mut self) {
+        let want = self.wants_desktop();
+        if want == self.l.desktop() {
+            return;
+        }
+        self.l.set_desktop(want);
+        if let Some(a) = &mut self.apps {
+            a.s.set_area(area_of(&self.l));
+            a.s.set_desktop(want, self.l.desk_bar());
+            if !want {
+                // The home screen comes first.
+                a.s.go_home();
+                self.screen.no_pointer();
+            }
+            a.s.all_again();
+        }
+        self.dirty = true;
     }
 
     // --- the screen itself -------------------------------------------------
@@ -333,7 +354,7 @@ impl<'a> Session<'a> {
         if let Some(a) = &mut self.apps {
             a.s.set_scale(k);
             a.s.set_size(w, h);
-            a.s.set_area(self.l.app_area());
+            a.s.set_area(area_of(&self.l));
             a.s.set_desktop(self.l.desktop(), self.l.desk_bar());
             a.s.all_again();
         }
@@ -423,7 +444,13 @@ impl<'a> Session<'a> {
         let l = &mut self.l;
         match e {
             Event::Touch(..) if self.spin.is_some() => {}
-            // On the desktop, a finger or a virtual machine's pointer is a mouse with one button.
+            Event::Touch(what, id, x, y) if !taps && !self.absolute => {
+                let (x, y) = self.screen.turn.touch(x, y);
+                self.mouse = false;
+                let acts = l.desk_finger(what, id, x, y);
+                self.desk_do(acts);
+            }
+            // A virtual machine's pointer is a mouse with one button.
             Event::Touch(what, _, x, y) if !taps => {
                 let (x, y) = self.screen.turn.touch(x, y);
                 let mut acts = l.desk_move(x, y);
@@ -443,7 +470,10 @@ impl<'a> Session<'a> {
             }
             Event::Move(dx, dy) if taps => {
                 let (x, y) = l.desk_step(dx, dy);
-                self.ring(x, y);
+                self.mouse = true;
+                if !self.l.desktop() {
+                    self.ring(x, y);
+                }
                 if !self.mouse_down {
                     return false; // the ring is the display's own
                 }
@@ -451,8 +481,10 @@ impl<'a> Session<'a> {
             }
             Event::Click(0x110, down) if taps => {
                 let (x, y) = l.desk_cursor();
-                self.mouse_down = down;
-                self.ring(x, y);
+                (self.mouse, self.mouse_down) = (true, down);
+                if !self.l.desktop() {
+                    self.ring(x, y);
+                }
                 let what = if down { Touch::Down } else { Touch::Up };
                 self.l.finger(what, 0, x, y, t);
             }
@@ -463,12 +495,13 @@ impl<'a> Session<'a> {
                     && let Some(a) = &mut self.apps
                 {
                     let (x, y) = l.desk_cursor();
-                    a.s.pointer_to(x, y);
+                    a.s.pointer_on(0, x, y);
                     a.s.pointer_wheel(down, right);
                     a.s.pointer_away();
                 }
             }
             Event::Move(dx, dy) => {
+                self.mouse = true;
                 let acts = l.desk_moved_by(dx, dy);
                 self.desk_do(acts);
             }
@@ -481,10 +514,20 @@ impl<'a> Session<'a> {
                 self.desk_do(acts);
             }
             Event::Pointer(x, y, down) => {
+                self.absolute = true;
                 if !l.desktop() {
                     self.screen.pointer(x, y, down);
+                    return false;
                 }
-                return false;
+                self.mouse = true;
+                let (x, y) = self.screen.turn.touch(x, y);
+                let (was_x, was_y) = l.desk_cursor();
+                if taps {
+                    l.desk_step(x - was_x, y - was_y);
+                } else {
+                    let acts = l.desk_move(x, y);
+                    self.desk_do(acts);
+                }
             }
             Event::Volume(by) => l.volume_button(by, t),
             Event::Key(code, v) => l.hard_key(code, v),
@@ -497,26 +540,41 @@ impl<'a> Session<'a> {
 
     /// Shows where the mouse is, at this place of the shell's picture.
     fn ring(&mut self, x: f32, y: f32) {
-        let r = crate::draw::surface::Rect::new(x as i32, y as i32, 1, 1);
-        let p = self.screen.turn.place(r);
+        let p = self.screen.turn.place(Rect::new(x as i32, y as i32, 1, 1));
         (self.screen).pointer(p.x as f32, p.y as f32, self.mouse_down);
     }
 
     /// What the desktop decided about windows and the mouse, done on the server.
     fn desk_do(&mut self, acts: Vec<Mouse>) {
         let Some(a) = &mut self.apps else { return };
-        for m in acts {
-            match m {
-                Mouse::Raise(t) => a.s.raise(t),
-                Mouse::Min(t) => a.s.minimize(t),
-                Mouse::Max(t) => a.s.toggle_max(t),
-                Mouse::Close(t) => a.s.close_task(t),
-                Mouse::Place(t, r) => a.s.place_task(t, r),
-                Mouse::Point(x, y) => a.s.pointer_to(x, y),
-                Mouse::Away => a.s.pointer_away(),
-                Mouse::Button(c, d) => a.s.pointer_button(c, d),
-                Mouse::Wheel(d, r) => a.s.pointer_wheel(d, r),
-            }
+        a.s.obey(acts);
+    }
+
+    /// The pointer of the desktop, as whatever it is on wants it. The display has a layer for it.
+    fn mark(&mut self) {
+        if !self.l.desktop() {
+            return;
+        }
+        let k = self.l.scale();
+        if !self.mouse || self.l.is_dark() {
+            return self.screen.no_pointer();
+        }
+        let app = self.apps.as_ref().map(|a| &a.s);
+        let own = self.l.desk_shape();
+        let (key, app) = match (own, app) {
+            (Some(s), _) => (s as u64 + 1, None),
+            (None, Some(a)) => (1 << 32 | a.look_number() as u64, Some(a)),
+            _ => (0, None),
+        };
+        let draw = || match (own, app.map(|a| a.look())) {
+            (None, Some(Look::Picture(s, hot))) => (s, hot),
+            (None, Some(Look::Shape(s))) => cursor::picture(s, k),
+            (s, _) => cursor::picture(s.unwrap_or_default(), k),
+        };
+        let (x, y) = self.l.desk_cursor();
+        let p = self.screen.turn.place(Rect::new(x as i32, y as i32, 1, 1));
+        if !self.screen.point(p.x, p.y, key, draw) {
+            self.l.desk_draws_pointer();
         }
     }
 
@@ -597,6 +655,7 @@ impl<'a> Session<'a> {
                     theme_others(&self.l);
                 }
                 crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
+                self.follow_desktop();
                 act(&self.l, a, self.o.dry);
                 self.saved = self.written();
             }
@@ -649,29 +708,46 @@ impl<'a> Session<'a> {
     /// Hears what became of other apps, and draws what they have drawn.
     fn serve(&mut self, t: f64) {
         let (l, waiting) = (&mut self.l, self.waiting);
-        let Some(s) = &mut self.apps else { return };
+        let Some(s) = &mut self.apps else {
+            // Our own windows are there without the others.
+            if l.desktop() && !waiting {
+                l.desk_orders();
+                self.dirty |= l.desk_paint(&[], &mut |_, _, _| {}).is_some();
+            }
+            return;
+        };
         for n in s.s.news() {
             if self.meter.talk {
                 eprintln!("{t:.2} {n:?}");
             }
-            // On the desktop the windows are drawn by the server, and the keys are a real keyboard's.
-            if l.desktop() {
-                continue;
-            }
             match n {
+                News::Carry(t) => l.desk_carry(t),
+                News::Stretch(t, edges) => l.desk_stretch(t, edges),
+                News::Keys(on) if l.desktop() => l.desk_wants_keys(on),
+                _ if l.desktop() => {}
                 News::Ready(a) => l.window_ready(&a),
                 News::Gone(a) => l.window_gone(&a),
                 News::Keys(true) => l.show_keys(Typing::App),
                 News::Keys(false) => l.hide_app_keys(),
             }
         }
-        s.s.set_area(l.app_area());
+        s.s.set_area(area_of(l));
+        if l.desktop() {
+            // What happened to the windows may give the next one a turn.
+            l.desk_windows(s.s.windows());
+            let acts = l.desk_orders();
+            if !acts.is_empty() {
+                self.desk_do(acts);
+            }
+        }
+        let l = &mut self.l;
+        let Some(s) = &mut self.apps else { return };
         if !waiting {
             let mut idle = true;
             if l.desktop() {
                 l.desk_windows(s.s.windows());
                 let damage = s.s.take_damage();
-                let mut draw = |on: &mut Surface, r, task| s.s.draw_task(on, r, task);
+                let mut draw = |on: &mut Surface, r, what| s.s.draw_show(on, r, what);
                 self.dirty |= l.desk_paint(&damage, &mut draw).is_some();
             } else if s.s.dirty() && s.s.front_app() == l.front() && !l.moves() {
                 let back = l.background();
@@ -864,7 +940,17 @@ impl<'a> Session<'a> {
         let (w, h) = (self.screen.w, self.screen.h);
         self.inputs.read(&fds[inputs], w, h, &mut self.events);
         self.l.found_home_button(self.inputs.home_button());
+        self.l.desk_keyboard(self.inputs.keyboard());
         Ok(())
+    }
+}
+
+/// Where apps are: between the bars of a desktop, or all of the screen that the shell doesn't need.
+pub(super) fn area_of(l: &Launcher) -> Rect {
+    if l.desktop() {
+        l.desk_area()
+    } else {
+        l.app_area()
     }
 }
 

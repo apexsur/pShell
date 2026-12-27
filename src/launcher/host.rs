@@ -84,14 +84,17 @@ impl Default for Hosts {
     }
 }
 
+impl Host {
+    /// It is still busy with something.
+    pub(super) fn waits(&self) -> bool {
+        self.busy > 0
+    }
+}
 #[cfg(test)]
 impl Host {
     /// For tests: where an item is in the body, and where the n-th button of the title is.
     pub(super) fn place(&self, i: usize) -> Rect {
         self.places[i]
-    }
-    pub(super) fn waits(&self) -> bool {
-        self.busy > 0
     }
     pub(super) fn action(&self, n: usize) -> Option<Rect> {
         let tap = |h: &&Hit| !h.body && matches!(h.what, What::Tap(_));
@@ -206,6 +209,9 @@ impl Launcher {
                         Change::Refresh => {}
                     }
                     self.actions.push(Action::Change(*c));
+                }
+                Out::Go("edit", what) if self.pane => {
+                    self.passed.push(pane::Pass::Edit(what.into()))
                 }
                 Out::Go("edit", what) => self.edit_file(what.into()),
                 Out::Go(id, what) => {
@@ -452,6 +458,28 @@ impl Launcher {
             from: s.bounds(),
             to: Rect::new(r.x - m, r.y - m, s.w, s.h),
         })
+    }
+
+    /// A finger that is down has rested long enough: what it is on opens its menu.
+    pub(super) fn host_press(&mut self) {
+        if let Some(o) = self.host_at().and_then(|i| self.hosts.all[i].hold.as_mut()) {
+            o.at = f64::MIN;
+            self.host_tick(0.0);
+        }
+    }
+
+    /// The wheel over the list beside a page scrolls that. False when it isn't there.
+    pub(super) fn host_wheel(&mut self, at: usize, by: f32) -> bool {
+        let (x, y) = self.desk.cursor;
+        let h = &mut self.hosts.all[at];
+        if h.side_hits.is_empty() || !h.side_view.has(x, y) || h.view.dialog.is_some() {
+            return false;
+        }
+        let most = (h.side_pic.h - h.side_view.h).max(0) as f32;
+        // As fast as it has to be to glide that far.
+        h.side_v = (h.side_v + by * 4.0).clamp(-6000.0 * self.k, 6000.0 * self.k);
+        h.side_y = h.side_y.clamp(0.0, most);
+        true
     }
 
     /// True while something moves.
@@ -1037,6 +1065,10 @@ impl Launcher {
         self.moves.leaving = true;
         self.with_app(at, |a, cx| more = a.back(cx));
         self.moves.leaving = false;
+        if !more && self.pane {
+            // A window stays, however often Escape is pressed.
+            return;
+        }
         if !more {
             self.stamp_host();
             self.window_gone(self.hosts.all[at].id);

@@ -20,6 +20,12 @@ shot() { # name, size, app, steps, wallpaper, more settings
     "$shell" --state "$tmp/$1" --size "$2" --hand "status 88,0,4,4;clock;$4" --app-picture "$3" "$tmp/$1.png" > "$tmp/$1.log" 2>&1 \
         || { cat "$tmp/$1.log"; return 1; }
 }
+desk() { # name, steps, wallpaper, more settings
+    mkdir -p "$tmp/$1"
+    echo "{$base,\"wallpaper\":\"$3\"${4:-}}" > "$tmp/$1/settings.json"
+    "$shell" --state "$tmp/$1" --size 1800x1125 --scale 1.25 --desktop --hand "$2" --picture "$tmp/$1.png" > "$tmp/$1.log" 2>&1 \
+        || { cat "$tmp/$1.log"; return 1; }
+}
 phone() { shot "$1" 780x1688 "${@:2}"; }
 # Several side by side, each on a device with a thin frame, on nothing, for light and dark pages.
 row() { # name, width of one, radius, names...
@@ -59,11 +65,14 @@ phone files files "wait 1" $steel ',"dark":false' &
 wait
 shot tablet1 1800x1125 settings "$home" picture:lenses ',"iconForm":"glass","iconWear":"clear"' &
 shot tablet2 1800x1125 settings "wait 1" $steel &
+desk desk1 "open calendar;drag 700,162,640,150;open calculator;drag 900,203,1270,330;move 1700,900;wait 1" $steel &
+desk desk2 "open clock;key 125,105;panel control;wait 1" picture:andes-day ',"dark":false,"deskLayout":"bottom"' &
 wait
 row phone 380 46 lock home shade list recents
 row icons 380 46 panel1 panel2 panel3 panel4 panel5
 row apps 380 46 settings clock calculator keypad files
 row tablet 1000 24 tablet1 tablet2
+row desktop 1000 14 desk1 desk2
 i=0
 for n in plumage andes andes-day southern-cross lenses mosaic dunes terraces sol; do
     magick "data/wallpapers/$n-tall.jpg" "$tmp/wall$((i += 1)).png"

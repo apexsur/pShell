@@ -3,6 +3,8 @@
 //! shell's own.
 
 pub mod art;
+pub mod cursor;
+pub mod fit;
 pub mod icons;
 pub mod marks;
 pub mod signs;

@@ -29,7 +29,7 @@ const HELP: &str = "pshell: an Android-style shell for Linux phones and tablets
   --hand STEPS       what to do first: tap X,Y; click X,Y,S; hold X,Y; drag X,Y,X,Y; type TEXT; lock; button S; ring NUMBER; sms NUMBER TEXT; wait S
   --size WxH         size of that picture (default 1280x800)
   --seconds N        stop after this long (on a real screen)
-  --desktop          windows, a taskbar and a mouse, for big screens (also with --picture)
+  --desktop          windows, a dock and a mouse, for big screens (also with --picture)
   --demo             move by itself and measure the frames
   --dry              don't save changes";
 
@@ -174,40 +174,119 @@ pub fn clock(h24: bool, seconds: bool) -> (String, String, String) {
     )
 }
 
-/// Three pretend windows, then the start menu: how the desktop looks.
-fn desktop_picture(l: &mut Launcher, file: &str) -> Result<(), String> {
-    use draw::surface::Rect;
+/// The desktop with some windows, then what opens over it. Pictures of our own apps are real ones.
+fn desktop_picture(l: &mut Launcher, file: &str, steps: &str) -> Result<(), String> {
     l.set_desktop(true);
-    let (bar, k) = (l.desk_bar(), l.desk_bar() / 36);
-    let win = |task, app: &str, title: &str, x, y, w, h, front| launcher::Win {
-        task,
-        app: app.into(),
-        title: title.into(),
-        rect: Rect::new(x * k, y * k + bar, w * k, h * k),
-        max: false,
-        min: false,
-        front,
-    };
-    l.desk_windows(vec![
-        win(1, "files", "Files", 40, 40, 330, 210, false),
-        win(2, "clock", "Clock", 130, 120, 260, 190, false),
-        win(3, "settings", "Settings", 210, 70, 340, 240, true),
-    ]);
-    let colours = [0xff1e_3a5f, 0xff3b_2a4a, 0xff24_4a3a];
-    let paint = |l: &mut Launcher, name: &str| -> Result<(), String> {
-        l.desk_paint(&[], &mut |s, r, t| s.fill(r, colours[(t as usize - 1) % 3]));
+    let mut others = screen::trial::Trial::default();
+    let save = |l: &mut Launcher, others: &mut screen::trial::Trial, name: &str| {
+        others.paint(l);
         let mut s = draw::surface::Surface::new(l.w, l.h);
         l.compose(&mut s);
         s.save(&file.replace(".png", name))
             .map_err(|e| e.to_string())
     };
-    l.desk_move(l.w as f32 * 0.55, l.h as f32 * 0.5);
-    paint(l, ".png")?;
-    let start = (24.0 * k as f32, l.h as f32 - 24.0 * k as f32);
-    l.desk_move(start.0, start.1);
-    l.desk_button(launcher::LEFT, true);
-    l.desk_button(launcher::LEFT, false);
-    paint(l, "-menu.png")
+    if !steps.is_empty() {
+        desktop_hand(l, &mut others, steps);
+        return save(l, &mut others, ".png");
+    }
+    for (name, steps) in [
+        (".png", "open files;open calculator"),
+        ("-start.png", "key 125"),
+        ("-apps.png", "key 1;panel apps"),
+        ("-tasks.png", "key 1;panel tasks"),
+    ] {
+        desktop_hand(l, &mut others, steps);
+        save(l, &mut others, name)?;
+    }
+    Ok(())
+}
+
+/// Plays a few steps on the desktop: `open APP[,WHAT]`, `move X,Y`, `click X,Y`, `right X,Y`, `drag X,Y,X,Y`,
+/// `run COMMAND` (on Linux), `list` (says which windows those have), `wheel N`, `key CODE[,CODE]` (the first ones held), `type TEXT`, `note TITLE,TEXT`, `panel NAME`, `wait S`.
+fn desktop_hand(l: &mut Launcher, others: &mut screen::trial::Trial, steps: &str) {
+    use launcher::{LEFT, RIGHT};
+    static AT: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
+    let wait = |l: &mut Launcher, others: &mut screen::trial::Trial, s: f64| {
+        let mut t = AT.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..(s * 60.0).ceil() as i32 {
+            *t += 1.0 / 60.0;
+            l.tick(*t, 1.0 / 60.0);
+            // In real time, because threads load things meanwhile, and other apps take theirs.
+            let ms = if others.paint(l) { 16 } else { 3 };
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    };
+    wait(l, others, 0.3);
+    for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let (what, with) = step.split_once(' ').unwrap_or((step, ""));
+        let n: Vec<f32> = with
+            .split(',')
+            .filter_map(|v| v.trim().parse().ok())
+            .collect();
+        let press = |l: &mut Launcher, others: &mut screen::trial::Trial, code, x, y| {
+            others.obey(l.desk_move(x, y));
+            wait(l, others, 0.05);
+            if l.mouse_taps() {
+                let t = *AT.lock().unwrap_or_else(|e| e.into_inner());
+                l.finger(Touch::Down, 0, x, y, t);
+                wait(l, others, 0.05);
+                l.finger(Touch::Up, 0, x, y, t + 0.05);
+            } else {
+                others.obey(l.desk_button(code, true));
+                wait(l, others, 0.05);
+                others.obey(l.desk_button(code, false));
+            }
+        };
+        match (what, &n[..]) {
+            ("open", _) => {
+                let (id, what) = with.split_once(',').unwrap_or((with, ""));
+                l.show(id, what);
+            }
+            ("run", _) => {
+                if let Err(e) = others.run(l, with) {
+                    eprintln!("{e}");
+                }
+            }
+            ("list", _) => others.list(),
+            ("move", [x, y]) => others.obey(l.desk_move(*x, *y)),
+            ("click", [x, y]) => press(l, others, LEFT, *x, *y),
+            ("right", [x, y]) => press(l, others, RIGHT, *x, *y),
+            ("drag" | "carry", [x, y, x1, y1]) => {
+                others.obey(l.desk_move(*x, *y));
+                others.obey(l.desk_button(LEFT, true));
+                for i in 1..=8 {
+                    let p = i as f32 / 8.0;
+                    others.obey(l.desk_move(x + (x1 - x) * p, y + (y1 - y) * p));
+                    wait(l, others, 0.02);
+                }
+                if what == "drag" {
+                    others.obey(l.desk_button(LEFT, false));
+                }
+            }
+            ("wheel", [n]) => others.obey(l.desk_wheel(*n, 0.0)),
+            ("key", codes) => {
+                codes.iter().for_each(|c| l.hard_key(*c as u16, 1));
+                codes.iter().rev().for_each(|c| l.hard_key(*c as u16, 0));
+            }
+            ("type", _) => l.desk_write(with),
+            ("note", _) => {
+                let (title, body) = with.split_once(',').unwrap_or((with, ""));
+                l.note(launcher::Note {
+                    id: title.len() as u32 + 1,
+                    app: "Messages".into(),
+                    from: "messages".into(),
+                    title: title.into(),
+                    body: body.into(),
+                    opens: false,
+                    urgent: false,
+                });
+            }
+            ("panel", _) => l.desk_panel(with),
+            ("wait", [s]) => wait(l, others, *s as f64),
+            _ => eprintln!("no such step: {step}"),
+        }
+        wait(l, others, 0.5);
+    }
 }
 
 fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
@@ -346,7 +425,17 @@ fn run() -> Result<(), String> {
             return s.save(f).map_err(|e| e.to_string());
         }
         if o.desktop {
-            return desktop_picture(&mut l, f);
+            l.set_system(launcher::System {
+                wifi: Some(true),
+                network: "Example".into(),
+                bluetooth: Some(true),
+                brightness: Some(0.65),
+                volume: Some(0.42),
+                can_sleep: true,
+                can_warm: true,
+                ..Default::default()
+            });
+            return desktop_picture(&mut l, f, &o.hand);
         }
         return pictures(&mut l, f);
     }
