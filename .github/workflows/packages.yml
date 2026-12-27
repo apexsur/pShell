@@ -105,15 +105,15 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           useradd -m builder
-          # Its terminal, from the version packaging/alpine/poopterm names, with its own PKGBUILD.
-          v=$(sed -n 's/^pkgver=//p' packaging/alpine/poopterm/APKBUILD)
-          mkdir /home/builder/poopterm
-          curl -fsSL "https://raw.githubusercontent.com/apexsur/arara/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/poopterm/PKGBUILD
-          chown -R builder /home/builder && su builder -c 'rustup -q default stable && cd ~/poopterm && makepkg -d'
+          # Its terminal, from the version packaging/alpine/arara names, with its own PKGBUILD.
+          v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
+          mkdir /home/builder/arara
+          curl -fsSL "https://raw.githubusercontent.com/apexsur/arara/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/arara/PKGBUILD
+          chown -R builder /home/builder && su builder -c 'rustup -q default stable && cd ~/arara && makepkg -d'
           packaging/source.sh /home/builder
           cp packaging/arch/PKGBUILD /home/builder/ && chown -R builder /home/builder
           su builder -c 'cd && makepkg -d'
-          mkdir -p dist && cp /home/builder/*.pkg.tar.* /home/builder/poopterm/poopterm-[0-9]*.pkg.tar.* dist/
+          mkdir -p dist && cp /home/builder/*.pkg.tar.* /home/builder/arara/arara-[0-9]*.pkg.tar.* dist/
           pacman -U --noconfirm dist/*.pkg.tar.*
           $SMOKE
       - uses: actions/upload-artifact@v7
@@ -135,6 +135,9 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     container: nixos/nix:latest
+    env:
+      # Nix asks GitHub for nixpkgs. Without a token, everyone on the same address shares 60 requests an hour.
+      NIX_CONFIG: 'access-tokens = github.com=${{ github.token }}'
     steps:
       - run: git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" /src && cd /src && git fetch --depth 1 origin "$GITHUB_SHA" && git checkout -q "$GITHUB_SHA"
       - run: |
@@ -155,8 +158,8 @@ jobs:
           test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
           rm -f dist/pshell-*
           # The terminal's own Debian and Fedora packages, of the version that comes with this release.
-          v=$(sed -n 's/^pkgver=//p' packaging/alpine/poopterm/APKBUILD)
-          gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'poopterm_*.deb' --pattern 'poopterm-*.rpm'
+          v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
+          gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
           (cd dist && sha256sum -- * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --title "pShellMaterial ${GITHUB_REF_NAME#v}" --generate-notes
         env:
