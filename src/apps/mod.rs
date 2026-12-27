@@ -108,7 +108,11 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
     }
     let get = |k: &str| e.get(k).copied().unwrap_or("");
     let yes = |k: &str| get(k).eq_ignore_ascii_case("true");
-    let has = |k: &str| get(k).split(';').any(|d| d == "pShellMaterial");
+    let has = |k: &str| {
+        get(k)
+            .split(';')
+            .any(|d| d == "pShell" || d == "pShellMaterial")
+    };
     if get("Type") != "Application" || yes("NoDisplay") || yes("Hidden") || yes("Terminal") {
         return None;
     }
@@ -258,14 +262,14 @@ mod tests {
                 .map(|a| format!("{} {} {}", a.id, a.name, a.argv[0]))
                 .collect::<Vec<_>>()
         };
-        put(1, "poopterm", "/bin/true");
-        put(1, "web", "/bin/true");
-        assert_eq!(found(), ["arara Terminal /bin/true", "web X /bin/true"]);
+        put(1, "poopterm", "/bin/ls");
+        put(1, "web", "/bin/ls");
+        assert_eq!(found(), ["arara Terminal /bin/ls", "web X /bin/ls"]);
         put(1, "arara", "/bin/sh");
-        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/true"]);
+        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/ls"]);
         // What an old version left behind doesn't hide the new one.
         put(0, "poopterm", "/nonexistent");
-        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/true"]);
+        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/ls"]);
         let _ = std::fs::remove_dir_all(&top);
     }
 
@@ -282,6 +286,7 @@ mod tests {
             "Terminal=true",
             "OnlyShowIn=KDE;",
             "TryExec=/nope",
+            "NotShowIn=pShell;",
             "NotShowIn=pShellMaterial;",
         ] {
             assert_eq!(

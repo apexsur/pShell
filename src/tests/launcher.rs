@@ -46,6 +46,7 @@ impl Hand {
                         || self.l.solid(a.id)
                         || self.l.solid(b.id)
                         || self.l.carried.is_some()
+                        || self.l.moves.land.is_some()
                         // Phones that blur have planes that mix properly.
                         || self.l.blurs(),
                     "{scene:?}"
@@ -443,16 +444,24 @@ fn shade() {
         a.pull((200.0, 5.0), (200.0, 500.0));
         a.wait(1.0);
         let at = a.l.shade_put().unwrap().to;
-        let hit = |a: &Hand, i: usize| {
-            let m = a.l.shade.hits[i].0.middle();
+        let hit = |a: &Hand, what: shade::Item| {
+            let m =
+                a.l.shade
+                    .hits
+                    .iter()
+                    .find(|h| h.1 == what)
+                    .unwrap()
+                    .0
+                    .middle();
             (m.0 + at.x as f32, m.1 + at.y as f32)
         };
-        let wifi = hit(&a, 1);
+        let wifi = hit(&a, shade::Item::Wifi);
         a.press(wifi.0, wifi.1);
         assert!(a.l.actions().contains(&Action::Change(Change::Wifi(false))));
         assert_eq!(a.l.system.wifi, Some(false));
-        let note = hit(&a, a.l.shade.hits.len() - 1);
+        let note = hit(&a, shade::Item::Note(7));
         a.pull(note, (note.0 - 150.0, note.1));
+        a.wait(1.0); // it goes the rest of the way by itself
         assert!(a.l.shade.notes.is_empty() && a.l.actions().contains(&Action::NoteGone(7)));
     }
 }
@@ -494,7 +503,9 @@ fn random_fingers() {
         seed ^= seed << 17;
         seed % n
     };
-    let mut a = launcher(1280, 800, 40, &[]);
+    // Programs in the dock, where fingers find them: our own apps need no launching.
+    let dock = serde_json::json!(["x0", "x1", "x2", "x3", "x4", "x5"]);
+    let mut a = launcher(1280, 800, 40, &[("dock", dock)]);
     let (mut opened, mut pulled, mut typed) = (0, 0, 0);
     for i in 0..4000 {
         let id = rnd(3) as i32;
@@ -515,6 +526,10 @@ fn random_fingers() {
         }
         a.l.finger(what, id, rnd(1280) as f32, y, a.t);
         a.wait(rnd(8) as f64 * 0.05);
+        // The shade has a button for that, and random fingers rarely swipe it open again.
+        if a.l.locked() {
+            a.l.unlock();
+        }
         // When an app has the keyboard, a key now and then: random places rarely land on one.
         if a.l.keys.to == Typing::App && a.l.keys.up.x >= a.l.keys_height() as f32 {
             let writes: Vec<_> =
@@ -650,7 +665,13 @@ fn settings_phone_scroll_and_search() {
         let before = a.l.redraws;
         a.pull((150., h as f32 - 60.), (150., 120.));
         a.wait(2.);
-        assert_eq!(a.l.redraws, before);
+        a.pull((150., 120.), (150., h as f32 - 60.));
+        a.wait(2.);
+        a.pull((150., h as f32 - 60.), (150., 120.));
+        a.wait(2.);
+        // The page is cleared once at most, for when the list moves past an end.
+        let v = a.l.panel.viewport;
+        assert!([0, (v.w * v.h) as u64].contains(&(a.l.redraws - before)));
         assert!(a.l.settings_list().unwrap().from.y > 0);
         let (x, y) =
             a.l.panel
@@ -707,7 +728,8 @@ fn panel_density_and_battery() {
             (76, true),
             (100, true),
         ] {
-            let g = l.battery_icon(n, ch, 0xff202124);
+            let k = l.k;
+            let g = crate::draw::signs::battery(&mut l.text, "pill", n, ch, k, 0x202124);
             assert!(g.h < l.d.status);
             assert!(!samples.contains(&g.px));
             samples.push(g.px);
@@ -810,7 +832,8 @@ fn expressive_battery_states() {
         .into_iter()
         .enumerate()
         {
-            let icon = l.battery_icon(n, charging, ink);
+            let k = l.k;
+            let icon = crate::draw::signs::battery(&mut l.text, "pill", n, charging, k, ink);
             assert_eq!(icon.h, 48);
             sheet.draw(
                 &icon,
@@ -829,16 +852,47 @@ fn expressive_battery_states() {
 /// Nothing may be drawn where the camera is: not on the home screen, not above an app, not in the panel.
 #[test]
 fn every_notch_stays_clear() {
-    let mut bad = vec![];
-    for (w, h, k) in [
-        (720, 1600, 2.0),
-        (1080, 2280, 3.0),
-        (1080, 2400, 3.0),
+    let sizes = [
         (1440, 3040, 4.0),
         (1170, 2532, 3.0),
+        (1080, 2400, 3.0),
+        (1080, 2280, 3.0),
+        (720, 1600, 2.0),
         (1280, 800, 1.0),
-    ] {
-        for (i, (name, ..)) in cutout::PHONES.iter().enumerate().skip(1) {
+    ];
+    let all: Vec<_> = sizes
+        .iter()
+        .flat_map(|s| (1..cutout::PHONES.len()).map(move |i| (*s, i)))
+        .collect();
+    let bad: Vec<String> = at_once(&all, |&(size, i)| notch_stays_clear(size, i))
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(bad.is_empty(), "{} of them:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Does the same with each of them, several at a time.
+fn at_once<T: Sync, R: Send>(all: &[T], one: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = vec![];
+        while let Some(t) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            done.push(one(t));
+        }
+        done
+    };
+    let n = std::thread::available_parallelism().map_or(2, |n| n.get().div_ceil(2));
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    })
+}
+
+fn notch_stays_clear((w, h, k): (i32, i32, f32), i: usize) -> Vec<String> {
+    let mut bad = vec![];
+    {
+        {
+            let name = cutout::PHONES[i].0;
             for clock in ["left", "center", "right"] {
                 for battery in ["pill", "percent"] {
                     let mut c = Config::load(Path::new("/nonexistent"));
@@ -849,7 +903,7 @@ fn every_notch_stays_clear() {
                     c.all.insert("clockSeconds".into(), true.into());
                     let mut l = Launcher::new(w, h, k, c, crate::apps::all(false)).unwrap();
                     l.set_time("23:58:58", "Wednesday", "23 September");
-                    l.set_status(Some((100, true)), true);
+                    l.set_status(Some((100, true)), Some(4));
                     l.note(Note {
                         id: 1,
                         app: "A".into(),
@@ -876,12 +930,15 @@ fn every_notch_stays_clear() {
                     let wall = l.wall_under.clone().unwrap();
                     look("home", &l.layers[0].s, &|x, y| wall.at(x, y));
                     l.launch("calculator");
-                    let back = 0xff00_0000 | l.theme.surface;
-                    look("app", &l.layers[Id::App as usize].s, &|_, _| back);
+                    let mut back = Surface::new(w, h);
+                    steel::page(&mut back, Rect::new(0, 0, w, h), l.head_fade, &l.theme);
+                    look("app", &l.layers[Id::App as usize].s, &|x, y| back.at(x, y));
                     if !l.shade_wide() {
                         l.draw_shade();
-                        let back = 0xff00_0000 | l.theme.container;
-                        look("panel", &l.layers[Id::Shade as usize].s, &|_, _| back);
+                        let back = l.shade.soft.clone().unwrap();
+                        look("panel", &l.layers[Id::Shade as usize].s, &|x, y| {
+                            back.at(x, y)
+                        });
                     }
                     assert!(
                         l.app_area().y >= r.y + r.h,
@@ -891,7 +948,7 @@ fn every_notch_stays_clear() {
             }
         }
     }
-    assert!(bad.is_empty(), "{} of them:\n{}", bad.len(), bad.join("\n"));
+    bad
 }
 
 #[test]
@@ -1146,7 +1203,7 @@ fn the_power_button() {
 /// Opens every page of Settings at several sizes and taps about everywhere.
 #[test]
 fn every_settings_page() {
-    for (w, h) in [(412, 869), (1280, 800), (800, 360)] {
+    at_once(&[(412, 869), (1280, 800), (800, 360)], |&(w, h)| {
         let d = std::env::temp_dir().join(format!("pshell-pages{w}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         for page in crate::native::PREFS {
@@ -1186,7 +1243,7 @@ fn every_settings_page() {
             }
         }
         std::fs::remove_dir_all(d).unwrap();
-    }
+    });
 }
 
 #[test]
@@ -1286,11 +1343,11 @@ fn music_and_the_battery() {
             .0;
     a.press((at.x + r.x + 20) as f32, (at.y + r.y + 20) as f32);
     assert_eq!(a.l.actions(), [Action::Play("PlayPause")]);
-    a.l.set_status(Some((50, false)), true);
-    a.l.set_status(Some((50, true)), true);
+    a.l.set_status(Some((50, false)), Some(4));
+    a.l.set_status(Some((50, true)), Some(4));
     assert!(a.l.actions().contains(&Action::Sound("power-plug", true)));
-    a.l.set_status(Some((14, false)), true);
-    a.l.set_status(Some((13, false)), true);
+    a.l.set_status(Some((14, false)), Some(4));
+    a.l.set_status(Some((13, false)), Some(4));
     assert_eq!(
         a.l.shade
             .notes
@@ -1503,9 +1560,10 @@ fn screenshot_shortcuts_respect_the_lock_and_open_gallery() {
     let shot = crate::screen::screenshot::frame(&mut a.l);
     assert!(shot.px == original.px);
 
+    a.l.shot_taken(&std::sync::Arc::new(shot));
     a.l.screenshot_finished(Ok("/test/Screenshot.png".into()));
     a.wait(0.2);
-    assert!(a.l.scene().iter().any(|p| p.id == Id::Level));
+    assert!(a.l.scene().iter().any(|p| p.id == Id::Shot));
     a.l.open_note(super::shade::SCREENSHOT_NOTE);
     a.wait(1.0);
     assert_eq!(a.l.front(), Some("@gallery"));
@@ -2121,7 +2179,7 @@ fn widgets_can_be_added_moved_resized_and_restored() {
     let agenda = a.l.widgets.layout[1];
     let (x, y) = cell(&a, agenda.place.column, agenda.place.row);
     let (_, r) = a.l.widget_hit(x, y).unwrap();
-    a.press(x, (r.y + 36) as f32);
+    a.press(x, (r.y + 58) as f32);
     a.wait(0.8);
     assert_eq!(a.l.front(), Some("@calendar"));
     assert_eq!(a.l.hosts.all[a.l.host_at().unwrap()].view.title, "Event");
@@ -2149,4 +2207,1283 @@ fn widgets_can_be_added_moved_resized_and_restored() {
     a.l.resize(412, 840, 0);
     assert_eq!(a.l.widgets.layout, portrait);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Says where two pictures differ.
+fn same(a: &Surface, b: &Surface) {
+    let other: Vec<_> = (0..a.h)
+        .flat_map(|y| (0..a.w).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.at(x, y) != b.at(x, y))
+        .collect();
+    let (l, r) = (
+        other.iter().map(|p| p.0).min(),
+        other.iter().map(|p| p.0).max(),
+    );
+    let (t, b) = (other.first().map(|p| p.1), other.last().map(|p| p.1));
+    assert!(
+        other.is_empty(),
+        "{} pixels in {l:?}..{r:?}, {t:?}..{b:?}",
+        other.len()
+    );
+}
+
+/// The same as far as anybody can see, below the status bar.
+fn alike(a: &Surface, b: &Surface, from: i32) {
+    let far = |x: i32, y: i32| {
+        let (p, q) = (a.at(x, y), b.at(x, y));
+        (0..3).any(|i| (p >> (i * 8) & 255).abs_diff(q >> (i * 8) & 255) > 6)
+    };
+    let n = (from..a.h).flat_map(|y| (0..a.w).map(move |x| (x, y)));
+    let n: Vec<_> = n.filter(|&(x, y)| far(x, y)).collect();
+    assert!(
+        n.is_empty(),
+        "{} pixels differ, first {:?}, last {:?}",
+        n.len(),
+        n[0],
+        n[n.len() - 1]
+    );
+}
+
+/// Everything on the screen, put together as the processor would.
+fn picture(a: &mut Hand) -> Surface {
+    let mut s = Surface::new(a.l.w, a.l.h);
+    a.l.compose(&mut s);
+    s
+}
+
+#[test]
+fn a_page_pushes_the_other_away() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.open_settings();
+    a.wait(1.0);
+    let first = picture(&mut a);
+    a.l.show("prefs", "Display");
+    a.wait(0.05);
+    let scene = a.l.scene();
+    assert_eq!(
+        scene.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [Id::App, Id::Past, Id::App]
+    );
+    // The new page comes from the right, and the old one goes a little to the left under it.
+    assert!(
+        scene[2].to.x > 0 && scene[2].to.x + scene[2].to.w == 412,
+        "{scene:?}"
+    );
+    assert!(
+        scene[1].from.x > 0 && scene[1].to.w == scene[2].to.x,
+        "{scene:?}"
+    );
+    a.wait(1.0);
+    assert!(!a.l.page_turns());
+    let second = picture(&mut a);
+    assert!(first != second);
+    // The other way round: the page that is left goes away to the right.
+    a.l.host_back();
+    a.wait(0.05);
+    let scene = a.l.scene();
+    assert_eq!(scene[2].id, Id::Past);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some(settings::PANEL));
+    assert!(picture(&mut a) == first);
+}
+
+#[test]
+fn lists_go_past_their_ends_and_come_back() {
+    for (id, page) in [("prefs", "Display"), ("settings", "")] {
+        goes_past_its_ends(id, page);
+    }
+}
+fn goes_past_its_ends(id: &str, page: &str) {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.show(id, page);
+    a.wait(1.0);
+    let still = picture(&mut a);
+    let list = |a: &Hand| a.l.settings_list().or_else(|| a.l.host_list()).unwrap();
+    let top = list(&a).to.y;
+    a.l.finger(Touch::Down, 0, 200.0, 300.0, a.t);
+    for i in 1..=10 {
+        a.wait(1.01 / 60.0);
+        a.l.finger(Touch::Move, 0, 200.0, 300.0 + 30.0 * i as f32, a.t);
+    }
+    let put = list(&a);
+    assert!(put.to.y > top + 40 && put.to.y < top + 200, "{put:?}");
+    // Nothing of the body is left behind where it was.
+    let s = picture(&mut a);
+    let back = 0xff00_0000 | a.l.theme.surface;
+    assert!((0..412).all(|x| s.at(x, top + 30) == back));
+    a.l.finger(Touch::Up, 0, 200.0, 600.0, a.t);
+    a.wait(1.5);
+    assert!(picture(&mut a) == still);
+}
+
+#[test]
+fn switches_slide() {
+    let mut a = launcher(412, 892, 0, &[("autoRotate", false.into())]);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    let off = picture(&mut a);
+    let at = a.l.host_at().unwrap();
+    let i = a.l.hosts.all[at]
+        .view
+        .body
+        .iter()
+        .position(|i| matches!(i, crate::native::Item::Row(r) if r.title == "Touch to wake"))
+        .unwrap();
+    let (r, v) = (a.l.hosts.all[at].place(i), a.l.hosts.all[at].viewport);
+    let (x, y) = ((v.x + r.x + r.w / 2) as f32, (v.y + r.y + r.h / 2) as f32);
+    a.press(x, y);
+    a.wait(0.05);
+    let half = picture(&mut a);
+    a.wait(1.0);
+    let on = picture(&mut a);
+    assert!(half != off && half != on && on != off);
+    // Only the switch is different from what it was.
+    let changed: Vec<_> = (0..892)
+        .flat_map(|y| (0..412).map(move |x| (x, y)))
+        .filter(|&(x, y)| on.at(x, y) != off.at(x, y))
+        .collect();
+    assert!(
+        changed
+            .iter()
+            .all(|p| p.0 > 412 - 100 && (p.1 as f32 - y).abs() < 30.0)
+    );
+}
+
+#[test]
+fn dialogs_rise_and_go_down_again() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let folder = std::env::temp_dir().join(format!("pshell-rise-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    a.l.show("files", folder.to_str().unwrap());
+    a.wait(1.0);
+    while a.l.hosts.all[a.l.host_at().unwrap()].waits() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.wait(0.1);
+    }
+    let before = picture(&mut a);
+    // One of the buttons in the title asks something.
+    let at = a.l.host_at().unwrap();
+    let mut n = 1; // the first one searches
+    while !a.l.host_asks() {
+        let hit = a.l.hosts.all[at]
+            .action(n)
+            .expect("something that asks")
+            .middle();
+        a.press(hit.0, hit.1);
+        a.wait(0.04);
+        n += 1;
+    }
+    let y = |a: &Hand| a.l.dialog_put().map(|p| p.to.y);
+    let first = y(&a).unwrap();
+    a.wait(0.08);
+    assert!(y(&a).unwrap() < first);
+    a.wait(1.0);
+    assert_eq!(y(&a), None);
+    assert!(a.l.host_asks());
+    let there = picture(&mut a);
+    assert!(there != before);
+    a.l.host_back();
+    a.wait(0.05);
+    assert!(y(&a).is_some());
+    a.wait(1.0);
+    assert!(y(&a).is_none());
+    same(&picture(&mut a), &before);
+    std::fs::remove_dir(&folder).unwrap();
+}
+
+#[test]
+fn a_notification_goes_and_the_rest_comes_up() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let note = |id| Note {
+        id,
+        app: "Mail".into(),
+        from: String::new(),
+        title: format!("Letter {id}"),
+        body: "Hello".into(),
+        opens: false,
+        urgent: false,
+    };
+    (1..=3).for_each(|i| a.l.note(note(i)));
+    a.pull((200.0, 3.0), (200.0, 700.0));
+    a.wait(1.0);
+    let place = |a: &Hand, id| {
+        let hit = a.l.shade.hits.iter().find(|h| h.1 == shade::Item::Note(id));
+        hit.map(|h| h.0)
+    };
+    // The newest is on top. The one in the middle goes.
+    let (x, y) = place(&a, 2).unwrap().middle();
+    let next = place(&a, 1).unwrap();
+    a.pull((x, y), (x + 200.0, y));
+    assert!(place(&a, 2).is_some());
+    a.wait(1.5);
+    assert!(place(&a, 2).is_none() && place(&a, 1).unwrap().y < next.y);
+    assert!(a.l.actions().contains(&Action::NoteGone(2)));
+    // At rest it looks as if it had been drawn just now.
+    let there = picture(&mut a);
+    a.l.draw_shade();
+    same(&there, &picture(&mut a));
+}
+
+#[test]
+fn screenshot_from_the_control_center() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.pull((200.0, 3.0), (200.0, 700.0));
+    a.wait(1.0);
+    let hit =
+        a.l.shade
+            .hits
+            .iter()
+            .find(|h| h.1 == shade::Item::Shot)
+            .unwrap();
+    let (x, y) = hit.0.middle();
+    a.l.actions();
+    a.press(x, y);
+    // Not before the control center is out of the picture.
+    assert!(!a.l.actions().contains(&Action::Screenshot));
+    a.wait(1.5);
+    assert!(a.l.actions().contains(&Action::Screenshot));
+}
+
+/// Takes a picture as the session does, and says that it was saved.
+fn shoot(a: &mut Hand, path: &Path) {
+    let pic = std::sync::Arc::new(crate::screen::screenshot::frame(&mut a.l));
+    a.l.shot_taken(&pic);
+    a.l.screenshot_finished(Ok(path.into()));
+}
+fn shot_there(a: &mut Hand) -> Option<Rect> {
+    let scene = a.l.scene();
+    scene.iter().find(|p| p.id == Id::Shot).map(|p| p.to)
+}
+impl Hand {
+    fn edit(&mut self, what: editor::What) {
+        let hit = self.l.edit.hits.iter().find(|h| h.1 == what);
+        let (x, y) = hit
+            .unwrap_or_else(|| panic!("{what:?} isn't there"))
+            .0
+            .middle();
+        self.press(x, y);
+    }
+}
+
+#[test]
+fn a_new_screenshot_waits_in_the_corner() {
+    for app in ["", "settings", "files", "calculator"] {
+        let mut a = launcher(412, 892, 0, &[]);
+        if !app.is_empty() {
+            a.l.show(app, "");
+            a.wait(1.2);
+        }
+        let before = picture(&mut a);
+        shoot(&mut a, Path::new("/test/a.png"));
+        // From the whole screen into the corner.
+        a.wait(0.05);
+        let first = shot_there(&mut a).unwrap();
+        a.wait(1.0);
+        let r = shot_there(&mut a).unwrap();
+        assert!(
+            first.w > 2 * r.w && r.x < 20 && r.w < 140 && r.y + r.h < 892,
+            "{app} {r:?}"
+        );
+        // It doesn't get into the next picture.
+        alike(&before, &crate::screen::screenshot::frame(&mut a.l), 30);
+        shoot(&mut a, Path::new("/test/b.png"));
+        a.wait(1.0);
+        // A finger sends it away.
+        let (x, y) = shot_there(&mut a).unwrap().middle();
+        a.pull((x, y), (x - 60.0, y));
+        a.wait(0.8);
+        assert!(shot_there(&mut a).is_none());
+        // Otherwise it goes by itself.
+        shoot(&mut a, Path::new("/test/c.png"));
+        a.wait(4.0);
+        assert!(shot_there(&mut a).is_some());
+        a.wait(3.0);
+        assert!(shot_there(&mut a).is_none() && !a.l.edit.on);
+        alike(&before, &picture(&mut a), 30);
+        // What it said is in the control center.
+        assert!(a.l.shade.notes.iter().any(|n| n.body == "c.png"));
+    }
+}
+
+#[test]
+fn a_screenshot_is_cut_drawn_on_and_saved() {
+    use editor::What;
+    let dir = crate::native::storage::home().join("editor-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Shot.png");
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.show("settings", "");
+    a.wait(1.2);
+    let before = picture(&mut a);
+    shoot(&mut a, &file);
+    a.wait(1.0);
+    let (x, y) = shot_there(&mut a).unwrap().middle();
+    a.press(x, y);
+    a.wait(1.5);
+    assert!(a.l.edit.on && a.l.scene().len() == 1);
+    let whole = a.l.edit.edit.clone();
+    assert_eq!(whole.crop, [0.0, 0.0, 412.0, 892.0]);
+
+    // The corner at the top left, a quarter in.
+    let [px, py, pw, ph] = a.l.edit_place();
+    a.pull(
+        (px + 2.0, py + 2.0),
+        (px + 2.0 + pw / 4.0, py + 2.0 + ph / 4.0),
+    );
+    let c = a.l.edit.edit.crop;
+    assert!(
+        (c[0] - 103.0).abs() < 3.0 && (c[1] - 223.0).abs() < 3.0 && c[2] == 412.0,
+        "{c:?}"
+    );
+    // Back and forth.
+    a.edit(What::Undo);
+    assert_eq!(a.l.edit.edit, whole);
+    a.edit(What::Redo);
+    assert_eq!(a.l.edit.edit.crop, c);
+
+    // A line on what is left, close to the middle.
+    a.edit(What::Tool(Some(crate::draw::marks::Tool::Pen)));
+    a.wait(0.1);
+    let [px, py, pw, ph] = a.l.edit_place();
+    let mid = (px + pw / 2.0, py + ph / 2.0);
+    a.pull((mid.0 - 40.0, mid.1), (mid.0 + 40.0, mid.1));
+    a.wait(0.1);
+    assert_eq!(a.l.edit.edit.marks.len(), 1);
+    let red = |c: u32| c & 0xffffff == 0xe5484d;
+    assert!(red(picture(&mut a).at(mid.0 as i32, mid.1 as i32)));
+
+    // It asks before that is lost.
+    a.edit(What::Close);
+    assert!(a.l.edit.on);
+    a.edit(What::Keep);
+    a.edit(What::Save);
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.wait(0.02);
+        if !a.l.edit_waits() {
+            break;
+        }
+    }
+    a.wait(8.0);
+    assert!(!a.l.edit.on);
+    alike(&before, &picture(&mut a), 30);
+    let out = image::open(dir.join("Shot_edited.png"))
+        .unwrap()
+        .into_rgb8();
+    let (w, h) = ((c[2] - c[0]).round() as i32, (c[3] - c[1]).round() as i32);
+    assert!((out.width() as i32 - w).abs() <= 1 && (out.height() as i32 - h).abs() <= 1);
+    assert_eq!(
+        out.get_pixel(out.width() / 2, out.height() / 2).0,
+        [0xe5, 0x48, 0x4d]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn drawing_lands_where_the_finger_was() {
+    use crate::draw::marks::Tool;
+    use editor::What;
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.show("settings", "");
+    a.wait(1.2);
+    shoot(&mut a, Path::new("/test/a.png"));
+    a.wait(1.0);
+    let (x, y) = shot_there(&mut a).unwrap().middle();
+    a.press(x, y);
+    a.wait(1.0);
+    for turn in 0..4 {
+        a.edit(What::Tool(None));
+        if turn > 0 {
+            a.edit(What::Turn);
+        }
+        a.edit(What::Tool(Some(Tool::Frame)));
+        // Two fingers bring it closer.
+        let (x, y) = a.l.edit.canvas.middle();
+        a.l.finger(Touch::Down, 0, x - 30.0, y, a.t);
+        a.l.finger(Touch::Down, 1, x + 30.0, y, a.t);
+        for i in 0..8 {
+            let d = 30.0 + 5.0 * i as f32;
+            a.l.finger(Touch::Move, 0, x - d, y + i as f32, a.t);
+            a.l.finger(Touch::Move, 1, x + d, y + i as f32, a.t);
+            a.wait(0.02);
+        }
+        a.l.finger(Touch::Up, 0, x, y, a.t);
+        a.l.finger(Touch::Up, 1, x, y, a.t);
+        a.wait(0.05);
+        assert!(
+            a.l.edit.zoom > 2.0 && a.l.edit.edit.marks.is_empty(),
+            "{turn}"
+        );
+        let clean = picture(&mut a);
+        // While the finger is down it looks as it does afterwards.
+        a.l.finger(Touch::Down, 0, x - 50.0, y - 40.0, a.t);
+        a.l.finger(Touch::Move, 0, x, y, a.t);
+        a.l.finger(Touch::Move, 0, x + 50.0, y + 40.0, a.t);
+        let live = picture(&mut a);
+        a.l.finger(Touch::Up, 0, x + 50.0, y + 40.0, a.t);
+        a.wait(0.05);
+        let done = picture(&mut a);
+        let c = a.l.edit.canvas;
+        let mut far = 0;
+        for yy in c.y..c.y + c.h {
+            for xx in 0..412 {
+                let d = |s: &Surface| {
+                    let (p, q) = (s.at(xx, yy), live.at(xx, yy));
+                    (0..3)
+                        .map(|i| (p >> (i * 8) & 255).abs_diff(q >> (i * 8) & 255))
+                        .max()
+                };
+                far += (d(&done) > Some(120)) as i32;
+            }
+        }
+        assert!(far < 60, "turned {turn} times: {far} pixels are elsewhere");
+        a.edit(What::Undo);
+        alike(&clean, &picture(&mut a), a.l.edit.canvas.y);
+    }
+}
+
+#[test]
+fn the_editor_makes_room_for_what_matters_more() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let open = |a: &mut Hand| {
+        shoot(a, Path::new("/test/a.png"));
+        a.wait(1.0);
+        let (x, y) = shot_there(a).unwrap().middle();
+        a.press(x, y);
+        a.wait(1.0);
+        assert!(a.l.edit.on);
+    };
+    let before = picture(&mut a);
+    open(&mut a);
+    // Up from the bottom edge, and in from the side.
+    a.pull((200.0, 889.0), (200.0, 700.0));
+    a.wait(1.0);
+    assert!(!a.l.edit.on);
+    alike(&before, &picture(&mut a), 30);
+    open(&mut a);
+    a.pull((2.0, 400.0), (150.0, 400.0));
+    a.wait(1.0);
+    assert!(!a.l.edit.on);
+    // Another shape of the screen, and the lock screen over it.
+    open(&mut a);
+    a.l.resize(892, 412, 1);
+    a.wait(0.5);
+    assert!(a.l.edit.on && a.l.edit.canvas.w == 892);
+    a.l.lock_now();
+    a.wait(0.5);
+    assert!(a.l.scene().iter().all(|p| p.id != Id::Edit));
+    a.pull((400.0, 390.0), (400.0, 20.0));
+    a.wait(1.0);
+    assert!(a.l.edit.on && a.l.scene()[0].id == Id::Edit);
+    // An app that opens is what is seen.
+    a.l.show("calculator", "");
+    a.wait(1.0);
+    assert!(!a.l.edit.on && a.l.front() == Some("@calculator"));
+}
+
+#[test]
+fn a_page_is_pictured_as_a_whole() {
+    use editor::What;
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.show("settings", "");
+    a.wait(1.2);
+    shoot(&mut a, Path::new("/test/a.png"));
+    a.wait(1.0);
+    let (x, y) = shot_there(&mut a).unwrap().middle();
+    a.press(x, y);
+    a.wait(1.0);
+    a.edit(What::Whole);
+    let long = a.l.edit.pic.clone().unwrap();
+    assert!(
+        a.l.edit.long && long.w == 412 && long.h > 1200,
+        "{}",
+        long.h
+    );
+    // It ends as the page does when it was pulled up all the way.
+    a.edit(What::Undo);
+    assert!(!a.l.edit.long && a.l.edit.pic.as_ref().unwrap().h == 892);
+    a.edit(What::Close);
+    a.wait(1.0);
+    for _ in 0..4 {
+        a.pull((200.0, 800.0), (200.0, 200.0));
+        a.wait(1.0);
+    }
+    let end = picture(&mut a);
+    for y in 500..860 {
+        for x in 0..412 {
+            assert_eq!(end.at(x, y), long.at(x, y + long.h - 892), "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn three_fingers_take_a_picture() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let go = |a: &mut Hand, n: i32, by: f32| {
+        a.l.actions();
+        (0..n).for_each(|i| {
+            a.l.finger(Touch::Down, i, 100.0 + 90.0 * i as f32, 300.0, a.t)
+        });
+        for s in 1..=10 {
+            for i in 0..n {
+                let y = 300.0 + by * s as f32 / 10.0;
+                a.l.finger(Touch::Move, i, 100.0 + 90.0 * i as f32, y, a.t);
+            }
+            a.wait(0.02);
+        }
+        (0..n).for_each(|i| {
+            a.l.finger(Touch::Up, i, 100.0 + 90.0 * i as f32, 300.0 + by, a.t)
+        });
+        a.wait(1.0);
+        let shots =
+            a.l.actions()
+                .iter()
+                .filter(|x| **x == Action::Screenshot)
+                .count();
+        assert!(a.l.owners.is_empty() && a.l.shade.open.x == 0.0);
+        shots
+    };
+    for app in ["", "settings"] {
+        if !app.is_empty() {
+            a.l.show(app, "");
+            a.wait(1.2);
+        }
+        let before = picture(&mut a);
+        assert_eq!(go(&mut a, 3, 160.0), 1, "{app}");
+        alike(&before, &picture(&mut a), 30);
+        assert_eq!(go(&mut a, 3, 30.0), 0);
+    }
+    a.l.cfg.all.insert("threeFingers".into(), false.into());
+    assert_eq!(go(&mut a, 3, 160.0), 0);
+}
+
+#[test]
+fn a_tap_on_the_status_bar_goes_to_the_top() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    let at = a.l.host_at().unwrap();
+    a.pull((380.0, 700.0), (380.0, 300.0));
+    a.wait(1.5);
+    let h = &a.l.hosts.all[at];
+    assert!(
+        h.roll.x > 100.0,
+        "{} of {} on {}",
+        h.roll.x,
+        h.roll.max,
+        h.view.title
+    );
+    a.press(200.0, 8.0);
+    a.wait(1.2);
+    assert!(a.l.hosts.all[at].roll.x.abs() < 1.0);
+}
+
+#[test]
+fn two_taps_on_nothing_lock() {
+    let mut a = launcher(412, 892, 0, &[]);
+    // Not far apart, and not slowly.
+    a.press(206.0, 420.0);
+    a.wait(0.8);
+    a.press(206.0, 420.0);
+    a.wait(0.1);
+    assert!(!a.l.lock.on);
+    a.wait(0.8);
+    a.press(206.0, 420.0);
+    a.wait(0.1);
+    a.press(210.0, 424.0);
+    a.wait(0.1);
+    assert!(a.l.lock.on);
+}
+
+#[test]
+fn the_charger_is_noticed() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.set_status(Some((40, false)), None);
+    a.wait(0.2);
+    assert!(a.l.level_put().is_none());
+    a.l.set_status(Some((40, true)), None);
+    a.wait(0.4);
+    let early = a.l.layers[Id::Level as usize].s.px.clone();
+    assert!(a.l.level_put().is_some());
+    a.wait(1.2);
+    assert_ne!(
+        early,
+        a.l.layers[Id::Level as usize].s.px,
+        "the ring fills up"
+    );
+    a.wait(3.0);
+    assert!(a.l.level_put().is_none());
+    // Only when it is plugged in, not with every percent.
+    a.l.set_status(Some((41, true)), None);
+    a.wait(0.4);
+    assert!(a.l.level_put().is_none());
+    a.l.lock_now();
+    a.l.set_status(Some((41, false)), None);
+    a.l.set_status(Some((41, true)), None);
+    a.wait(0.6);
+    assert!(a.l.level_put().is_some(), "on the lock screen too");
+}
+
+#[test]
+fn the_night_light_comes_in_the_evening() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.cfg.all.insert("nightLight".into(), true.into());
+    assert_eq!(a.l.warmth(), 0.0, "not on a screen that can't");
+    a.l.set_can_warm(true);
+    assert!(a.l.warmth() > 0.0);
+    a.l.cfg.all.insert("nightAuto".into(), true.into());
+    a.l.night_falls(12);
+    assert_eq!(a.l.warmth(), 0.0);
+    a.l.night_falls(21);
+    assert!(a.l.warmth() > 0.0);
+    // What the user decides holds until the morning.
+    a.l.cfg.all.insert("nightLight".into(), false.into());
+    a.l.night_falls(23);
+    assert_eq!(a.l.warmth(), 0.0);
+}
+
+#[test]
+fn the_player_widget_plays_and_pauses() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.add_widget(widgets::Kind::Music);
+    a.l.add_widget(widgets::Kind::Battery);
+    assert_eq!(a.l.widgets.layout.len(), 2);
+    a.l.set_media(Some(Media {
+        title: "Aria".into(),
+        artist: String::new(),
+        playing: true,
+        art: None,
+    }));
+    a.wait(0.2);
+    let tile = a.l.widgets.layout[0];
+    a.l.page.jump(tile.place.page as f32 * a.l.w as f32);
+    a.wait(0.2);
+    let c = a.l.cell(tile.place);
+    let (x, y) = (c.x + c.w / 2, a.l.d.pages.y + c.y + c.h / 2);
+    let (_, r) = a.l.widget_hit(x as f32, y as f32).unwrap();
+    a.l.actions();
+    let plays = |a: &mut Hand, x: i32| {
+        a.press(x as f32, (r.y + r.h / 2) as f32);
+        a.wait(0.1);
+        let all = a.l.actions();
+        all.into_iter().find_map(|x| match x {
+            Action::Play(what) => Some(what),
+            _ => None,
+        })
+    };
+    assert_eq!(plays(&mut a, r.x + r.w - 30), Some("Next"));
+    assert_eq!(plays(&mut a, r.x + r.w - 75), Some("PlayPause"));
+}
+
+/// The middle of a button in the strip: 0 to 2 from the left.
+fn nav_button(a: &Hand, i: i32) -> (f32, f32) {
+    let step = (a.l.w * 27 / 100).min(150);
+    (
+        (a.l.w / 2 + (i - 1) * step) as f32,
+        (a.l.h - a.l.nav() / 2) as f32,
+    )
+}
+impl Hand {
+    fn nav(&mut self, i: i32) {
+        let (x, y) = nav_button(self, i);
+        self.press(x, y);
+        self.wait(1.0);
+    }
+    /// The home button of the device, for this long.
+    fn home_key(&mut self, s: f64) {
+        self.l.home_button(true, self.t);
+        self.wait(s);
+        self.l.home_button(false, self.t);
+    }
+}
+
+#[test]
+fn three_buttons() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        for blur in [false, true] {
+            let set = [("nav", "buttons".into()), ("blur", blur.into())];
+            let mut a = launcher(w, h, 3, &set);
+            let (wf, hf) = (w as f32, h as f32);
+            a.wait(0.5);
+            for id in ["x0", "x1"] {
+                a.l.launch(id);
+                a.l.window_ready(id);
+                a.wait(1.0);
+            }
+            a.l.actions();
+            // Apps end above the buttons, and going back is up to them.
+            assert_eq!(a.l.app_area().h, h - a.l.d.status - a.l.nav());
+            a.nav(0);
+            assert_eq!(a.l.actions(), [Action::Back]);
+            // Nothing is swiped up from there any more.
+            a.pull((wf / 2.0, hf - 2.0), (wf / 2.0, hf * 0.3));
+            a.wait(1.0);
+            assert!(a.l.front() == Some("x1") && !a.l.recents.on);
+            a.nav(1);
+            assert!(a.l.front().is_none() && !a.l.opened());
+            // The recent apps, and once more: the one before.
+            a.l.launch("x0");
+            a.l.window_ready("x0");
+            a.wait(1.0);
+            a.nav(2);
+            assert!(a.l.recents.on);
+            a.nav(2);
+            assert!(!a.l.recents.on);
+            assert_eq!(a.l.front(), Some("x1"));
+            // Back closes what is open on the home screen, one after the other.
+            a.nav(1);
+            a.pull((wf / 2.0, hf * 0.55), (wf / 2.0, hf * 0.1));
+            a.wait(1.0);
+            assert!(a.l.opened());
+            a.nav(0);
+            assert!(!a.l.opened());
+            a.nav(2);
+            a.nav(0);
+            assert!(!a.l.recents.on);
+        }
+    }
+}
+
+#[test]
+fn a_finger_that_leaves_a_button_presses_nothing() {
+    let mut a = launcher(412, 869, 1, &[("nav", "buttons".into())]);
+    a.wait(0.5);
+    let before = a.l.layers[0].s.px.clone();
+    let (x, y) = nav_button(&a, 2);
+    a.l.finger(Touch::Down, 0, x, y, a.t);
+    a.wait(0.1);
+    assert!(a.l.layers[0].s.px != before, "it lights up");
+    a.l.finger(Touch::Move, 0, x, y - 200.0, a.t);
+    a.l.finger(Touch::Up, 0, x, y - 200.0, a.t);
+    a.wait(0.5);
+    assert!(!a.l.recents.on);
+    assert!(a.l.layers[0].s.px == before, "and is as it was");
+    // The other way round for who is used to that.
+    let set = [("nav", "buttons".into()), ("navBack", "right".into())];
+    let mut a = launcher(412, 869, 1, &set);
+    a.wait(0.5);
+    a.nav(0);
+    assert!(a.l.recents.on);
+}
+
+#[test]
+fn the_app_list_ends_above_the_buttons() {
+    for blur in [false, true] {
+        let set = [("nav", "buttons".into()), ("blur", blur.into())];
+        let mut a = launcher(412, 869, 60, &set);
+        a.pull((206.0, 480.0), (206.0, 80.0));
+        a.wait(1.0);
+        assert!(a.l.opened());
+        a.l.roll.x = a.l.roll.max;
+        a.wait(0.1);
+        let last = a.l.slot(a.l.listed.len() - 1);
+        let end = last.y + last.h - a.l.roll.x as i32;
+        assert!(end <= 869 - a.l.nav(), "{end}");
+        for p in a.l.scene() {
+            assert!(
+                p.id != Id::Sheet || p.to.y + p.to.h <= 869 - a.l.nav(),
+                "{p:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_home_button() {
+    let mut a = launcher(412, 869, 2, &[("nav", "key".into())]);
+    assert_eq!(a.l.nav(), 0, "apps have the whole screen");
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    assert_eq!(a.l.app_area().h, 869 - a.l.d.status);
+    // The keyboard comes up from the lower edge, and nothing else does.
+    a.pull((206.0, 867.0), (206.0, 600.0));
+    a.wait(1.0);
+    assert!(a.l.front() == Some("x0") && a.l.keys.to == Typing::App);
+    a.home_key(0.1);
+    a.wait(1.0);
+    assert!(a.l.front().is_none() && a.l.keys.to == Typing::Nobody);
+    // Twice, or held: the recent apps.
+    a.home_key(0.05);
+    a.wait(0.1);
+    a.home_key(0.05);
+    a.wait(1.0);
+    assert!(a.l.recents.on);
+    a.home_key(0.1);
+    a.wait(1.0);
+    assert!(!a.l.recents.on);
+    a.l.home_button(true, a.t);
+    a.wait(0.7);
+    assert!(a.l.recents.on, "while it is still down");
+    a.l.home_button(false, a.t);
+    a.wait(1.0);
+    assert!(a.l.recents.on, "letting go doesn't close them");
+    // On a dark screen it wakes, and only that; then it opens what has no PIN.
+    a.home_key(0.1);
+    a.wait(1.0);
+    a.l.set_screen(false);
+    a.wait(1.0);
+    a.home_key(0.1);
+    a.wait(1.0);
+    assert!(!a.l.is_dark() && a.l.lock.on);
+    a.home_key(0.1);
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+}
+
+#[test]
+fn the_home_button_asks_for_the_pin() {
+    for glass in [false, true] {
+        let (mut a, d) = pinned(&format!("home{glass}"), 412, 869);
+        a.l.cfg.all.insert("lockGlass".into(), glass.into());
+        a.l.lock_now();
+        a.wait(0.5);
+        for _ in 0..3 {
+            a.home_key(0.1);
+            a.wait(1.0);
+            assert!(a.l.lock.on && a.l.lock.asking, "never past it");
+        }
+        a.l.go(nav::Go::Recents);
+        a.wait(0.5);
+        assert!(a.l.lock.on && !a.l.recents.on);
+        a.l.go(nav::Go::Back);
+        a.wait(1.5);
+        assert!(a.l.lock.on && !a.l.lock.asking && a.l.lock.fade.is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn random_fingers_with_buttons() {
+    at_once(&["buttons", "key"], |way| {
+        let mut seed = 4711u64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let blur = *way == "buttons";
+        let set = [
+            ("nav", (*way).into()),
+            ("blur", blur.into()),
+            ("dockShape", "edge".into()),
+        ];
+        let mut a = launcher(412, 732, 30, &set);
+        let mut seen = 0;
+        for _ in 0..1500 {
+            let what = [Touch::Down, Touch::Move, Touch::Up, Touch::Cancel][rnd(4) as usize];
+            let y = if rnd(3) == 0 { 712 } else { rnd(732) } as f32;
+            a.l.finger(what, rnd(2) as i32, rnd(412) as f32, y, a.t);
+            if rnd(6) == 0 {
+                a.l.home_button(rnd(2) == 0, a.t);
+            }
+            if rnd(40) == 0 {
+                a.l.lock_now();
+            }
+            a.wait(rnd(6) as f64 * 0.05);
+            seen += a.l.recents.on as i32;
+            if let Some(id) = a.l.front().map(String::from)
+                && rnd(30) == 0
+            {
+                a.l.window_gone(&id);
+            }
+            a.l.actions();
+        }
+        assert!(seen > 5, "{way}: {seen}");
+    });
+}
+
+#[test]
+fn the_dock_fills_the_bottom() {
+    for (w, h) in [(320, 568), (412, 869), (1280, 800)] {
+        for way in ["swipes", "buttons", "key"] {
+            for blur in [false, true] {
+                let set = [
+                    ("dockShape", "edge".into()),
+                    ("nav", way.into()),
+                    ("blur", blur.into()),
+                ];
+                let mut a = launcher(w, h, 0, &set);
+                a.wait(0.2);
+                let bar = dock_bar(&a.l.d, w, h, 1.0);
+                assert_eq!((bar.x, bar.w, bar.y + bar.h), (0, w, h), "{way}");
+                // Everything of it is there, above the strip, and nothing lies under it.
+                let c = a.l.dock_cell(0);
+                let icon = c.y + a.l.d.icon;
+                assert!(c.y >= bar.y && icon <= h - a.l.nav(), "{way} {w}");
+                assert!(a.l.d.search.y + a.l.d.search.h <= bar.y, "{way} {w}");
+                assert!(a.l.d.pages.y + a.l.d.pages.h <= a.l.d.search.y);
+                // Its corners are square: at both sides it is as in the middle.
+                let s = &a.l.layers[0].s;
+                let y = bar.y + 3;
+                let plain = launcher(w, h, 0, &[("dock", serde_json::json!([])), set[1].clone()]);
+                for x in [0, w - 1] {
+                    assert_ne!(s.at(x, y), plain.l.layers[0].s.at(x, y), "{way} at {x}");
+                }
+                a.press(c.middle().0, c.y as f32 + 10.0);
+                assert_eq!(a.launched(), ["phone"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_plate_is_where_it_was() {
+    // The strip of the pill is what the dock was made for.
+    let a = launcher(412, 869, 0, &[]);
+    let d = &a.l.d;
+    assert_eq!(d.dock.y, 869 - d.icon - 46);
+}
+
+/// Everything the lock screen shows.
+fn lock_picture(a: &Hand) -> Vec<u32> {
+    a.l.layers[Id::Lock as usize].s.px.clone()
+}
+
+#[test]
+fn the_glass_lifts_and_lies_down_again() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        for blur in [false, true] {
+            let mut a = launcher(w, h, 0, &[("blur", blur.into())]);
+            a.wait(0.5);
+            a.l.lock_now();
+            a.wait(1.0);
+            let lies = lock_picture(&a);
+            let (x, y) = (w as f32 / 2.0, h as f32 * 0.9);
+            a.l.finger(Touch::Down, 0, x, y, a.t);
+            for i in 1..=8 {
+                a.l.finger(Touch::Move, 0, x, y - 20.0 * i as f32, a.t);
+                a.wait(0.03);
+            }
+            assert!(a.l.lock.edge.is_some());
+            let up = lock_picture(&a);
+            // Only its edge is drawn, and the rest is as it was.
+            let rest = (h - 70) as usize * w as usize;
+            assert!(up[..rest] == lies[..rest] && up[rest..] != lies[rest..]);
+            assert_eq!(up[up.len() - w as usize], 0, "a round corner");
+            // It costs nothing while the finger rests.
+            let n = a.l.redraws;
+            a.wait(0.3);
+            assert_eq!(a.l.redraws, n);
+            // Not far enough, slowly: it lies as before.
+            a.l.finger(Touch::Move, 0, x, y - 20.0, a.t);
+            a.wait(0.3);
+            a.l.finger(Touch::Up, 0, x, y - 20.0, a.t);
+            a.wait(1.5);
+            assert!(a.l.lock.on && a.l.lock.edge.is_none());
+            assert!(lock_picture(&a) == lies);
+            assert_eq!(a.l.scene().len(), 1);
+            a.pull((x, y), (x, h as f32 * 0.1));
+            a.wait(1.5);
+            assert!(!a.l.lock.on);
+        }
+    }
+}
+
+#[test]
+fn the_pin_pad_follows_the_finger() {
+    let (mut a, d) = pinned("follows", 412, 869);
+    a.l.lock_now();
+    a.wait(1.0);
+    let time = lock_picture(&a);
+    // Part of the way and back: nothing was asked, and the shortcuts work again.
+    a.l.finger(Touch::Down, 0, 206.0, 780.0, a.t);
+    for i in 1..=6 {
+        a.wait(0.05);
+        a.l.finger(Touch::Move, 0, 206.0, 780.0 - 10.0 * i as f32, a.t);
+    }
+    let part = a.l.lock.fade.as_ref().unwrap().t.x;
+    assert!((0.1..0.5).contains(&part), "{part}");
+    assert!(!a.l.lock.asking && lock_picture(&a) != time);
+    a.wait(0.3);
+    a.l.finger(Touch::Up, 0, 206.0, 720.0, a.t);
+    a.wait(1.5);
+    assert!(!a.l.lock.asking && a.l.lock.fade.is_none());
+    assert!(lock_picture(&a) == time);
+    // All the way: its keys work while they still settle.
+    a.pull((206.0, 780.0), (206.0, 400.0));
+    assert!(a.l.lock.asking && a.l.lock.fade.is_some());
+    let r = a.l.lock.hits[4].0.middle();
+    a.press(r.0, r.1);
+    assert_eq!(a.l.lock.typed.len(), 1);
+    a.wait(1.5);
+    let pad = lock_picture(&a);
+    a.l.draw_lock();
+    assert!(lock_picture(&a) == pad, "it ends as it is drawn");
+    // And down again.
+    a.pull((206.0, 300.0), (206.0, 700.0));
+    a.wait(1.5);
+    assert!(!a.l.lock.asking && a.l.lock.typed.is_empty());
+    assert!(lock_picture(&a) == time);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn the_time_wakes_and_makes_room() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.lock_now();
+    a.wait(1.0);
+    let time = lock_picture(&a);
+    a.l.set_screen(false);
+    a.wait(1.0);
+    a.l.set_screen(true);
+    a.wait(0.05);
+    let sum = |p: &[u32]| p.iter().map(|p| (p >> 8 & 255) as u64).sum::<u64>();
+    assert!(
+        sum(&lock_picture(&a)) < sum(&time) / 2,
+        "the light comes on"
+    );
+    a.wait(2.0);
+    assert!(lock_picture(&a) == time);
+    // A finger doesn't wait for it.
+    a.l.set_screen(false);
+    a.wait(1.0);
+    a.l.set_screen(true);
+    a.wait(0.05);
+    a.l.finger(Touch::Down, 0, 206.0, 500.0, a.t);
+    assert!(lock_picture(&a) == time);
+    a.l.finger(Touch::Cancel, 0, 206.0, 500.0, a.t);
+    // Without the glass there is none of it.
+    a.l.cfg.all.insert("lockGlass".into(), false.into());
+    a.l.set_screen(false);
+    a.wait(1.0);
+    a.l.set_screen(true);
+    a.wait(0.05);
+    assert!(a.l.lock.stretch.is_none() && lock_picture(&a) == time);
+}
+
+/// The wallpaper stays where it is under whatever comes and goes on the lock screen.
+#[test]
+fn the_wallpaper_under_the_lock_stays() {
+    // Far at the left, where there is only wallpaper below the status bar.
+    let side = |p: &[u32]| -> Vec<u32> { (120..860).map(|y| p[y * 412 + 3]).collect() };
+    let green = |c: u32| (c >> 8 & 255) as i32;
+    let (mut a, d) = pinned("stays", 412, 869);
+    a.l.lock_now();
+    a.wait(1.0);
+    let from = side(&lock_picture(&a));
+    a.l.finger(Touch::Down, 0, 206.0, 780.0, a.t);
+    a.l.finger(Touch::Move, 0, 206.0, 760.0, a.t);
+    let to = side(&a.l.lock.fade.as_ref().unwrap().to.px);
+    for i in 0..=22 {
+        a.l.lock.fade.as_mut().unwrap().t.jump(i as f32 / 20.0);
+        a.l.show_fade();
+        for (y, c) in side(&lock_picture(&a)).iter().enumerate() {
+            let (low, high) = (
+                green(from[y]).min(green(to[y])),
+                green(from[y]).max(green(to[y])),
+            );
+            let c = green(*c);
+            assert!(
+                (low - 1..=high + 1).contains(&c),
+                "{low} {c} {high} at {y}, {i}"
+            );
+        }
+    }
+    a.l.finger(Touch::Cancel, 0, 206.0, 760.0, a.t);
+    a.wait(1.5);
+    // Notifications push the time together, and nothing else.
+    let tall = a.l.lock.tall.unwrap();
+    for i in 0..4 {
+        a.l.note(Note {
+            id: i + 1,
+            app: "Mail".into(),
+            from: "x0".into(),
+            title: "Note".into(),
+            body: "Hello".into(),
+            opens: true,
+            urgent: false,
+        });
+    }
+    assert!(a.l.lock.tall.unwrap().1 < tall.1 && a.l.lock.stretch.is_some());
+    while a.l.lock.stretch.is_some() {
+        assert!(side(&lock_picture(&a)) == from);
+        a.wait(0.02);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// What a frame of it costs. Not a test: `cargo test --release -- --ignored --nocapture glass_speed`.
+#[test]
+#[ignore]
+fn glass_speed() {
+    for (w, h, k) in [(640, 1136, 2.0), (1080, 2400, 2.6)] {
+        for blur in [false, true] {
+            let mut c = Config::load(Path::new("/nonexistent"));
+            c.all.insert("blur".into(), blur.into());
+            let mut l = Launcher::new(w, h, k, c, crate::apps::all(false)).unwrap();
+            l.lock_now();
+            l.scene();
+            let timed = |n: u32, f: &mut dyn FnMut(u32)| {
+                let t = std::time::Instant::now();
+                (0..n).for_each(f);
+                t.elapsed().as_secs_f64() * 1000.0 / n as f64
+            };
+            let lift = timed(60, &mut |i| {
+                l.lock.up.jump(100.0 + i as f32 * 5.0);
+                l.scene();
+            });
+            l.lock.up.jump(0.0);
+            l.scene();
+            let rows = l.lock.tall.unwrap();
+            l.stretch(None, rows);
+            let wake = timed(20, &mut |_| {
+                l.glass_tick(1.0 / 120.0);
+            });
+            l.still();
+            let first = timed(1, &mut |_| l.fade_begin());
+            let fade = timed(20, &mut |i| {
+                l.lock.fade.as_mut().unwrap().t.jump(i as f32 / 20.0);
+                l.show_fade();
+            });
+            let (whole, look) = (l.wall.bounds(), steel::look(Pane::Page, &l.theme, k));
+            let frost = timed(10, &mut |_| {
+                l.wall.frosted(whole, &look);
+            });
+            println!("the whole screen frosted: {frost:.2} ms");
+            println!(
+                "{w}x{h} blur {blur}: lift {lift:.2} ms, wake {wake:.2}, pad {fade:.2}, first {first:.1}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_icon_panel_dresses_the_home_screen() {
+    for blur in [false, true] {
+        let mut a = launcher(390, 844, 0, &[("blur", blur.into())]);
+        a.wait(0.2);
+        let plain = picture(&mut a);
+        a.down(200.0, 300.0);
+        a.wait(0.6);
+        a.up(200.0, 300.0);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu")
+        };
+        let (r, _) = rows.iter().find(|r| r.1 == Do::Dress).unwrap();
+        let (x, y) = r.middle();
+        let at = a.l.over_at;
+        a.tap(x + at.x as f32, y + at.y as f32);
+        a.wait(0.8);
+        assert!(a.l.over == Over::Dress);
+        let open = picture(&mut a);
+        let icon = Rect::new(0, 0, 390, a.l.over_at.y - 8);
+        let above = |s: &Surface| s.px[..(icon.w * icon.h) as usize].to_vec();
+        // On one layer or on two, what is blended may differ by a hair.
+        let same = |a: &[u32], b: &[u32]| {
+            let far = |a: u32, b: u32, c: u32| (a >> c & 255).abs_diff(b >> c & 255);
+            a.iter()
+                .zip(b)
+                .all(|(a, b)| [0, 8, 16].iter().all(|c| far(*a, *b, *c) <= 3))
+        };
+        assert!(same(&above(&open), &above(&plain)), "it only opens");
+
+        // Every style and every wear shows on the icons above.
+        let mut seen = vec![above(&open)];
+        let at = a.l.over_at;
+        let (w, left) = ((at.w - 64) as f32, (at.x + 32) as f32);
+        let spot = |i: f32, n: f32| left + w * (i + 0.5) / n;
+        let forms = at.y as f32 + 95.0;
+        let wears = at.y as f32 + 166.0;
+        for i in 1..5 {
+            a.tap(spot(i as f32, 5.0), forms);
+            a.wait(0.3);
+            assert!(!seen.contains(&above(&picture(&mut a))), "style {i}");
+            seen.push(above(&picture(&mut a)));
+        }
+        assert!(a.l.cfg.on("themedIcons"));
+        // Material icons have one look only.
+        a.tap(spot(2.0, 4.0), wears);
+        assert_eq!(a.l.cfg.str("iconWear"), "own");
+        a.tap(spot(0.0, 5.0), forms);
+        for (i, wear) in [(1, "dark"), (2, "clear"), (3, "tint")] {
+            a.tap(spot(i as f32, 4.0), wears);
+            a.wait(0.3);
+            assert_eq!(a.l.cfg.str("iconWear"), wear);
+            assert!(!seen.contains(&above(&picture(&mut a))), "{wear}");
+            seen.push(above(&picture(&mut a)));
+        }
+
+        // A slider follows the finger, also off its bar, and what it says is what one sees.
+        let hue = at.y as f32 + 212.0;
+        a.down(left + 20.0, hue);
+        a.to((left + 20.0, hue), (left + w * 0.6, hue - 200.0), 0.4);
+        a.up(left + w * 0.6, hue - 200.0);
+        let v = a.l.cfg.int("iconHue", 0, 400);
+        assert!((220..260).contains(&v), "{v}");
+        a.wait(0.3);
+        assert!(!seen.contains(&above(&picture(&mut a))));
+        let there = a.l.redraws;
+        a.wait(0.5);
+        assert_eq!(a.l.redraws, there, "it rests");
+
+        // Beside it, it closes, and only then is it saved, once.
+        a.l.actions.clear();
+        a.tap(200.0, 200.0);
+        a.wait(0.8);
+        assert!(a.l.over == Over::None && !a.l.opened());
+        let saved = |a: &Action| matches!(a, Action::Save(k) if k.contains(&"iconHue"));
+        assert_eq!(a.l.actions.iter().filter(|a| saved(a)).count(), 1);
+        let now = above(&picture(&mut a));
+        a.l.reload();
+        a.wait(0.2);
+        assert!(same(&now, &above(&picture(&mut a))), "as after a new start");
+    }
+}
+
+#[test]
+fn a_wallpaper_for_each_way_round() {
+    let dir = crate::native::storage::home().join("walls");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["alps", "sol-tall", "sol-wide"] {
+        std::fs::write(dir.join(format!("{f}.jpg")), "").unwrap();
+    }
+    let of = |name: &str, tall| {
+        wallpaper_file(&dir, name, tall)
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+    };
+    assert_eq!(of("sol", true).unwrap(), "sol-tall.jpg");
+    assert_eq!(of("sol", false).unwrap(), "sol-wide.jpg");
+    assert_eq!(of("alps", false).unwrap(), "alps.jpg");
+    assert_eq!(of("none", true), None);
+    let all = ["alps", "sol-tall", "sol-wide"].map(|f| dir.join(format!("{f}.jpg")));
+    assert_eq!(each_once(all.to_vec()), [all[1].clone(), all[0].clone()]);
+}
+
+#[test]
+fn text_can_be_read_on_any_wallpaper() {
+    let dir = crate::native::storage::home().join("inks");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, c, dark) in [
+        ("snow", 0xffe6_ebf0, true),
+        ("sand", 0xffdc_c8ae, true),
+        ("sea", 0xff2a_78b8, false),
+        ("night", 0xff10_1418, false),
+    ] {
+        let mut s = Surface::new(64, 64);
+        s.clear(s.bounds(), c);
+        let file = dir.join(format!("{name}.png"));
+        s.save(&file.to_string_lossy()).unwrap();
+        let wall = format!("file://{}", file.to_string_lossy().replace(' ', "%20"));
+        for theme in [true, false] {
+            let a = launcher(
+                390,
+                844,
+                0,
+                &[("wallpaper", wall.clone().into()), ("dark", theme.into())],
+            );
+            assert_eq!(a.l.ink().0 == DARK_INK, dark, "{name}");
+            // The clock is steel of the same kind.
+            let steel = a.l.wall_metal().0[1] & 255;
+            assert_eq!(steel < 128, dark, "{name}: {steel}");
+            // Whoever chose has the last word.
+            let set = [
+                ("wallpaper", wall.clone().into()),
+                ("wallpaperInk", "light".into()),
+            ];
+            assert_ne!(launcher(390, 844, 0, &set).l.ink().0, DARK_INK);
+        }
+    }
 }

@@ -1,4 +1,4 @@
-# Installing pShellMaterial
+# Installing pShell
 
 This guide gets the shell onto a phone or tablet that already runs Linux, and starts it at every
 boot. It takes about ten minutes. Read [what it can't do yet](#what-it-cant-do-yet) first.
@@ -8,7 +8,7 @@ boot. It takes about ten minutes. Read [what it can't do yet](#what-it-cant-do-y
 You need:
 
 - A phone or tablet with **Linux already installed**: postmarketOS, Mobian, Debian, Arch Linux ARM,
-  Fedora, Alpine, or NixOS. pShellMaterial is a shell, not a whole system: it replaces Phosh or
+  Fedora, Alpine, or NixOS. pShell is a shell, not a whole system: it replaces Phosh or
   Plasma Mobile, not Android.
 - A way to type commands on it: its own terminal, or SSH from a computer.
 - Your user name on it. Type `whoami` if you're not sure.
@@ -23,8 +23,8 @@ Find your processor with `uname -m`:
 
 ## 1. Download
 
-Open the [newest release](https://github.com/apexsur/pShellMaterial/releases/latest)
-and download two files for your system and processor: the shell (`pshellmaterial…`) and the
+Open the [newest release](https://github.com/apexsur/pShell/releases/latest)
+and download two files for your system and processor: the shell (`pshell…`) and the
 terminal (`arara…`).
 
 On the device itself you can use `wget` with each file's link, copied from that page.
@@ -35,10 +35,10 @@ In the folder with the two files:
 
 | System | Command |
 | --- | --- |
-| Debian, Mobian, Ubuntu | `sudo apt install ./pshellmaterial_*.deb ./arara_*.deb` |
-| Fedora | `sudo dnf install ./pshellmaterial-*.rpm ./arara-*.rpm` |
-| Arch, Arch Linux ARM | `sudo pacman -U pshellmaterial-*.pkg.tar.zst arara-*.pkg.tar.zst` |
-| postmarketOS, Alpine | `sudo apk add --allow-untrusted ./pshellmaterial-*.apk ./arara-*.apk` |
+| Debian, Mobian, Ubuntu | `sudo apt install ./pshell_*.deb ./arara_*.deb` |
+| Fedora | `sudo dnf install ./pshell-*.rpm ./arara-*.rpm` |
+| Arch, Arch Linux ARM | `sudo pacman -U pshell-*.pkg.tar.zst arara-*.pkg.tar.zst` |
+| postmarketOS, Alpine | `sudo apk add --allow-untrusted ./pshell-*.apk ./arara-*.apk` |
 | NixOS | add the flake and turn on `nixosModules.default` |
 
 No package for yours? See [building it yourself](#building-it-yourself).
@@ -80,19 +80,19 @@ Make the folder where the login screen keeps its settings, then open greetd's ow
 `sudo nano /etc/greetd/config.toml`, replace everything with this, and put your user name in place of
 `YOUR_NAME` and greetd's account in place of `GREETD_USER`:
 
-    sudo install -d -o GREETD_USER /var/lib/pshellmaterial-greeter
+    sudo install -d -o GREETD_USER /var/lib/pshell-greeter
 
     [terminal]
     vt = 7
 
     # Straight into the shell at boot. It opens on its lock screen, so your PIN still protects it.
     [initial_session]
-    command = "pshellmaterial-session"
+    command = "pshell-session"
     user = "YOUR_NAME"
 
     # After logging out: the shell's own login screen.
     [default_session]
-    command = "pshellmaterial --greeter --state /var/lib/pshellmaterial-greeter"
+    command = "pshell --greeter --state /var/lib/pshell-greeter"
     user = "GREETD_USER"
 
 Save with Ctrl+O, Enter, then Ctrl+X. Switch the old login screen off and greetd on, then restart:
@@ -103,24 +103,27 @@ Save with Ctrl+O, Enter, then Ctrl+X. Switch the old login screen off and greetd
 | Mobian, Debian with Phosh | `sudo systemctl disable phosh; sudo systemctl enable greetd; sudo reboot` |
 | Others with systemd | `sudo systemctl disable display-manager; sudo systemctl enable greetd; sudo reboot` |
 
-The phone starts in pShellMaterial. A short setup asks about Wi-Fi, colours, gestures and a PIN;
+The phone starts in pShell. A short setup asks about Wi-Fi, colours, gestures and a PIN;
 every step can be skipped.
 
-**Just trying it?** Skip this step: log out, and pick **pShellMaterial** on your login screen
+**Just trying it?** Skip this step: log out, and pick **pShell** on your login screen
 instead.
 
 ## Updating
 
-Download the two files of the [newest release](https://github.com/apexsur/pShellMaterial/releases/latest)
+Download the two files of the [newest release](https://github.com/apexsur/pShell/releases/latest)
 and run the command from step 2 again, then restart.
 
-Up to 26.12.5, the terminal was called Poopterm. Arara takes its place, and two systems need a little
-help with that, once:
+Up to 26.12.6 the shell was called pShellMaterial, and up to 26.12.5 its terminal was called Poopterm.
+pShell and Arara take their places, with your settings and your PIN. Two systems need a little help with
+that, once:
 
 | System | What to do |
 | --- | --- |
-| postmarketOS, Alpine | Run `sudo apk del poopterm` first. Poopterm stays until Arara is there |
-| Arch, Arch Linux ARM | Answer `y` when pacman asks whether to remove `poopterm` |
+| postmarketOS, Alpine | Run `sudo apk del pshellmaterial poopterm` first. A package that is needed stays until the new one is there |
+| Arch, Arch Linux ARM | Answer `y` when pacman asks whether to remove `pshellmaterial` or `poopterm` |
+
+The command `pshellmaterial` still starts the shell, so greetd's settings can stay as they are.
 
 ## Going back
 
@@ -129,17 +132,17 @@ Do step 4 the other way round. On postmarketOS:
     sudo rc-update del greetd; sudo rc-update add tinydm; sudo reboot
 
 On systemd: `sudo systemctl disable greetd`, then enable your old one (`phosh`, `gdm`, `sddm`…) and
-reboot. To remove the shell too, uninstall `pshellmaterial` with your package manager.
+reboot. To remove the shell too, uninstall `pshell` with your package manager.
 
 ## If something goes wrong
 
 | What happens | Try |
 | --- | --- |
-| Black screen, or straight back to the login screen | Check step 3 (both accounts in `video` and `input`) and the account name in step 4. Then restart. On systemd, `journalctl -b -u greetd` shows the error. Without systemd, stop greetd (`sudo rc-service greetd stop`), SSH in, and run `sudo -u GREETD_USER pshellmaterial --greeter --state /tmp/g` to see it. |
+| Black screen, or straight back to the login screen | Check step 3 (both accounts in `video` and `input`) and the account name in step 4. Then restart. On systemd, `journalctl -b -u greetd` shows the error. Without systemd, stop greetd (`sudo rc-service greetd stop`), SSH in, and run `sudo -u GREETD_USER pshell --greeter --state /tmp/g` to see it. |
 | Apps won't open | The shell makes its own runtime folder when the login doesn't (26.12.4 and later); on older versions add `export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u); mkdir -m700 -p $XDG_RUNTIME_DIR` to `/etc/profile.d/pshell.sh`. |
-| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./arara-*.apk` from the release page instead. On other systems, pShellMaterial 26.12.5 and older look for it under its old name: install a newer pShellMaterial. |
+| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./arara-*.apk` from the release page instead. On other systems, versions up to 26.12.5 look for it under its old name: install a newer pShell. |
 | Touch doesn't work | Your account isn't in `input` yet (step 3). |
-| Everything is tiny or huge | Add `PSHELLMATERIAL_SCALE=2` (or `1`, `1.5`, `3`) to `/etc/environment`. |
+| Everything is tiny or huge | Add `PSHELL_SCALE=2` (or `1`, `1.5`, `3`) to `/etc/environment`. |
 | No Wi-Fi or calls | Install NetworkManager, and ModemManager for calls. |
 | No blur | It starts off on devices with less than 2 GB of memory. Turn it on in Settings > Display > Blur. |
 | Emoji in black and white | Install Noto Color Emoji. |
@@ -147,7 +150,7 @@ reboot. To remove the shell too, uninstall `pshellmaterial` with your package ma
 
 ## What it can't do yet
 
-pShellMaterial is early. Before you put it on the only phone you have:
+pShell is early. Before you put it on the only phone you have:
 
 - **Tested on one tablet only**, the Motorola Xoom, and in virtual machines. No phone has run it yet,
   so calls, texts, fingerprints and vibration have only been tried against stand-ins.
@@ -155,7 +158,7 @@ pShellMaterial is early. Before you put it on the only phone you have:
 - **No X11 apps.** Wayland apps work: GTK, Qt, Firefox, and Android apps through Waydroid.
 - **Apps it didn't start don't show.** Open apps from its home screen or drawer.
 - **No picture messages** (MMS), and no mobile data settings.
-- **Desktop mode is new** (Settings > Display > Desktop mode, or `pshellmaterial --desktop`). Other apps
+- **Desktop mode is new** (Settings > Display > Desktop mode, or `pshell --desktop`). Other apps
   get framed windows you can move, resize, maximise and minimise, with a taskbar, a start menu and a mouse.
   The shell's own apps (Settings, Files, Gallery and the rest) still open full-screen over it, with the logo
   key to go back, and there are no snapping, virtual desktops, shortcuts for windows or a notification panel
@@ -171,8 +174,8 @@ pShellMaterial is early. Before you put it on the only phone you have:
 
 With [Rust](https://rustup.rs) installed:
 
-    git clone https://github.com/apexsur/pShellMaterial
-    cd pShellMaterial
+    git clone https://github.com/apexsur/pShell
+    cd pShell
     cargo build --release --locked
     sudo PREFIX=/usr packaging/install.sh
 

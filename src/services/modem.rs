@@ -34,6 +34,27 @@ fn state(n: i32) -> State {
         _ => State::Ended,
     }
 }
+/// Percent, as the modem gives it, in bars.
+fn bars(percent: u32) -> u8 {
+    match percent {
+        0..=4 => 0,
+        5..=24 => 1,
+        25..=49 => 2,
+        50..=74 => 3,
+        _ => 4,
+    }
+}
+/// The fastest of the networks in use, from ModemManager's bits, as people call it.
+fn tech(bits: u32) -> &'static str {
+    match bits {
+        b if b & (1 << 15) != 0 => "5G",
+        b if b & (1 << 14) != 0 => "LTE",
+        b if b & (0b1111 << 5) != 0 => "3G",
+        b if b & (0b111 << 2) != 0 => "E",
+        b if b & 0b10 != 0 => "2G",
+        _ => "",
+    }
+}
 /// "2026-12-14T15:20:31-03" has no minutes in its time zone.
 fn stamp(t: &str) -> Option<i64> {
     let full = if t.len() == 22 {
@@ -84,6 +105,9 @@ impl Link {
             n.modem = Some(path.into());
         }
         (self.tell)(Heard::Modem(true));
+        if let Err(e) = self.bars(path) {
+            eprintln!("modem: {e}");
+        }
         // What came while nobody listened.
         let sms: Vec<OwnedObjectPath> = self.at(path, ".Modem.Messaging")?.call("List", &())?;
         for p in sms {
@@ -93,6 +117,25 @@ impl Link {
         for p in calls {
             self.call(p.as_str())?;
         }
+        Ok(())
+    }
+    /// How well the network is heard. 8 and more is a modem that found one.
+    fn bars(&self, path: &str) -> zbus::Result<()> {
+        let m = self.all(path, ".Modem")?;
+        let there = m
+            .get("State")
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0)
+            >= 8;
+        let quality = m
+            .get("SignalQuality")
+            .and_then(|v| <(u32, bool)>::try_from(v.try_clone().ok()?).ok())
+            .map_or(0, |q| q.0);
+        let used = m
+            .get("AccessTechnologies")
+            .and_then(|v| u32::try_from(v).ok());
+        let now = there.then(|| (bars(quality), tech(used.unwrap_or(0))));
+        (self.tell)(Heard::Bars(now));
         Ok(())
     }
     fn lost(&self) {
@@ -186,6 +229,17 @@ impl Link {
                     body.deserialize()?;
                 if face.ends_with(".Sms") && matches!(changed.get("State"), Some(Value::U32(3))) {
                     self.sms(path)?;
+                }
+            }
+            ("org.freedesktop.DBus.Properties", "PropertiesChanged")
+                if self.modem().as_deref() == Some(path) =>
+            {
+                let body = m.body();
+                let (face, changed, _): (String, HashMap<String, Value>, Vec<String>) =
+                    body.deserialize()?;
+                let ours = ["SignalQuality", "AccessTechnologies", "State"];
+                if face.ends_with(".Modem") && ours.iter().any(|k| changed.contains_key(*k)) {
+                    self.bars(path)?;
                 }
             }
             (".Modem.Voice", "CallAdded") => {
@@ -348,6 +402,20 @@ fn talk(tell: Arc<dyn Fn(Heard) + Send + Sync>, todo: Receiver<Order>) -> zbus::
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod names {
+    use super::*;
+
+    #[test]
+    fn the_fastest_network_has_the_name() {
+        assert_eq!(
+            [1 << 15 | 1 << 14, 1 << 14, 1 << 5, 1 << 4, 1 << 1, 0].map(tech),
+            ["5G", "LTE", "3G", "E", "2G", ""]
+        );
+        assert_eq!([0, 5, 30, 60, 100].map(bars), [0, 1, 2, 3, 4]);
+    }
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Notifications" => "volume mute dnd",
         "Network" => "wifi cellular internet airplane bluetooth",
         "Keys" => "height borders typing",
-        "Gestures" => "swipe pill edges",
+        "Gestures" => "swipe pill edges navigation three buttons home button back",
         "Security" => "security unlock fingerprint",
         "About" => "reset serial kernel version storage memory",
         _ => "",
@@ -120,6 +120,12 @@ pub fn page_colour(page: &str, dark: bool) -> u32 {
     if dark { mix(c, 0x000000, 0.12) } else { c }
 }
 
+/// The plate below a page's symbol, in the page's own colour.
+pub fn badge(s: &mut Surface, r: Rect, hue: u32, k: f32) {
+    let radius = r.h as f32 * 0.32;
+    steel::metal(s, r, [radius; 4], steel::tint(hue), false, k);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Control {
     Page(&'static str),
@@ -138,7 +144,7 @@ pub(super) struct Panel {
     query: String,
     search: bool,
     list_at: usize,
-    viewport: Rect,
+    pub(super) viewport: Rect,
     pub(super) roll: Roll,
     speed: Speed,
     last: f32,
@@ -240,7 +246,6 @@ impl Launcher {
         if (s.w, s.h) != (self.w, self.h) {
             *s = Surface::new(self.w, self.h)
         }
-        s.clear(area, solid(t.surface));
         let hits = &mut self.panel.hits;
         hits.clear();
         let mut label =
@@ -252,33 +257,49 @@ impl Launcher {
         let col = width.min(dp(720.));
         let cx0 = (width - col) / 2;
         let mut left = pad;
+        let tall = home && !wide && area.h >= dp(560.);
+        let begin = if !home {
+            80.
+        } else if tall {
+            252.
+        } else {
+            228.
+        };
+        self.head_fade = top + dp(begin);
+        steel::page(s, area, self.head_fade, t);
         if !home {
-            let back = Rect::new(pad + cx0, top + dp(8.), dp(48.), dp(48.));
-            let g = icons::glyph("arrow_back", dp(24.), t.text);
-            s.draw(&g, g.bounds(), back.x + dp(8.), back.y + dp(12.), 1.);
+            let back = Rect::new(pad + cx0, top + dp(12.), dp(44.), dp(44.));
+            steel::plate(s, back, [22. * k; 4], t.container_high, t, k);
+            let g = icons::glyph("arrow_back", dp(20.), t.text);
+            s.draw(
+                &g,
+                g.bounds(),
+                back.x + (back.w - g.w) / 2,
+                back.y + (back.h - g.h) / 2,
+                1.,
+            );
             hits.push((back, Back));
-            left += cx0 + back.w;
+            left += cx0 + back.w + dp(12.);
         }
         // One UI: a large title, low in a tall header on phones, then search and the account.
-        let tall = home && !wide && area.h >= dp(560.);
         let mut y = top + dp(8.);
         if home {
             label(
                 s,
-                pad + cx0 + dp(8.),
-                top + dp(if tall { 104. } else { 46. }),
+                pad + cx0 + dp(4.),
+                top + dp(if tall { 62. } else { 44. }),
                 width,
-                if tall { 40. } else { 30. },
+                if tall { 38. } else { 30. },
                 "Settings",
                 t.text,
-                Weight::Regular,
+                Weight::Strong,
             );
-            y = top + dp(if tall { 128. } else { 66. });
+            y = top + dp(if tall { 88. } else { 64. });
         }
         {
             let inset = if home { 0 } else { left - pad - cx0 };
             let r = Rect::new(pad + cx0 + inset, y, col - inset, dp(52.));
-            s.round(r, 26. * k, solid(t.container_high));
+            steel::groove(s, r, 26. * k, t, k);
             let g = icons::glyph("search", dp(22.), t.text_dim);
             s.draw(&g, g.bounds(), r.x + dp(16.), r.y + dp(15.), 1.);
             label(
@@ -310,11 +331,11 @@ impl Launcher {
                 .or_else(|| std::env::var("USER").ok())
                 .unwrap_or_else(|| "You".into());
             let r = Rect::new(pad + cx0, y, col, dp(84.));
-            s.round(r, 26. * k, solid(t.container));
-            let d = dp(56.);
-            let face = Rect::new(r.x + r.w - dp(16.) - d, r.y + (r.h - d) / 2, d, d);
-            s.round(face, d as f32 / 2., solid(t.primary_container));
-            let g = icons::glyph("person", dp(30.), t.on_primary_container);
+            steel::plate(s, r, [26. * k; 4], t.plate, t, k);
+            let d = dp(54.);
+            let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
+            steel::raised(s, face, d as f32 / 2., t, k);
+            let g = icons::glyph("person", dp(30.), t.on_primary);
             s.draw(
                 &g,
                 g.bounds(),
@@ -324,23 +345,31 @@ impl Launcher {
             );
             label(
                 s,
-                r.x + dp(20.),
-                r.y + dp(38.),
-                r.w - d - dp(48.),
-                21.,
+                r.x + d + dp(32.),
+                r.y + dp(39.),
+                r.w - d - dp(72.),
+                20.,
                 &name,
                 t.text,
-                Weight::Regular,
+                Weight::Strong,
             );
             label(
                 s,
-                r.x + dp(20.),
-                r.y + dp(62.),
-                r.w - d - dp(48.),
-                14.,
+                r.x + d + dp(32.),
+                r.y + dp(60.),
+                r.w - d - dp(72.),
+                13.5,
                 "Account · Users and lock screen",
                 t.text_dim,
                 Weight::Regular,
+            );
+            let g = icons::glyph("chevron_right", dp(20.), t.text_dim);
+            s.draw(
+                &g,
+                g.bounds(),
+                r.x + r.w - dp(16.) - g.w,
+                r.y + (r.h - g.h) / 2,
+                1.,
             );
             hits.push((r, Page("Users")));
             y += r.h + dp(14.);
@@ -399,13 +428,9 @@ impl Launcher {
             let last = i + 1 == n || places[i + 1] != places[i] + row;
             let (x, y) = (ox + cx0, oy + places[i]);
             let r = Rect::new(x, y, col, row);
-            let (a, b) = (
-                if first { 26. } else { 0. } * k,
-                if last { 26. } else { 0. } * k,
-            );
-            canvas.round_corners(r, [a, a, b, b], solid(t.container));
+            steel::row(canvas, r, 24. * k, (first, last), t.plate, t, k);
             let mid = y + r.h / 2;
-            let d = dp(36.);
+            let d = dp(38.);
             let hue = page_colour(
                 match control {
                     Page(p) => p,
@@ -413,39 +438,37 @@ impl Launcher {
                 },
                 self.cfg.on("dark"),
             );
-            canvas.round(
-                Rect::new(x + dp(16.), mid - d / 2, d, d),
-                d as f32 / 2.,
-                solid(hue),
-            );
+            badge(canvas, Rect::new(x + dp(14.), mid - d / 2, d, d), hue, k);
             let g = icons::glyph(icon, dp(20.), 0xffffff);
             canvas.draw(
                 &g,
                 g.bounds(),
-                x + dp(16.) + (d - g.w) / 2,
+                x + dp(14.) + (d - g.w) / 2,
                 mid - g.h / 2,
                 1.,
             );
             if !last {
-                canvas.clear(
-                    Rect::new(x + dp(68.), y + r.h - 1, col - dp(84.), dp(1.).max(1)),
-                    solid(t.container_high),
+                canvas.fill(
+                    Rect::new(x + dp(66.), y + r.h - 1, col - dp(84.), dp(0.6).max(1)),
+                    color(t.text, if t.dark { 0.075 } else { 0.10 }),
                 );
             }
-            let room = col - dp(88.);
+            let g = icons::glyph("chevron_right", dp(20.), t.text_dim);
+            canvas.draw(&g, g.bounds(), x + col - dp(14.) - g.w, mid - g.h / 2, 1.);
+            let room = col - dp(106.);
             label(
                 canvas,
-                x + dp(68.),
-                mid - (2. * fs) as i32,
+                x + dp(66.),
+                mid - (3. * fs) as i32,
                 room,
-                17.,
+                16.,
                 name,
                 t.text,
-                Weight::Regular,
+                Weight::Medium,
             );
             label(
                 canvas,
-                x + dp(68.),
+                x + dp(66.),
                 mid + (17. * fs) as i32,
                 room,
                 13.,
@@ -470,6 +493,7 @@ impl Launcher {
                 }
             }
             self.layers[Id::List as usize].set(list);
+            self.bare = false;
         } else {
             self.layers[Id::List as usize].damage.clear();
         }
@@ -493,15 +517,7 @@ impl Launcher {
         let s = &mut self.layers[Id::App as usize].s;
         s.clear(r, 0xff000000 | self.theme.surface);
         if let Some(v) = v {
-            shade::slider(
-                s,
-                r,
-                v,
-                g,
-                &self.theme,
-                self.theme.container_highest,
-                self.k,
-            );
+            shade::slider(s, r, v, g, &self.theme, self.k);
         } else {
             let msg = if c == Volume {
                 "Volume unavailable"
@@ -536,11 +552,17 @@ impl Launcher {
             s.px[dst..dst + p.to.w as usize].copy_from_slice(&list.px[src..src + p.to.w as usize]);
         }
         self.drew(Id::App, p.to);
+        self.bare = false;
     }
     fn list_height(&self) -> i32 {
         let v = self.panel.viewport;
         let bottom = self.h - self.keys.up.x.round() as i32;
         v.h.min(bottom - v.y).max(0)
+    }
+    /// Where the list is on the screen, and how long all of it is.
+    pub(super) fn settings_whole(&self) -> Option<(Rect, i32)> {
+        self.settings_list()?;
+        Some((self.panel.viewport, self.layers[Id::List as usize].s.h))
     }
     pub(super) fn settings_list(&self) -> Option<Put> {
         if self.front() != Some(PANEL) || self.panel.roll.max == 0. {
@@ -548,13 +570,15 @@ impl Launcher {
         }
         let v = self.panel.viewport;
         let height = self.list_height();
-        let y = (self.panel.roll.x.round() as i32)
-            .min(self.layers[Id::List as usize].s.h - height)
-            .max(0);
-        (height > 0).then_some(Put {
+        // Past an end the list itself moves on, and the page shows where it was.
+        let x = self.panel.roll.x.round() as i32;
+        let y = x.min(self.layers[Id::List as usize].s.h - height).max(0);
+        let past = (x - x.clamp(0, self.panel.roll.max as i32)).clamp(-height / 2, height / 2);
+        let part = height - past.abs();
+        (part > 0).then_some(Put {
             id: Id::List,
-            from: Rect::new(0, y, v.w, height),
-            to: Rect::new(v.x, v.y, v.w, height),
+            from: Rect::new(0, y + past.max(0), v.w, part),
+            to: Rect::new(v.x, v.y - past.min(0), v.w, part),
         })
     }
     pub(super) fn settings_tick(&mut self, dt: f32) -> bool {
@@ -568,12 +592,13 @@ impl Launcher {
             if p.held.is_none() {
                 p.roll.step(dt)
             }
-            if p.roll.x <= 0. || p.roll.x >= p.roll.max {
-                p.roll.v = 0.;
-                p.roll.x = p.roll.x.clamp(0., p.roll.max)
-            }
         }
-        p.roll.moving()
+        let (past, v) = (p.roll.x < 0. || p.roll.x > p.roll.max, p.viewport);
+        let moving = p.roll.moving();
+        if past {
+            self.bare_page(v);
+        }
+        moving
     }
     pub(super) fn settings_touch(&mut self, what: Touch, id: i32, x: f32, y: f32) {
         let p = &mut self.panel;
@@ -592,6 +617,7 @@ impl Launcher {
             p.start = y;
             p.last = y;
             p.speed.start(self.clock, x, y);
+            p.dragging = p.roll.x < -1. || p.roll.x > p.roll.max + 1.;
             p.roll.v = 0.;
         }
         let Some((finger, r, c)) = p.held else { return };
@@ -622,7 +648,7 @@ impl Launcher {
             p.speed.add(self.clock, x, y);
             p.dragging |= (p.start - y).abs() > 7. * self.k;
             if p.dragging {
-                p.roll.x = (p.roll.x + p.last - y).clamp(0., p.roll.max);
+                p.roll.drag(p.last - y);
                 p.last = y;
             }
         }

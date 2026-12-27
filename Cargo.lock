@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "pshell"
-version = "26.12.6"
+version = "26.12.7"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -1007,8 +1007,8 @@ dependencies = [
 
 [[package]]
 name = "pshell-kit"
-version = "0.2.0"
-source = "git+https://github.com/apexsur/pshell-kit?tag=v0.2.0#9736c5b13bf8614ffdbcfd2f2d9b8f445aa13f88"
+version = "0.3.0"
+source = "git+https://github.com/apexsur/pshell-kit?tag=v0.3.0#f8b5290639b1a3eea9e6e39647d055ac6171b21b"
 dependencies = [
  "image",
  "resvg",

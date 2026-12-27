@@ -11,7 +11,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const ID: &str = "pshellmaterial";
+const ID: &str = "pshell";
+/// What they were called when the shell was pShellMaterial.
+const OLD: &str = "pshellmaterial";
 type Scheme = HashMap<&'static str, u32>;
 
 /// Role, palette, light tone, dark tone. Palettes: primary, secondary, tertiary, error, neutral, neutral variant.
@@ -297,12 +299,16 @@ fn with(p: &Path, end: &str) -> PathBuf {
     n.push(end);
     p.with_file_name(n)
 }
+/// Where the user's original is, and the note that there was none.
+fn kept(p: &Path, id: &str) -> (PathBuf, PathBuf) {
+    (
+        with(p, &format!(".before-{id}")),
+        with(p, &format!(".absent-before-{id}")),
+    )
+}
 /// Keeps the user's original once, or notes that there was none.
 fn remember(p: &Path) -> io::Result<()> {
-    let (kept, none) = (
-        with(p, ".before-pshellmaterial"),
-        with(p, ".absent-before-pshellmaterial"),
-    );
+    let (kept, none) = kept(p, ID);
     if kept.exists() || none.exists() {
         Ok(())
     } else if p.exists() {
@@ -311,11 +317,8 @@ fn remember(p: &Path) -> io::Result<()> {
         crate::native::write(&none, b"")
     }
 }
-fn restore(p: &Path) {
-    let (kept, none) = (
-        with(p, ".before-pshellmaterial"),
-        with(p, ".absent-before-pshellmaterial"),
-    );
+fn restore(p: &Path, id: &str) {
+    let (kept, none) = kept(p, id);
     if kept.exists() {
         let _ = std::fs::rename(kept, p);
     } else if none.exists() {
@@ -497,7 +500,7 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool) -> io::Result<()> {
             .collect::<String>(),
     )
 }
-fn remove_all(c: &Path, data: &Path) {
+fn remove_all(c: &Path, data: &Path, id: &str) {
     for p in [
         "gtk-3.0/gtk.css",
         "gtk-4.0/gtk.css",
@@ -505,7 +508,7 @@ fn remove_all(c: &Path, data: &Path) {
         "qt5ct/qt5ct.conf",
         "qt6ct/qt6ct.conf",
     ] {
-        restore(&c.join(p));
+        restore(&c.join(p), id);
     }
     let ours = [
         "gtk-3.0/ID.css",
@@ -520,10 +523,10 @@ fn remove_all(c: &Path, data: &Path) {
         "qt6ct/qss/ID-check.svg",
     ];
     for p in ours {
-        let _ = std::fs::remove_file(c.join(p.replace("ID", ID)));
+        let _ = std::fs::remove_file(c.join(p.replace("ID", id)));
     }
     for m in ["light", "dark"] {
-        let _ = std::fs::remove_dir_all(data.join("themes").join(format!("{ID}-{m}")));
+        let _ = std::fs::remove_dir_all(data.join("themes").join(format!("{id}-{m}")));
     }
 }
 
@@ -564,12 +567,21 @@ pub fn follow(cfg: &crate::config::Config) {
         }
     });
 }
+fn there(c: &Path, id: &str) -> bool {
+    c.join("gtk-4.0").join(format!("{id}.css")).exists()
+}
 fn apply(on: bool, seed: u32, dark: bool, style: &str) {
     let (c, data) = (
         xdg("XDG_CONFIG_HOME", ".config"),
         xdg("XDG_DATA_HOME", ".local/share"),
     );
     let schema = "org.gnome.desktop.interface";
+    // Those with the old name go, and the user's originals are back before any are written.
+    if there(&c, OLD) {
+        remove_all(&c, &data, OLD);
+        gsettings(&["reset", schema, "gtk-theme"]);
+        gsettings(&["reset", schema, "color-scheme"]);
+    }
     if on {
         if let Err(e) = write_all(&c, &data, &scheme(seed, dark, style), dark) {
             eprintln!("colours for other apps: {e}");
@@ -586,8 +598,8 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str) {
             "color-scheme",
             if dark { "prefer-dark" } else { "default" },
         ]);
-    } else if c.join("gtk-4.0").join(format!("{ID}.css")).exists() {
-        remove_all(&c, &data);
+    } else if there(&c, ID) {
+        remove_all(&c, &data, ID);
         gsettings(&["reset", schema, "gtk-theme"]);
         gsettings(&["reset", schema, "color-scheme"]);
     }
@@ -621,7 +633,7 @@ mod tests {
         for dark in [true, false] {
             write_all(&c, &data, &scheme(0x4285f4, dark, "tonal"), dark).unwrap();
         }
-        let qss = std::fs::read_to_string(c.join("qt6ct/qss/pshellmaterial.qss")).unwrap();
+        let qss = std::fs::read_to_string(c.join("qt6ct/qss/pshell.qss")).unwrap();
         assert!(!ROLES.iter().any(|r| qss.contains(&format!("{{{}}}", r.0))) && qss.contains("#"));
         let css = std::fs::read_to_string(c.join("gtk-3.0/gtk.css")).unwrap();
         assert!(
@@ -629,7 +641,7 @@ mod tests {
                 && css.contains("red")
                 && css.matches("@import").count() == 1
         );
-        remove_all(&c, &data);
+        remove_all(&c, &data, ID);
         assert_eq!(
             std::fs::read_to_string(c.join("gtk-3.0/gtk.css")).unwrap(),
             "window { color: red; }\n"

@@ -1,31 +1,73 @@
-<p align="center"><img src="data/logos/phone.svg" width="150" alt=""></p>
-<h1 align="center">pShellMaterial</h1>
-<p align="center">An Android-style Material 3 shell for Linux phones and tablets.</p>
+<p align="center"><img src="data/logos/pshell.webp" width="168" alt="pShell's logo: the head of a harpy eagle, folded from steel"></p>
+<h1 align="center">pShell</h1>
+<p align="center">A quiet, solid home for Linux phones and tablets.</p>
 <p align="center">
-  <a href="docs/install.md"><b>Install guide</b></a> ·
-  <a href="https://github.com/apexsur/pShellMaterial/releases/latest">Download</a> ·
+  <a href="docs/install.md"><b>Install</b></a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="https://github.com/apexsur/pShell/releases/latest">Download</a> ·
   <a href="docs/install.md#what-it-cant-do-yet">Limitations</a> ·
   <a href="docs/design.md">How it works</a>
 </p>
 
-![Home screen, app drawer, quick settings, search with the keyboard, and recent apps](docs/phone.png)
+![Lock screen, home screen, quick settings, app list and recent apps](docs/pictures/phone.webp)
 
-pShellMaterial puts a home screen, app drawer, lock screen, quick settings, notifications, a touch
+pShell puts a home screen, app list, lock screen, quick settings, notifications, a touch
 keyboard and its own apps on a Linux phone, in one small Rust program that is also its Wayland
 server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 
-![The home screen and Settings on a tablet](docs/tablet.png)
-
 > **Early version.** It has run on one tablet and in virtual machines, not yet on a phone. See
 > [what it can't do yet](docs/install.md#what-it-cant-do-yet).
+
+## What's in it
+
+### Icons that wear what you like
+
+![The Icons panel in five looks: carved, glass, clear glass, tinted lines and a warm tint](docs/pictures/icons.webp)
+
+Every app has an icon carved from steel, one of glass and one drawn in lines. Hold the wallpaper and choose
+**Icons** to change the style, make them dark or clear, or tint them, and see it at once on your home screen.
+Other apps' icons take the colours too.
+
+### Wallpapers made for them
+
+![Nine wallpapers: feathers, mountains by night and by day, the Southern Cross, glass, tiles, dunes, terraces and a sun](docs/pictures/wallpapers.webp)
+
+Nine of our own, each tall for phones and wide for tablets and desktops, and more from other makers. The clock and
+the labels turn dark on a bright picture. Pick a colour or let the wallpaper choose it: GTK, libadwaita, Qt and
+KDE apps can follow it.
+
+### Its own apps
+
+![Settings, Clock, Calculator, Phone and Files](docs/pictures/apps.webp)
+
+Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar, Calculator, Clock, and
+[Arara](https://github.com/apexsur/arara), the terminal. Other Linux apps run beside them, and Android apps through
+Waydroid. Flick uses an Invidious or Piped API, or YouTube directly with `yt-dlp` installed; then searches and
+playback go to YouTube.
+
+### Tablets and desktops
+
+![The home screen and Settings on a tablet](docs/pictures/tablet.webp)
+
+Everything fits larger screens, both ways round. **Desktop mode** (Settings > Display) gives windows, a taskbar and a
+mouse.
+
+### And the rest
+
+- **Getting around:** swipes, three buttons, or a real home button. See the [guide](docs/guide.md).
+- **Lock screen:** PIN, password or fingerprint, and a sheet of glass that lifts with your finger.
+- **Several users**, each with their own login, home screen and settings.
+- **Screenshots** you can crop and draw on, widgets, folders, and a volume for each app.
+- **Made for small, slow devices:** it drives the display itself, moves layers with the display hardware where it
+  can, blurs only where memory allows, and leaves out what isn't installed.
 
 ## Install
 
 **[Follow the install guide](docs/install.md).** It covers downloading, installing, starting the
 shell at every boot, going back, and fixing common problems.
 
-In short: download `pshellmaterial` and its terminal, `arara`, for your system from the
-[releases](https://github.com/apexsur/pShellMaterial/releases/latest), install both,
+In short: download `pshell` and its terminal, `arara`, for your system from the
+[releases](https://github.com/apexsur/pShell/releases/latest), install both,
 add yourself to the `video` and `input` groups, and start it with greetd. Packages exist for:
 
 | System | 64-bit ARM | 32-bit ARM | x86-64 |
@@ -36,89 +78,9 @@ add yourself to the `video` and `input` groups, and start it with greetd. Packag
 | Fedora | ✓ (terminal: build it) | – | ✓ |
 | NixOS (flake) | ✓ | – | ✓ |
 
-Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python-shell](https://github.com/apexsur/pShellMaterial/tree/python-shell) branch.
+Until 26.12.6 it was called pShellMaterial. Installing `pshell` replaces that and keeps your settings and PIN.
 
-## What's in it
-
-**The shell:** home screen with folders and a dock, app drawer with search, recent apps, quick
-settings, notifications, a lock screen with PIN, password and fingerprint, a first-start setup, and
-several users with their own login screen.
-
-**Apps:** Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar,
-Calculator, Clock, and [Arara](https://github.com/apexsur/arara), the terminal.
-Flick is built into the shell. Choose an Invidious or Piped API, or select **Direct YouTube** in
-Flick with `yt-dlp` installed. Direct mode sends search and playback requests to YouTube.
-
-Other Linux apps run beside them, and Android apps through Waydroid. On big screens, **desktop mode**
-(Settings > Display) gives windows, a taskbar and a mouse.
-
-**Your colours everywhere:** pick a colour or let the wallpaper choose it. GTK, libadwaita, Qt and
-KDE apps can follow it too.
-
-**Made for small, slow devices:** it drives the display itself, moves layers with the display
-hardware where it can, blurs only where memory allows, and leaves out what isn't installed.
-
-### Gestures
-
-| Gesture | Does |
-| --- | --- |
-| Swipe up on the home screen | App drawer |
-| Swipe up from the bottom of an app | Home |
-| Swipe up from the bottom and pause | Recent apps; swipe a card up to close it |
-| Swipe along the bottom bar | The app before this one |
-| Pull down from the top | Quick settings and notifications |
-| Swipe in from a side, or Esc | Back |
-| Hold an icon or the wallpaper | Home settings, widgets and icon actions |
-| Hold an icon on home, then move | Move it; drop it on another for a folder |
-| Press the power button | Screen off |
-| Hold the power button | Screenshot, lock, sleep, switch user, restart, power off |
-| Press Print Screen | Take a screenshot |
-
-Screenshots go to **Pictures/Screenshots** (using your configured Pictures folder). Tap the saved
-notification to open that image in Gallery. Capture is available in an unlocked session after leaving setup.
-
-### Home widgets
-
-Hold the wallpaper, choose **Widgets**, then select **Clock** or **Calendar Agenda**. Hold a
-widget to move, resize or remove it. Drag it by its body to move it, or choose **Resize** and
-drag or tap the new bottom-right cell. Hold a moving widget by a side of the screen to change
-pages. A highlighted rectangle shows a valid destination. Tap outside the grid to cancel.
-
-The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
-the selected event on tap. Positions and sizes are saved per user. If rotation temporarily
-leaves less room, the widgets fit the available grid and recover their saved layout when you
-rotate back.
-
-### Settings worth knowing
-
-- **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
-- **Lock screen:** clock position and size, notification style, shortcuts in its corners.
-- **Sound:** a volume for each app (needs `pactl`).
-- **Display > Blur:** off by default below 2 GB of memory.
-- **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
-- **Terminal:** install a newer Arara for yourself, and undo it.
-- `PSHELLMATERIAL_SCALE=2` in `/etc/environment` overrides the automatic size;
-  `--skip-setup` or `PSHELLMATERIAL_SKIP_SETUP=1` skips first-start setup for the session.
-  You can also skip from the Welcome screen or run setup again from **Settings > About this device**.
-
-### What it uses
-
-Only D-Bus and a font (Inter, Noto Sans or DejaVu Sans) are required. Everything else is optional,
-and the shell hides what's missing:
-
-| For | Install |
-| --- | --- |
-| Wi-Fi, calls, SMS | NetworkManager, ModemManager |
-| Fingerprint unlock | fprintd |
-| Vibration and sounds | feedbackd, or `pw-play` and a sound theme |
-| Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
-| Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
-| A volume for each app | `pactl` |
-| Emoji in colour | Noto Color Emoji |
-| Several users and a login screen | greetd |
-| Firefox with its address bar at the bottom | `firefox-esr-mobile-config` or `mobile-config-firefox` |
-| Android apps | Waydroid, a kernel with binder, and PipeWire or PulseAudio |
-| Theming Qt Widgets apps | `qt6ct` |
+Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python-shell](https://github.com/apexsur/pShell/tree/python-shell) branch.
 
 ## For developers
 
@@ -162,12 +124,12 @@ that tag yourself does the same.
 | `data/` | icons, wallpapers, logos, theme files, and a Wayland protocol |
 | `session/` | files for greetd, PAM, udev and login screens |
 | `packaging/` | Debian, Fedora, Arch, Alpine and Nix packages |
-| `docs/` | the install guide, how it works, and pictures |
-| `tests/`, `tools/`, `vm/` | test stand-ins, licence and logo scripts, the test machine |
+| `docs/` | the guides, how it works, and pictures |
+| `tests/`, `tools/`, `vm/` | test stand-ins, the licence script, the README's pictures, the renderer of the logo, icons and wallpapers, the test machine |
 
 ## Licence
 
 [AGPL-3.0-or-later](LICENSE). Google and LineageOS artwork is Apache-2.0, the Fossify Notes icon
-GPL-3.0-only, and the [wallpapers](data/wallpapers/README.md) Apache-2.0, CC0 or public domain. See
+GPL-3.0-only, and the [photos among the wallpapers](data/wallpapers/README.md) Apache-2.0, CC0 or public domain. See
 [copyright](packaging/copyright), the [licence texts](LICENSES/) and the
 [library notices](packaging/licences.txt); run `tools/licences.py` after changing dependencies.

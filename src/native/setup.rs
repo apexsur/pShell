@@ -60,7 +60,7 @@ const TIPS: [(&str, &str, &str); 5] = [
     (
         "photo_camera",
         "Take a screenshot",
-        "Hold the power button and choose Screenshot.",
+        "Swipe down with three fingers. Tap the small picture to crop it or draw on it.",
     ),
     (
         "settings",

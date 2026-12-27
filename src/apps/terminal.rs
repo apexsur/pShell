@@ -48,7 +48,7 @@ fn data() -> PathBuf {
 }
 /// The versions we installed. The folder keeps its name from before the rename, and so what is in it.
 fn root(data: &Path) -> PathBuf {
-    data.join("pshellmaterial/poopterm")
+    storage::own(data.to_owned()).join(OLD)
 }
 fn parts(v: &str) -> Vec<u32> {
     v.trim_start_matches('v')
@@ -185,7 +185,7 @@ fn place(answer: &Value) -> Result<&str, String> {
     answer["full_name"]
         .as_str()
         .filter(|_| answer["id"].as_u64() == Some(REPO_ID))
-        .ok_or_else(|| "Arara's releases have moved. A newer pShellMaterial may know where".into())
+        .ok_or_else(|| "Arara's releases have moved. A newer pShell may know where".into())
 }
 
 /// The newest release with a package for this processor: not every release has one for each.
@@ -222,7 +222,7 @@ pub fn install() -> Result<(), String> {
     if musl() {
         return Err(
             "Arara's downloads are for systems with glibc, and this one has musl (Alpine, postmarketOS). \
-             Install the package from the pShellMaterial release instead: sudo apk add --allow-untrusted ./arara-*.apk"
+             Install the package from the pShell release instead: sudo apk add --allow-untrusted ./arara-*.apk"
                 .into(),
         );
     }
@@ -357,6 +357,8 @@ fn switch(data: &Path, v: &str) -> std::io::Result<()> {
         ),
         _ => l.to_owned(),
     };
+    // Where that was while the shell was called pShellMaterial.
+    let before = data.join("pshellmaterial/poopterm/current");
     let entry = |name: &str| data.join(format!("applications/{name}.desktop"));
     crate::native::write(
         &entry(name),
@@ -365,7 +367,12 @@ fn switch(data: &Path, v: &str) -> std::io::Result<()> {
     // The entry we made for a version with the other name starts nothing now.
     for (other, _) in NAMES.iter().filter(|n| n.0 != name) {
         let old = entry(other);
-        if std::fs::read_to_string(&old).is_ok_and(|t| t.contains(&*here.to_string_lossy())) {
+        let ours = |t: String| {
+            [&here, &before]
+                .iter()
+                .any(|h| t.contains(&*h.to_string_lossy()))
+        };
+        if std::fs::read_to_string(&old).is_ok_and(ours) {
             std::fs::remove_file(old)?;
         }
     }
@@ -594,6 +601,16 @@ fn the_app_changes_its_name_with_the_version() {
     );
     switch(&data, &s.before).unwrap();
     assert_eq!((entry(OLD), entry(ID)), (made(OLD, OLD), None));
+
+    // One from while the shell was called pShellMaterial goes as well.
+    let old = data.join("pshellmaterial/poopterm/current/bin/poopterm");
+    std::fs::write(
+        apps.join("poopterm.desktop"),
+        format!("Exec={}", old.display()),
+    )
+    .unwrap();
+    switch(&data, "26.12.7").unwrap();
+    assert_eq!((entry(OLD), entry(ID)), (None, made(ID, "ara")));
 
     // An entry someone else made stays.
     std::fs::write(apps.join("poopterm.desktop"), "mine").unwrap();

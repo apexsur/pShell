@@ -157,6 +157,7 @@ fn look() -> System {
         airplane: (!blocked.trim().is_empty())
             .then(|| blocked.split_whitespace().all(|b| b == "blocked")),
         can_sleep: false,
+        can_warm: false,
         torch: torch().map(|t| !matches!(read(&t.join("brightness")).as_str(), "" | "0")),
         brightness: None,
         volume: volume(&run(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])),
@@ -361,7 +362,7 @@ fn logind(out: Out) -> zbus::Result<()> {
         "Inhibit",
         &(
             "handle-power-key:handle-suspend-key",
-            "pShellMaterial",
+            "pShell",
             "The shell handles the buttons",
             "block",
         ),
@@ -484,12 +485,7 @@ impl Notes {
         vec!["actions", "body", "persistence"]
     }
     fn get_server_information(&self) -> (&str, &str, &str, &str) {
-        (
-            "pShellMaterial",
-            "pshellmaterial",
-            env!("CARGO_PKG_VERSION"),
-            "1.2",
-        )
+        ("pShell", "pshell", env!("CARGO_PKG_VERSION"), "1.2")
     }
 }
 

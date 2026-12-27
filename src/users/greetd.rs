@@ -85,7 +85,7 @@ fn logging_in() {
     for (word, end) in [("right", "start_session"), ("wrong", "cancel_session")] {
         let (a, b) = UnixStream::pair().unwrap();
         let t = std::thread::spawn(move || serve(b));
-        let r = talk(a, "ann", word, &["pshellmaterial-session"]);
+        let r = talk(a, "ann", word, &["pshell-session"]);
         assert_eq!(r.is_ok(), word == "right");
         assert_eq!(t.join().unwrap().last().unwrap(), end);
     }

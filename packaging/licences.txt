@@ -1,4 +1,4 @@
-pShellMaterial is free software under the AGPL, version 3 or later. Its program also contains
+pShell is free software under the AGPL, version 3 or later. Its program also contains
 the libraries below, each under its own licence. Written by tools/licences.py.
 
 ================================================================================

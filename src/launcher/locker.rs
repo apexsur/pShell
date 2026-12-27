@@ -42,16 +42,22 @@ const NAP: f64 = 6.0;
 pub(super) struct Locker {
     pub(super) on: bool,
     pub(super) vault: Vault,
-    asking: bool,
+    pub(super) asking: bool,
     /// Typing the account's password.
     account: bool,
-    typed: String,
+    pub(super) typed: String,
+    /// How many characters are being checked, or were wrong a moment ago.
+    count: usize,
+    wrong: bool,
+    /// Where the dots for them are, a picture of that, and for how long it has been shaking.
+    dots: Rect,
+    shake: Option<(Surface, f32)>,
     pub(super) hint: String,
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
     pub(super) hits: Vec<(Rect, Press)>,
     /// How far it is pushed up.
-    up: Spring,
-    from: Option<(f32, f32)>,
+    pub(super) up: Spring,
+    pub(super) from: Option<(f32, f32)>,
     lit: Option<Press>,
     /// When the finger came down, to hold a shortcut rather than brush it.
     down_at: f64,
@@ -82,6 +88,22 @@ pub(super) struct Locker {
     pub(super) menu: bool,
     sure: Option<Leave>,
     pub(super) choices: Vec<(Rect, MenuChoice)>,
+    /// What its buttons lie on.
+    under: Surface,
+    /// What the lock screen lies on, and for what it was drawn.
+    wall: Option<(String, Surface)>,
+
+    // --- how it moves: see glass.rs
+    pub(super) edge: Option<glass::Edge>,
+    pub(super) fade: Option<glass::Fade>,
+    pub(super) stretch: Option<glass::Stretch>,
+    /// The rows the tall time takes.
+    pub(super) tall: Option<(i32, i32)>,
+    /// The tall time by itself, and the lock screen without it.
+    pub(super) clock: Option<glass::Clock>,
+    pub(super) bare: Surface,
+    /// The PIN pad before anything of it is there: what both have, on its ground.
+    pub(super) calm: Surface,
 }
 
 impl Locker {
@@ -92,6 +114,10 @@ impl Locker {
             asking: false,
             account: false,
             typed: String::new(),
+            count: 0,
+            wrong: false,
+            dots: Rect::default(),
+            shake: None,
             hint: String::new(),
             busy: None,
             hits: vec![],
@@ -117,11 +143,53 @@ impl Locker {
             menu: false,
             sure: None,
             choices: vec![],
+            under: Surface::default(),
+            wall: None,
+            edge: None,
+            fade: None,
+            stretch: None,
+            tall: None,
+            clock: None,
+            bare: Surface::default(),
+            calm: Surface::default(),
         }
     }
 }
 
+/// How high a notification is here.
+const NOTE_HIGH: f32 = 70.0;
+
 impl Launcher {
+    /// What the lock screen lies on, without the time. `ridge` is where the first blade of our own wallpaper
+    /// begins. Kept until something of it changes.
+    fn lock_back(&mut self, asking: bool, ridge: f32, picture: bool) -> Surface {
+        let (w, h) = (self.w, self.h);
+        let key = format!("{w} {h} {asking} {ridge} {:?}", self.theme.lit);
+        if let Some((k, s)) = &self.lock.wall
+            && *k == key
+        {
+            return s.clone();
+        }
+        let mut s = Surface::new(w, h);
+        if self.cfg.str("wallpaper") == BLADES {
+            steel::blades(&mut s, &self.theme, ridge, 0.186);
+        } else {
+            if (self.wall.w, self.wall.h) == (w, h) {
+                s.draw(&self.wall, self.wall.bounds(), 0, 0, 1.0);
+            }
+            if picture {
+                s.veil(Rect::new(0, 0, w, h / 3), 0, 0.30, 0.0);
+                s.veil(Rect::new(0, h - h / 4, w, h / 4), 0, 0.0, 0.34);
+            }
+        }
+        if asking {
+            // Calm behind the digits, and readable on any picture.
+            s = self.behind_glass(&s, s.bounds(), Pane::Page, 0.70);
+        }
+        self.lock.wall = Some((key, s.clone()));
+        s
+    }
+
     /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
         self.lock.on && !(self.front() == Some("@call") && self.settled())
@@ -169,21 +237,52 @@ impl Launcher {
         l.typed.clear();
         l.hint.clear();
         (l.asking, l.from, l.lit) = (false, None, None);
+        (l.count, l.wrong, l.shake) = (0, false, None);
+        (l.fade, l.stretch) = (None, None);
+        l.calm = Surface::default();
         l.account = l.vault.method() == Method::Password;
         if self.keys.to == Typing::Lock {
             self.hide_keys(true);
         }
         self.draw_lock();
     }
-    fn unlock(&mut self) {
-        self.lock_reset();
+    pub(super) fn unlock(&mut self) {
+        if self.lock.asking && self.glassy() && !self.greeting() {
+            // The pad goes up with the sheet, all of it there, and nothing on it is pressed any more.
+            if let Some(f) = &mut self.lock.fade {
+                f.t.jump(1.0);
+            }
+            self.show_fade();
+            self.lock.fade = None;
+            self.lock.hits.clear();
+            self.lock.typed.clear();
+            if self.keys.to == Typing::Lock {
+                self.hide_keys(true);
+            }
+        } else {
+            self.lock_reset();
+        }
         self.lock.up.go(self.h as f32, self.lock.up.v.max(0.0));
     }
 
     /// Time, notifications or the battery changed.
     pub(super) fn lock_changed(&mut self) {
-        if self.lock.on {
-            self.draw_lock();
+        if !self.lock.on || self.lock.up.to > 0.0 && self.lock.asking {
+            return; // a pad that goes away stays as it is
+        }
+        let old = self.lock.tall;
+        // Before it is drawn, or its old picture would come back.
+        self.lock.stretch = None;
+        self.draw_lock();
+        let moves = self.lock_rests() && !self.lock.asking && self.lock.up.x == 0.0;
+        if let (Some(old), Some(new)) = (old, self.lock.tall)
+            && old != new
+            && old.0 == new.0
+            && moves
+            && !self.lock.dark
+            && self.glassy()
+        {
+            self.stretch(Some(old), new);
         }
     }
 
@@ -191,7 +290,15 @@ impl Launcher {
         // Beside the clock where the screen is wide, below it elsewhere.
         let (w, h) = (self.w, self.h);
         if w > h {
-            Rect::new(w / 2, self.d.status, w / 2, h - self.d.status)
+            // In the middle, unless the keyboard needs the lower half.
+            let spare = h - self.d.status - self.px(410.0);
+            let y = self.d.status
+                + if self.lock.account {
+                    0
+                } else {
+                    (spare / 2).max(0)
+                };
+            Rect::new(w / 2, y, w / 2, h - y)
         } else {
             Rect::new(0, h * 36 / 100, w, h - h * 36 / 100)
         }
@@ -200,20 +307,91 @@ impl Launcher {
     pub(super) fn draw_lock(&mut self) {
         let (w, h, k) = (self.w, self.h, self.k);
         let px = |v: f32| (v * k).round() as i32;
-        let mut s = match &self.wall_under {
-            Some(u) if (u.w, u.h) == (w, h) => u.clone(),
-            _ => Surface::new(w, h),
-        };
-        let (ink, shade) = self.ink();
         let asking = self.lock.asking;
-        if asking {
-            // Calm behind the digits, and readable on any picture.
-            s.fill(s.bounds(), color(self.theme.surface, 0.82));
-        }
+        let wide = w > h;
+        let left = self.cfg.str("lockClockPos") == "left" && !asking;
+        let tall = self.cfg.str("lockClock") == "tall" && !asking;
+        let size = self.cfg.num("lockClockSize").clamp(0.6, 1.5);
+        let room = if wide { w / 2 } else { w };
+        let notes = self.shade.notes.len();
+        let shown = self.cfg.str("lockNotesShow").to_owned();
+        // Notifications lie at the bottom, above the shortcuts, and the time gives way to them.
+        let (card, gap) = (px(NOTE_HIGH), px(8.0));
+        let foot = h - px(118.0);
+        // The tall one can shrink to half.
+        let least = h * if tall && !wide { 36 } else { 46 } / 100;
+        let fits = ((foot - least) / (card + gap)).clamp(0, 4) as usize;
+        let list = if asking && !wide || matches!(shown.as_str(), "count" | "none") {
+            0
+        } else {
+            notes.min(fits)
+        };
+        let (_, shade) = self.ink();
+        let date_y = if wide && asking && !self.lock.account {
+            (h / 2 - px(50.0)).max(self.d.status + px(58.0))
+        } else {
+            self.d.status
+                + if wide {
+                    px(58.0)
+                } else {
+                    (h as f32 * 0.062) as i32
+                }
+        };
+        let clock_y = date_y + px(18.0);
+        let time = clock_face(&self.now);
+        // Where the tall one is, with so many notifications below it.
+        let place_tall = |list: usize, more: bool, clock_y: i32| {
+            let max = room as f32 - 56.0 * k;
+            let most = if wide {
+                ((h - clock_y) as f32 - 96.0 * k).min(h as f32 * 0.56)
+            } else {
+                let cards = list as i32 * (card + gap) + if more { px(10.0) } else { 0 };
+                let room = foot - cards - clock_y - px(if list > 0 { 26.0 } else { 0.0 });
+                (h as f32 * 0.40).min(room as f32)
+            };
+            let high = (most * size.min(1.0)).max(h as f32 * 0.15);
+            let dw = (max * size.min(1.12) / steel::digits_width(&time, 1.0)).min(high / 4.2);
+            let all = steel::digits_width(&time, dw);
+            let x = if left {
+                26.0 * k
+            } else {
+                (room as f32 - all) / 2.0
+            };
+            (x, clock_y as f32, dw, high)
+        };
+        let digits = tall.then(|| place_tall(list, notes > list, clock_y));
+        self.lock.tall = digits.map(|d| (d.1 as i32, (d.1 + d.3) as i32));
+        // The wallpaper stays where it is, whatever comes and goes on it: a tall time stands behind its first
+        // blade when it has all the room.
+        let unit = (w as f32).min(h as f32 * 0.62);
+        let ridge = if self.cfg.str("lockClock") == "tall" {
+            let y = self.d.status
+                + if wide {
+                    px(58.0)
+                } else {
+                    (h as f32 * 0.062) as i32
+                };
+            let d = place_tall(0, false, y + px(18.0));
+            (d.1 + d.3 * 0.735) / unit
+        } else {
+            h as f32 * 0.455 / unit
+        };
+        self.lock.clock = digits.map(|d| {
+            // They rise too far at the sides of a wide screen to stand in front of it.
+            let before = self.cfg.str("wallpaper") == BLADES && !wide;
+            let floor = if wide {
+                h
+            } else {
+                foot - list as i32 * (card + gap) - if list > 0 { px(6.0) } else { 0 }
+            };
+            let ink = self.wall_metal();
+            glass::Clock::new(&time, d, ink, (w, h), before.then_some(ridge), floor, k)
+        });
+        let s = self.lock_back(asking, ridge, shade);
         let (ink, shade) = if asking {
             (0xff00_0000 | self.theme.text, false)
         } else {
-            (ink, shade)
+            self.ink()
         };
         let dim = if asking {
             0xff00_0000 | self.theme.text_dim
@@ -225,123 +403,101 @@ impl Launcher {
         layer.set(s);
         self.status_on(Id::Lock, 0, ink, shade);
         let mut s = std::mem::take(&mut self.layers[Id::Lock as usize].s);
-        let wide = w > h;
-        let room = if wide { w / 2 } else { w };
-        let mut y = self.d.status
-            + if wide {
-                px(96.0)
-            } else {
-                (h as f32 * if asking { 0.1 } else { 0.14 }) as i32
-            };
-        let big = if asking && !wide { 52.0 } else { 76.0 }
-            * if asking {
-                1.0
-            } else {
-                self.cfg.num("lockClockSize").clamp(0.6, 1.5)
-            };
-        // In the middle, or on the left as some lock screens have it.
-        let left = self.cfg.str("lockClockPos") == "left" && !asking;
         let place = |width: f32| {
             if left {
-                24.0 * k
+                26.0 * k
             } else {
                 (room as f32 - width) / 2.0
             }
         };
-        let l = self.text.line(
-            &self.now,
-            big * k * if self.now.len() > 5 { 0.7 } else { 1.0 },
-            Weight::Regular,
-            room as f32,
-        );
-        // A bigger clock pushes what is below it down.
-        y += px((big - 76.0).max(0.0) * 0.7);
-        self.text
-            .draw_shaded(&mut s, &l, place(l.width), y as f32, ink, shade);
-        y += px(34.0);
-        let l = self.text.line(
-            &format!("{}, {}", self.date.0, self.date.1),
-            17.0 * k,
-            Weight::Regular,
-            room as f32,
-        );
+        let date = format!("{}, {}", self.date.0, self.date.1);
+        let mut y = date_y;
+        // As large above the pad as it was, since it stays there.
+        let date_size = if self.cfg.str("lockClock") == "tall" {
+            18.0
+        } else {
+            17.0
+        };
+        let l = self
+            .text
+            .line(&date, date_size * k, Weight::Medium, room as f32);
         self.text
             .draw_shaded(&mut s, &l, place(l.width), y as f32, dim, shade);
-        y += px(34.0);
-
-        let shown = self.cfg.str("lockNotesShow").to_owned();
-        if (!asking || wide) && shown == "count" && !self.shade.notes.is_empty() {
-            // Only how many, for a lock screen others may see.
-            let n = self.shade.notes.len();
+        if asking && self.glassy() {
+            self.lock.calm = s.clone();
+        }
+        if !tall {
+            let big = if asking && !wide {
+                58.0
+            } else {
+                88.0 * if asking { 1.0 } else { size }
+            };
+            y += px(big * 0.86);
             let l = self.text.line(
-                &format!("{n} notification{}", if n == 1 { "" } else { "s" }),
+                &self.now,
+                big * k * if self.now.len() > 5 { 0.7 } else { 1.0 },
+                Weight::Strong,
+                room as f32,
+            );
+            self.text
+                .draw_shaded(&mut s, &l, place(l.width), y as f32, ink, shade);
+        }
+        // Beside each other on a wide screen, where the time has the left half.
+        let area = if wide {
+            Rect::new(w / 2, self.d.status, w / 2, foot - self.d.status)
+        } else {
+            Rect::new(0, 0, w, foot)
+        };
+        let cw = (area.w - px(28.0)).min(px(440.0));
+        let cx = area.x + (area.w - cw) / 2;
+        if (!asking || wide) && shown == "count" && notes > 0 {
+            // Only how many, for a lock screen others may see.
+            let l = self.text.line(
+                &format!("{notes} notification{}", if notes == 1 { "" } else { "s" }),
                 14.0 * k,
                 Weight::Medium,
                 room as f32,
             );
-            let (pw, ph) = (l.width.ceil() as i32 + px(32.0), px(32.0));
-            let r = Rect::new(place(pw as f32) as i32, y, pw, ph);
-            s.round(r, ph as f32 / 2.0, color(self.theme.container, 0.85));
+            let (pw, ph) = (l.width.ceil() as i32 + px(32.0), px(34.0));
+            let r = Rect::new(area.x + (area.w - pw) / 2, foot - ph, pw, ph);
+            self.glass()(&mut s, r, ph as f32 / 2.0, &self.theme, k);
             self.text.draw(
                 &mut s,
                 &l,
                 (r.x + px(16.0)) as f32,
-                (y + px(21.0)) as f32,
+                (r.y + px(22.0)) as f32,
                 0xff00_0000 | self.theme.text,
             );
-        }
-        if (!asking || wide) && !matches!(shown.as_str(), "count" | "none") {
+        } else if list > 0 && !(asking && wide) {
             let hide = self.lock.vault.secure() && !self.cfg.on("lockNotes");
-            let cw = (room - px(32.0)).min(px(420.0));
-            let (high, t) = (px(64.0), &self.theme);
-            let fits = ((h - px(76.0) - y) / (high + px(6.0))).clamp(0, 5) as usize;
-            for n in self.shade.notes.iter().take(fits) {
-                let r = Rect::new((room - cw) / 2, y, cw, high);
-                s.round(r, 20.0 * k, color(t.container, 0.92));
-                let inner = (cw - px(36.0)) as f32;
-                let (a, b) = if hide {
-                    (n.app.as_str(), "Unlock to read")
-                } else {
-                    (
-                        if n.title.is_empty() {
-                            n.app.as_str()
-                        } else {
-                            n.title.as_str()
-                        },
-                        n.body.as_str(),
-                    )
-                };
-                let l = self.text.line(a, 14.5 * k, Weight::Medium, inner);
-                self.text.draw(
-                    &mut s,
-                    &l,
-                    (r.x + px(18.0)) as f32,
-                    (y + px(27.0)) as f32,
-                    0xff00_0000 | t.text,
-                );
-                let l = self.text.line(
-                    b.lines().next().unwrap_or(""),
-                    13.5 * k,
-                    Weight::Regular,
-                    inner,
-                );
-                self.text.draw(
-                    &mut s,
-                    &l,
-                    (r.x + px(18.0)) as f32,
-                    (y + px(47.0)) as f32,
-                    0xff00_0000 | t.text_dim,
-                );
-                y += high + px(6.0);
+            let mut y = foot - list as i32 * (card + gap) + gap;
+            if notes > list {
+                y -= px(10.0);
+                // The edge of the ones below shows under the last.
+                let r = Rect::new(cx + px(12.0), foot - px(24.0), cw - px(24.0), px(22.0));
+                self.glass()(&mut s, r, 18.0 * k, &self.theme, k);
+            }
+            for i in 0..list {
+                let r = Rect::new(cx, y, cw, card);
+                s.shadow(r, 24.0 * k, 10.0 * k, px(2.0), 0.16);
+                self.glass()(&mut s, r, 24.0 * k, &self.theme, k);
+                let n = self.shade.notes[i].clone();
+                self.note_card(&mut s, r, &n, hide.then_some("Unlock to read"));
+                y += card + gap;
             }
         }
         self.lock.hits.clear();
+        self.lock.edge = None;
         if asking {
             self.draw_pad(&mut s);
         } else {
             let l = self.text.line(
                 if self.lock.hint.is_empty() {
-                    "Swipe up to open"
+                    if self.way() == nav::Way::Key {
+                        "Press home to open"
+                    } else {
+                        "Swipe up to open"
+                    }
                 } else {
                     &self.lock.hint
                 },
@@ -351,6 +507,14 @@ impl Launcher {
             );
             self.draw_corners(&mut s);
             let y = (h - px(34.0)) as f32;
+            // A picture may be bright above and dark down here.
+            let (ink, shade) = if ink == super::DARK_INK
+                && !bright(&s, Rect::new(w / 4, h - px(56.0), w / 2, px(32.0)))
+            {
+                (0xffff_ffff, true)
+            } else {
+                (ink, shade)
+            };
             let g = icons::glyph("lock", px(16.0), ink & 0xff_ffff);
             let x = (w as f32 - l.width) / 2.0;
             self.text.draw_shaded(&mut s, &l, x, y, ink, shade);
@@ -364,7 +528,70 @@ impl Launcher {
                 );
             }
         }
+        if let Some(clock) = &self.lock.clock {
+            if self.glassy() {
+                self.lock.bare = s.clone();
+            }
+            clock.draw(&mut s, 1.0);
+        }
+        // On its way between the two, only that one of them is new.
+        if let Some(f) = &mut self.lock.fade {
+            if asking {
+                f.to = s.clone();
+                f.calm = std::mem::take(&mut self.lock.calm);
+            } else {
+                f.from = s.clone();
+            }
+        }
         self.layers[Id::Lock as usize].set(s);
+        self.show_fade();
+    }
+
+    /// Whether what is shown is all there: neither the pad nor the time is on its way.
+    fn lock_rests(&self) -> bool {
+        self.lock.fade.is_none() && self.lock.stretch.is_none()
+    }
+
+    /// To the PIN pad, as if a finger had pulled it up.
+    fn lock_ask(&mut self, v: f32) {
+        if self.glassy() && self.lock.on {
+            self.fade_begin();
+        }
+        self.lock.asking = true;
+        if self.lock.account {
+            self.show_keys(Typing::Lock);
+        }
+        self.draw_lock();
+        if let Some(f) = &mut self.lock.fade {
+            f.t.go(1.0, v.clamp(0.0, 9.0));
+        }
+    }
+    /// From the pad back to the time.
+    pub(super) fn lock_back_out(&mut self) {
+        if !self.lock.asking || self.greeting() || self.lock.up.to > 0.0 {
+            return;
+        }
+        if !self.glassy() {
+            return self.lock_reset();
+        }
+        self.fade_begin();
+        let fade = self.lock.fade.take();
+        self.lock_reset();
+        self.lock.fade = fade;
+        if let Some(f) = &mut self.lock.fade {
+            f.t.go(0.0, 0.0);
+        }
+        self.show_fade();
+    }
+    /// The home button: in, or to what lets one in.
+    pub(super) fn lock_home(&mut self) {
+        if self.greeting() || self.lock.up.to > 0.0 {
+        } else if !self.lock.vault.secure() {
+            self.still();
+            self.unlock();
+        } else if !self.lock.asking {
+            self.lock_ask(0.0);
+        }
     }
 
     fn draw_pad(&mut self, s: &mut Surface) {
@@ -401,7 +628,7 @@ impl Launcher {
         );
         y += px(18.0);
         let mut hits = vec![];
-        let dots = self.lock.typed.chars().count();
+        let dots = self.lock.typed.chars().count().max(self.lock.count);
         if self.lock.account {
             let r = Rect::new(
                 mid - px(150.0).min(a.w / 2 - px(16.0)),
@@ -409,7 +636,7 @@ impl Launcher {
                 px(300.0).min(a.w - px(32.0)),
                 px(54.0),
             );
-            s.round(r, r.h as f32 / 2.0, solid(t.container_highest));
+            steel::groove(s, r, r.h as f32 / 2.0, t, k);
             let l = self.text.line(
                 &"•".repeat(dots.min(24)),
                 18.0 * k,
@@ -431,9 +658,16 @@ impl Launcher {
             let n = dots.min(16) as i32;
             let mut x = mid - (n * d + (n - 1) * gap) / 2;
             for _ in 0..n {
-                s.round(Rect::new(x, y, d, d), d as f32 / 2.0, solid(t.text));
+                let r = Rect::new(x, y, d, d);
+                if self.lock.wrong {
+                    s.round(r, d as f32 / 2.0, 0xffff_6b5e);
+                } else {
+                    steel::lit(s, r, [d as f32 / 2.0; 4], t, k);
+                }
                 x += d + gap;
             }
+            let wide = (n * (d + gap) + px(48.0)).min(a.w - px(32.0));
+            self.lock.dots = Rect::new(mid - wide / 2, y - px(2.0), wide, d + px(4.0));
             y += px(28.0);
             let gap = px(12.0);
             let foot = px(58.0);
@@ -454,31 +688,31 @@ impl Launcher {
                     c => Press::Digit(c),
                 };
                 let lit = self.lock.lit == Some(press);
-                let (back, ink) = match press {
-                    Press::Enter => (Some(t.primary), t.on_primary),
-                    Press::Back => (None, t.text),
-                    _ => (Some(t.secondary_container), t.on_secondary_container),
+                let round = [size as f32 / 2.0; 4];
+                let ink = match press {
+                    Press::Enter => {
+                        steel::raised(s, r, size as f32 / 2.0, t, k);
+                        t.on_primary
+                    }
+                    Press::Back => t.text,
+                    _ if lit => {
+                        steel::lit(s, r, round, t, k);
+                        t.on_primary
+                    }
+                    _ => {
+                        steel::frost(s, r, round, t, k);
+                        t.text
+                    }
                 };
-                if let Some(b) = back {
-                    s.round(
-                        r,
-                        if lit {
-                            size as f32 * 0.28
-                        } else {
-                            size as f32 / 2.0
-                        },
-                        solid(b),
-                    );
-                }
                 if let Press::Digit(c) = press {
                     let l = self
                         .text
-                        .line(&c.to_string(), 26.0 * k, Weight::Regular, size as f32);
+                        .line(&c.to_string(), 28.0 * k, Weight::Medium, size as f32);
                     self.text.draw(
                         s,
                         &l,
                         r.x as f32 + (size as f32 - l.width) / 2.0,
-                        r.y as f32 + size as f32 / 2.0 + 9.4 * k,
+                        r.y as f32 + size as f32 / 2.0 + 10.0 * k,
                         solid(ink),
                     );
                 } else {
@@ -551,6 +785,7 @@ impl Launcher {
         let k = self.k;
         match what {
             Touch::Down => {
+                self.still();
                 self.speed.start(self.clock, x, y);
                 self.lock.from = Some((x, y));
                 self.lock.down_at = self.clock;
@@ -567,15 +802,24 @@ impl Launcher {
                 };
                 if !self.lock.vault.secure() && !self.greeting() {
                     self.lock.up.jump((y0 - y).clamp(0.0, self.h as f32));
-                } else if y0 - y > 60.0 * k && !self.lock.asking {
-                    self.lock.asking = true;
-                    self.lock.from = None;
-                    if self.lock.account {
-                        self.show_keys(Typing::Lock);
+                } else if self.glassy()
+                    && !self.lock.asking
+                    && (y0 - y > 10.0 * k || self.lock.fade.is_some())
+                {
+                    // The pad comes along with the finger.
+                    self.fade_begin();
+                    let t = ((y0 - y - 10.0 * k) / (glass::PULL * k)).max(0.0);
+                    if let Some(f) = &mut self.lock.fade {
+                        f.t.jump(if t > 1.0 { 1.0 + (t - 1.0) * 0.12 } else { t });
                     }
-                    self.draw_lock();
+                    self.show_fade();
+                } else if y0 - y > 60.0 * k && !self.lock.asking {
+                    self.lock.from = None;
+                    self.lock_ask(0.0);
                 } else if y - y0 > 90.0 * k && self.lock.asking && !self.greeting() {
-                    self.lock_reset();
+                    self.lock.from = None;
+                    self.lock.lit = None;
+                    self.lock_back_out();
                 }
             }
             Touch::Up | Touch::Cancel => {
@@ -594,6 +838,19 @@ impl Launcher {
                     } else {
                         self.lock.up.go(0.0, up);
                     }
+                } else if !self.lock.asking && self.lock.fade.is_some() {
+                    let part = self.lock.fade.as_ref().map_or(0.0, |f| f.t.x);
+                    let fast = -self.speed.get(self.clock).1 / (glass::PULL * k);
+                    if what == Touch::Up && (part > 0.4 || fast > 2.5) && fast > -1.5 {
+                        self.lock_ask(fast);
+                    } else {
+                        if let Some(f) = &mut self.lock.fade {
+                            f.t.go(0.0, fast.min(0.0));
+                        }
+                        // What can be pressed is that of the lock screen again.
+                        self.draw_lock();
+                    }
+                    return;
                 }
                 let Some((x0, y0)) =
                     from.filter(|f| what == Touch::Up && (f.0 - x).hypot(f.1 - y) < 24.0 * k)
@@ -617,10 +874,10 @@ impl Launcher {
     fn draw_corners(&mut self, s: &mut Surface) {
         let k = self.k;
         let px = |v: f32| (v * k).round() as i32;
-        let size = px(52.0);
+        let size = px(54.0);
         for n in 0..2u8 {
             let (glyph, on) = match self.corner(n) {
-                "torch" => ("bolt", self.system.torch == Some(true)),
+                "torch" if self.system.torch.is_some() => ("bolt", self.system.torch == Some(true)),
                 "dnd" => ("do_not_disturb_on", self.cfg.on("dnd")),
                 _ => continue,
             };
@@ -631,19 +888,21 @@ impl Launcher {
             };
             let r = Rect::new(x, self.h - px(52.0) - size, size, size);
             let lit = self.lock.lit == Some(Press::Corner(n));
+            let glass = self.glass();
             let t = &self.theme;
-            let (back, ink) = if on {
-                (0xff00_0000 | t.primary, t.on_primary)
-            } else {
-                (color(t.container, if lit { 1.0 } else { 0.7 }), t.text)
-            };
             // Held, it grows a little, to say it heard.
             let r = if lit {
                 Rect::new(r.x - px(4.0), r.y - px(4.0), r.w + px(8.0), r.h + px(8.0))
             } else {
                 r
             };
-            s.round(r, r.w as f32 / 2.0, back);
+            let ink = if on {
+                steel::raised(s, r, r.w as f32 / 2.0, t, k);
+                t.on_primary
+            } else {
+                glass(s, r, r.w as f32 / 2.0, t, k);
+                t.text
+            };
             let g = icons::glyph(glyph, px(24.0), ink);
             s.draw(
                 &g,
@@ -729,7 +988,7 @@ impl Launcher {
             if !self.lock.vault.secure() {
                 return self.unlock();
             }
-            self.lock.asking = true;
+            self.lock_ask(0.0);
         }
         self.lock_key(k);
     }
@@ -738,13 +997,14 @@ impl Launcher {
             return;
         }
         let (secret, account) = (std::mem::take(&mut self.lock.typed), self.lock.account);
+        self.lock.count = secret.chars().count();
         let mut vault = Vault::load(self.cfg.dir());
         let (send, got) = channel();
         self.lock.busy = Some(got);
         let person = self.lock.people.get(self.lock.who).map(|p| p.name.clone());
         std::thread::spawn(move || {
             let r = match person {
-                Some(p) => crate::users::greetd::login(&p, &secret, &["pshellmaterial-session"]),
+                Some(p) => crate::users::greetd::login(&p, &secret, &["pshell-session"]),
                 None if vault.verify(&secret, account) => Ok(()),
                 None => Err(if !account && vault.method() == Method::Pin {
                     "Wrong PIN. Try again."
@@ -809,6 +1069,11 @@ impl Launcher {
         if !on {
             self.lock.menu = false;
             self.lock_now();
+        } else if self.locked() && self.glassy() && !self.lock.asking && self.lock_rests() {
+            // The light comes on, and the time grows into its place.
+            if let Some(rows) = self.lock.tall {
+                self.stretch(None, rows);
+            }
         }
     }
     pub fn is_dark(&self) -> bool {
@@ -871,6 +1136,7 @@ impl Launcher {
         let limit = self.cfg.num("screenTimeout") as f64;
         if !self.lock.dark
             && limit > 0.0
+            && !self.cfg.on("awake")
             && !self.lock.awake
             && self.line.call.is_none()
             && t - self.lock.seen > limit
@@ -892,12 +1158,16 @@ impl Launcher {
             if good && self.greeting() {
                 self.actions.push(Action::Leave(Leave::Out));
             } else if good {
+                self.lock.count = 0;
                 self.unlock();
             } else {
                 self.lock.hint = why;
+                self.lock.wrong = !self.lock.account;
                 self.draw_lock();
+                self.lock_shakes();
             }
         }
+        let shaking = self.lock_shake(dt) | self.glass_tick(dt);
         let scan = self.lock.on
             && !self.lock.dark
             && self.lock.vault.secure()
@@ -924,11 +1194,51 @@ impl Launcher {
         }
         if self.lock.up.to > 0.0 && !self.lock.up.moving() && self.lock.from.is_none() {
             self.lock.on = false;
+            self.lock.asking = false;
             self.lock.up.jump(0.0);
+            (self.lock.edge, self.lock.fade, self.lock.stretch) = (None, None, None);
+            self.layers[Id::Lock as usize].opaque = true;
             // It is as large as the screen: give the memory back.
             self.layers[Id::Lock as usize].set(Surface::new(1, 1));
+            self.lock.wall = None;
         }
-        self.lock.up.moving()
+        self.lock.up.moving() || shaking
+    }
+    /// The dots of a wrong PIN shake as a head does.
+    fn lock_shakes(&mut self) {
+        let r = self.lock.dots;
+        let mut pic = Surface::new(r.w, r.h);
+        if self.lock.wrong && !r.empty() {
+            pic.draw(&self.layers[Id::Lock as usize].s, r, 0, 0, 1.0);
+        }
+        self.lock.shake = Some((pic, 0.0));
+    }
+    fn lock_shake(&mut self, dt: f32) -> bool {
+        let Some((pic, t)) = self.lock.shake.take() else {
+            return false;
+        };
+        let t = t + dt;
+        // Something new was typed, or it is over.
+        if t > 0.55 || !self.lock.typed.is_empty() || crate::draw::motion::scale() == 0.0 {
+            (self.lock.count, self.lock.wrong) = (0, false);
+            self.draw_lock();
+            return true;
+        }
+        let r = self.lock.dots;
+        let by = ((t * 42.0).sin() * (-6.0 * t).exp() * 16.0 * self.k).round() as i32;
+        let m = self.px(16.0).min(r.w / 2);
+        let s = &mut self.layers[Id::Lock as usize].s;
+        // The glass is the same all along, so what the dots leave behind is only more of it.
+        s.draw(
+            &pic,
+            Rect::new(m + by, 0, r.w - 2 * m, r.h),
+            r.x + m,
+            r.y,
+            1.0,
+        );
+        self.drew(Id::Lock, r);
+        self.lock.shake = Some((pic, t));
+        true
     }
     /// How long nothing can happen by itself.
     pub(super) fn lock_wait(&self) -> f64 {
@@ -963,14 +1273,14 @@ impl Launcher {
     // --- the menu
 
     /// Over a picture of what is there, which stands still meanwhile: one layer is all it takes.
-    fn open_menu(&mut self) {
+    pub(super) fn open_menu(&mut self) {
         if self.lock.menu {
             return;
         }
         self.set_screen(true);
         let mut s = Surface::new(self.w, self.h);
         self.compose(&mut s);
-        s.fill(s.bounds(), 0x8c00_0000);
+        s = self.behind_glass(&s, s.bounds(), Pane::Page, 0.66);
         let l = &mut self.layers[Id::Cover as usize];
         l.opaque = true;
         l.set(s);
@@ -1001,59 +1311,80 @@ impl Launcher {
         if self.can_screenshot() {
             list.insert(1, (MenuChoice::Screenshot, "Screenshot", "screenshot"));
         }
-        let rows = list.len().div_ceil(2) as i32;
-        let gap = px(14.0);
-        let cw = px(120.0).min((self.w - gap - px(48.0)) / 2);
-        let ch = px(76.0).min(((self.h - px(54.0)) / rows - px(34.0)).max(px(34.0)));
-        let step = ch + px(34.0);
-        let (w, h) = (2 * cw + gap + px(48.0), rows * step + px(38.0));
-        let card = Rect::new((self.w - w) / 2, (self.h - h) / 2, w, h);
-        let t = &self.theme;
-        let s = &mut self.layers[Id::Cover as usize].s;
-        s.round(card, 32.0 * k, 0xff00_0000 | t.container);
+        let cols = if self.w > self.h {
+            list.len() as i32
+        } else {
+            2
+        };
+        let rows = (list.len() as i32 + cols - 1) / cols;
+        let d = px(78.0).min((self.h / rows - px(48.0)).max(px(34.0)));
+        let (cw, ch) = (px(132.0).min(self.w / cols), d + px(48.0));
+        let area = Rect::new(
+            (self.w - cols * cw) / 2,
+            (self.h - rows * ch) / 2,
+            cols * cw,
+            rows * ch,
+        );
+        let l = &mut self.layers[Id::Cover as usize];
+        // What it lies on is kept beside it, since a button may change.
+        if self.lock.choices.is_empty() {
+            let mut under = Surface::new(area.w, area.h);
+            under.draw(&l.s, area, 0, 0, 1.0);
+            self.lock.under = under;
+        } else {
+            l.s.draw(
+                &self.lock.under,
+                self.lock.under.bounds(),
+                area.x,
+                area.y,
+                1.0,
+            );
+        }
+        let (s, t) = (&mut l.s, &self.theme);
         self.lock.choices.clear();
         for (i, (what, name, glyph)) in list.into_iter().enumerate() {
-            let r = Rect::new(
-                card.x + px(24.0) + i as i32 % 2 * (cw + gap),
-                card.y + px(24.0) + i as i32 / 2 * step,
-                cw,
-                ch,
-            );
+            let i = i as i32;
+            let c = Rect::new(area.x + i % cols * cw, area.y + i / cols * ch, cw, ch);
+            let r = Rect::new(c.x + (cw - d) / 2, c.y + px(4.0), d, d);
             let sure = self.lock.sure.map(MenuChoice::Leave) == Some(what);
-            let (back, ink) = if sure {
-                (0xba1a1a, 0xffffff)
+            let round = [d as f32 / 2.0; 4];
+            let ink = if sure {
+                steel::metal(s, r, round, steel::tint(0xc9342b), true, k);
+                0xffffff
             } else {
-                (t.secondary_container, t.on_secondary_container)
+                steel::frost(s, r, round, t, k);
+                t.text
             };
-            s.round(
-                r,
-                if sure { 22.0 * k } else { ch as f32 / 2.0 },
-                0xff00_0000 | back,
-            );
-            let g = icons::glyph(glyph, px(28.0), ink);
+            let g = icons::glyph(glyph, px(30.0), ink);
             s.draw(
                 &g,
                 g.bounds(),
-                r.x + (cw - g.w) / 2,
-                r.y + (ch - g.h) / 2,
+                r.x + (d - g.w) / 2,
+                r.y + (d - g.h) / 2,
                 1.0,
             );
             let l = self.text.line(
                 if sure { "Tap again" } else { name },
-                13.5 * k,
+                14.0 * k,
                 Weight::Medium,
                 cw as f32,
             );
             self.text.draw(
                 s,
                 &l,
-                r.x as f32 + (cw as f32 - l.width) / 2.0,
-                (r.y + ch + px(20.0)) as f32,
+                c.x as f32 + (cw as f32 - l.width) / 2.0,
+                (r.y + d + px(23.0)) as f32,
                 0xff00_0000 | t.text,
             );
-            self.lock.choices.push((r, what));
+            self.lock.choices.push((c, what));
         }
-        self.layers[Id::Cover as usize].touch(card);
+        self.layers[Id::Cover as usize].touch(area);
+    }
+    pub(super) fn menu_close(&mut self) {
+        self.lock.menu = false;
+        self.lock.choices.clear();
+        self.lock.under = Surface::default();
+        self.layers[Id::Cover as usize].set(Surface::new(1, 1));
     }
     pub(super) fn menu_touch(&mut self, what: Touch, x: f32, y: f32) {
         if what != Touch::Up {
@@ -1071,8 +1402,7 @@ impl Launcher {
             self.lock.sure = Some(c);
             return self.draw_menu();
         }
-        self.lock.menu = false;
-        self.layers[Id::Cover as usize].set(Surface::new(1, 1));
+        self.menu_close();
         match hit {
             Some(MenuChoice::Screenshot) => self.request_screenshot(),
             Some(MenuChoice::Leave(Leave::Lock)) => self.lock_now(),

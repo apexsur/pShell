@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: pShellMaterial
-Source: https://github.com/apexsur/pShellMaterial
+Upstream-Name: pShell
+Source: https://github.com/apexsur/pShell
 Comment: Paths are those of the source. The program is one static file. The libraries and protocol
  descriptions inside it, with their notices, are in licences.txt next to this file. The full licence texts are
  in the folder licences next to it (LICENSE and LICENSES/ in the source).
@@ -22,14 +22,25 @@ License: Apache-2.0
 Comment: From LineageOS's apps, converted from Android's vector format. Built into the program.
 
 Files: data/icons/music.svg data/icons/flick.svg
-Copyright: pShellMaterial contributors
+Copyright: pShell contributors
 License: AGPL-3.0-or-later
+
+Files: data/icons/*.webp
+Copyright: 2026 apexsur
+License: AGPL-3.0-or-later
+Comment: Rendered for pShell, with AI help. Built into the program.
 
 Files: data/icons/notes.svg
 Copyright: Fossify
 License: GPL-3.0-only
 Comment: The symbol of Fossify Notes, on a plain background. Section 13 of the GPL and of
  the AGPL allow the two in one program.
+
+Files: data/wallpapers/*-tall.jpg
+ data/wallpapers/*-wide.jpg
+Copyright: 2026 apexsur
+License: AGPL-3.0-or-later
+Comment: Rendered for pShell with tools/render, with AI help.
 
 Files: data/wallpapers/architecture.jpg
  data/wallpapers/canyon.jpg

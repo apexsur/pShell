@@ -4,6 +4,9 @@
 //! The title and everything that stays in place is on the app layer. The body is on the list layer, drawn once
 //! and then only moved. After each touch the app describes itself again and only what differs is drawn.
 
+mod page;
+pub(super) use page::VEIL;
+
 use super::*;
 use crate::native::{self, App, Cx, Done, Item, Look, Out, View};
 use crate::services::line::Heard;
@@ -35,7 +38,7 @@ pub(super) struct Host {
     total: i32,
     /// The part of the body that is on the layer starts here.
     first: i32,
-    roll: Roll,
+    pub(super) roll: Roll,
     speed: Speed,
     hold: Option<Hold>,
     lit: Option<(Id, Rect, Surface)>,
@@ -60,6 +63,8 @@ pub(super) struct Host {
     pub(super) side_hits: Vec<Hit>,
     /// How far right a new page beside the side still is, as it slides in.
     pub(super) enter: Spring,
+    /// Switches on their way, by their place in the body.
+    knobs: Vec<(usize, Spring)>,
 }
 
 /// All of them: those that were opened stay as they were.
@@ -76,6 +81,21 @@ impl Default for Hosts {
             send,
             done,
         }
+    }
+}
+
+#[cfg(test)]
+impl Host {
+    /// For tests: where an item is in the body, and where the n-th button of the title is.
+    pub(super) fn place(&self, i: usize) -> Rect {
+        self.places[i]
+    }
+    pub(super) fn waits(&self) -> bool {
+        self.busy > 0
+    }
+    pub(super) fn action(&self, n: usize) -> Option<Rect> {
+        let tap = |h: &&Hit| !h.body && matches!(h.what, What::Tap(_));
+        self.hits.iter().filter(tap).nth(n).map(|h| h.r)
     }
 }
 
@@ -129,6 +149,7 @@ impl Launcher {
                     side_v: 0.0,
                     side_hits: vec![],
                     enter: Spring::new(0.0, 16.0, 0.5).bouncy(0.8),
+                    knobs: vec![],
                 });
                 self.hosts.all.len() - 1
             }
@@ -158,6 +179,7 @@ impl Launcher {
             line: &mut self.line,
             sys: &self.system,
             apps: &self.apps,
+            signs: &self.signs,
         };
         f(h.app.as_mut(), &mut cx);
         h.busy += cx.kit.started;
@@ -185,6 +207,7 @@ impl Launcher {
                     }
                     self.actions.push(Action::Change(*c));
                 }
+                Out::Go("edit", what) => self.edit_file(what.into()),
                 Out::Go(id, what) => {
                     let from = Rect::new(self.w / 2, self.h / 2, 1, 1);
                     self.open_with(id, from, &what);
@@ -199,6 +222,9 @@ impl Launcher {
                     self.show_keys(Typing::Native);
                 }
                 Out::Top => {
+                    if self.host_at() == Some(at) && self.hosts.all[at].view.dialog.is_none() {
+                        self.keep_page();
+                    }
                     let d = self.px(48.0) as f32;
                     let h = &mut self.hosts.all[at];
                     if !h.side_hits.is_empty() {
@@ -223,7 +249,11 @@ impl Launcher {
     /// The phone's modem has news.
     pub fn hear(&mut self, h: Heard) {
         let had = self.line.call.is_some();
+        let bars = self.line.bars;
         let tell = self.line.hear(h);
+        if self.line.bars != bars {
+            self.status_changed();
+        }
         match (had, self.line.call.is_some()) {
             (false, true) => self.show("call", ""),
             (true, false) if self.front() == Some("@call") => self.window_gone("@call"),
@@ -296,554 +326,11 @@ impl Launcher {
         self.draw_host();
     }
 
-    /// Asks the app in front what it shows and draws what differs.
-    pub(super) fn draw_host(&mut self) {
-        let Some(at) = self.host_at() else { return };
-        self.host_dark();
-        let area = self.app_area();
-        let size = (area.w as f32 / self.k, area.h as f32 / self.k);
-        let wide = size.0 >= 700.0;
-        let f = self.k * self.cfg.num("fontScale").clamp(0.8, 1.5);
-        let k = self.k;
-        let px = |v: f32| (v * k).round() as i32;
-        let h = &mut self.hosts.all[at];
-        let new = {
-            let cx = Cx {
-                kit: pshell_kit::app::Cx {
-                    cfg: &mut self.cfg,
-                    wide,
-                    size,
-                    k,
-                    out: vec![],
-                    jobs: &self.hosts.send,
-                    id: h.id,
-                    started: 0,
-                },
-                line: &mut self.line,
-                sys: &self.system,
-                apps: &self.apps,
-            };
-            h.app.view(&cx)
-        };
-        let old = std::mem::replace(&mut h.view, new);
-        let v = &h.view;
-        // The cursor may have been left behind by a change of the text.
-        let asked = h.focus.and_then(|f| {
-            v.body
-                .iter()
-                .chain(v.dialog.iter().flat_map(|d| &d.body))
-                .chain(&v.side)
-                .find_map(|i| {
-                    if let Item::Field { id, text, .. } = i {
-                        (*id == f).then_some(text)
-                    } else {
-                        None
-                    }
-                })
-        });
-        if let Some(t) = asked {
-            h.cursor = h.cursor.min(t.len());
-            while !t.is_char_boundary(h.cursor) {
-                h.cursor -= 1;
-            }
-        }
-        let mut pen = Pen {
-            logo: Some(crate::draw::icons::logo),
-            text: &mut self.text,
-            t: &self.theme,
-            k,
-            f,
-            focus: h.focus,
-            cursor: h.cursor,
-        };
-        let pad = px(if wide { 24.0 } else { 16.0 });
-        let top = area.y + px(64.0);
-        let foot = if v.foot.is_empty() && v.said.is_empty() {
-            0
-        } else {
-            px(68.0)
-        };
-        let side = if v.side.is_empty() {
-            0
-        } else {
-            area.w
-                * if v.side_part == 0 {
-                    54
-                } else {
-                    v.side_part as i32
-                }
-                / 100
-        };
-        let room = area.w - side;
-        let w = if v.full {
-            room - 2 * pad
-        } else {
-            (room - 2 * pad).min(px(680.0))
-        };
-        let viewport = if v.picture.is_some() {
-            Rect::new(0, top, area.w, area.h - px(64.0) - foot)
-        } else {
-            Rect::new(side + (room - w) / 2, top, w, area.h - px(64.0) - foot)
-        };
-        let dark = v.picture.is_some();
-        let (back, ink) = if dark {
-            (0xff00_0000, 0xffffff)
-        } else {
-            (solid(pen.t.surface), pen.t.text)
-        };
-
-        // --- what stays in place
-        let same = |a: &View, b: &View| {
-            (
-                &a.title,
-                a.back,
-                &a.actions,
-                &a.side,
-                &a.foot,
-                a.steps,
-                &a.said,
-                &a.empty,
-                &a.dialog,
-                a.picture.is_some(),
-                a.body.is_empty(),
-            ) == (
-                &b.title,
-                b.back,
-                &b.actions,
-                &b.side,
-                &b.foot,
-                b.steps,
-                &b.said,
-                &b.empty,
-                &b.dialog,
-                b.picture.is_some(),
-                b.body.is_empty(),
-            )
-        };
-        let frame = !h.drawn
-            || viewport != h.viewport
-            || !same(&old, v)
-            || v.dialog.is_some()
-            || v.side.iter().any(|i| matches!(i, Item::Field { .. }));
-        let mut hits = vec![];
-        let s = &mut self.layers[Id::App as usize].s;
-        if (s.w, s.h) != (self.w, self.h) {
-            *s = Surface::new(self.w, self.h);
-        }
-        if frame {
-            s.clear(area, back);
-        }
-        let mid = area.y + px(32.0);
-        let d = px(48.0);
-        let mut x = px(if wide { 24.0 } else { 16.0 });
-        if v.back {
-            let b = Rect::new(px(4.0), mid - d / 2, d, d);
-            if frame {
-                pen.glyph(s, "arrow_back", 24.0, b.x + d / 2, mid, ink);
-            }
-            hits.push(Hit {
-                r: b,
-                what: What::Back,
-                body: false,
-                radius: d as f32 / 2.0,
-            });
-            x = px(60.0);
-        }
-        let mut right = area.w - px(8.0);
-        for (g, m) in v.actions.iter().rev() {
-            right -= d;
-            if frame {
-                pen.glyph(s, g, 24.0, right + d / 2, mid, ink);
-            }
-            hits.push(Hit {
-                r: Rect::new(right, mid - d / 2, d, d),
-                what: What::Tap(*m),
-                body: false,
-                radius: d as f32 / 2.0,
-            });
-        }
-        if frame {
-            pen.say(
-                s,
-                x,
-                mid + (8.0 * f) as i32,
-                right - x - px(8.0),
-                22.0,
-                &v.title,
-                ink,
-                Weight::Medium,
-                false,
-            );
-        }
-        let side_view = Rect::new(0, top, side, area.y + area.h - foot - top);
-        if side > 0 && frame {
-            // Drawn whole on a picture of its own, of which the screen shows a part.
-            let w = side - pad - px(8.0);
-            let gap = |it: &Item, last: bool| {
-                if joins(it) && !last { px(2.0) } else { px(8.0) }
-            };
-            let ends = |i: usize| {
-                (
-                    i == 0 || !joins(&v.side[i - 1]),
-                    v.side.get(i + 1).is_none_or(|n| !joins(n)),
-                )
-            };
-            let mut total = 0;
-            for (i, it) in v.side.iter().enumerate() {
-                total += pen.height(it, w) + gap(it, ends(i).1);
-            }
-            let mut pic = Surface::new(side, total.max(side_view.h));
-            pic.clear(pic.bounds(), back);
-            let mut side_hits = vec![];
-            let mut y = 0;
-            for (i, it) in v.side.iter().enumerate() {
-                let high = pen.height(it, w);
-                pen.draw(
-                    &mut pic,
-                    it,
-                    Rect::new(pad, y, w, high),
-                    ends(i),
-                    &mut side_hits,
-                    false,
-                    true,
-                );
-                y += high + gap(it, ends(i).1);
-            }
-            h.side_hits = side_hits;
-            h.side_pic = pic;
-            h.side_y = h
-                .side_y
-                .clamp(0.0, (h.side_pic.h - side_view.h).max(0) as f32);
-        }
-        h.side_view = side_view;
-        if side == 0 {
-            h.side_hits.clear();
-        } else if frame {
-            let y = h.side_y.round() as i32;
-            s.clear(side_view, back);
-            s.draw(&h.side_pic, Rect::new(0, y, side, side_view.h), 0, top, 1.0);
-        }
-        if foot > 0 {
-            let r = Rect::new(0, area.y + area.h - foot, area.w, foot);
-            let steps = v.steps.1 > 0;
-            if frame && !dark {
-                s.clear(
-                    r,
-                    solid(if steps {
-                        pen.t.surface
-                    } else {
-                        pen.t.container
-                    }),
-                );
-            }
-            let w = if v.foot.is_empty() { 0 } else { r.w - 2 * pad };
-            if frame && !v.said.is_empty() {
-                let room = r.w - 2 * pad - if v.foot.is_empty() { 0 } else { r.w / 2 };
-                pen.say(
-                    s,
-                    pad,
-                    r.y + foot / 2 + (5.0 * f) as i32,
-                    room,
-                    15.0,
-                    &v.said,
-                    ink,
-                    Weight::Regular,
-                    false,
-                );
-            }
-            let (quiet, rest): (Vec<_>, Vec<_>) = v
-                .foot
-                .iter()
-                .cloned()
-                .partition(|b| steps && b.1 == Look::Quiet);
-            if steps {
-                let (on, n) = (v.steps.0 as i32, v.steps.1 as i32);
-                let (d, gap) = (px(8.0), px(6.0));
-                let all = n * d + (n - 1) * gap + px(16.0);
-                let mut x = area.w / 2 - all / 2;
-                let y = r.y + px(6.0) + px(28.0) - d / 2;
-                for i in 0..n {
-                    let wide = if i == on { px(24.0) } else { d };
-                    if frame {
-                        let c = if i == on {
-                            pen.t.primary
-                        } else {
-                            pen.t.outline
-                        };
-                        s.round(Rect::new(x, y, wide, d), d as f32 / 2.0, solid(c));
-                    }
-                    x += wide + gap;
-                }
-                for (i, b) in quiet.into_iter().enumerate() {
-                    let bw = pen
-                        .text
-                        .line(&b.0, 15.0 * f, Weight::Medium, w as f32)
-                        .width as i32
-                        + px(44.0);
-                    pen.draw(
-                        s,
-                        &Item::Buttons(vec![b]),
-                        Rect::new(pad - px(12.0) + i as i32 * bw, r.y + px(6.0), bw, px(56.0)),
-                        (true, true),
-                        &mut hits,
-                        false,
-                        frame,
-                    );
-                }
-            }
-            pen.draw(
-                s,
-                &Item::Buttons(rest),
-                Rect::new(pad, r.y + px(6.0), w, px(56.0)),
-                (true, true),
-                &mut hits,
-                false,
-                frame,
-            );
-        }
-        if let Some((g, t)) = v.empty.as_ref().filter(|_| frame) {
-            let (cx, cy) = (viewport.x + viewport.w / 2, viewport.y + viewport.h * 2 / 5);
-            pen.glyph(s, g, 48.0, cx, cy - px(24.0), pen.t.text_dim);
-            pen.say(
-                s,
-                viewport.x,
-                cy + px(28.0),
-                viewport.w,
-                16.0,
-                t,
-                pen.t.text_dim,
-                Weight::Regular,
-                true,
-            );
-        }
-        if frame {
-            self.redraws += (area.w * area.h) as u64;
-            self.layers[Id::App as usize].touch(area);
-        }
-
-        // --- the body
-        let mut y = px(4.0);
-        let mut places = Vec::with_capacity(v.body.len());
-        let mut ends = Vec::with_capacity(v.body.len());
-        // Items that didn't change are as tall as they were.
-        let kept = h.drawn && h.viewport.w == viewport.w;
-        for (i, it) in v.body.iter().enumerate() {
-            let known = if kept && old.body.get(i) == Some(it) {
-                h.places.get(i).map(|r| r.h)
-            } else {
-                None
-            };
-            let high = known.unwrap_or_else(|| pen.height(it, viewport.w));
-            let e = (
-                i == 0 || !joins(&v.body[i - 1]),
-                v.body.get(i + 1).is_none_or(|n| !joins(n)),
-            );
-            places.push(Rect::new(0, y, viewport.w, high));
-            ends.push(e);
-            y += high + if joins(it) && !e.1 { px(2.0) } else { px(8.0) };
-        }
-        let total = if v.body.is_empty() { 0 } else { y + px(12.0) };
-        let fresh = !kept || v.picture.is_some() != old.picture.is_some();
-        let was_end = h.roll.x >= h.roll.max - 2.0;
-        h.roll.max = (total - viewport.h).max(0) as f32;
-        if v.bottom && (fresh || was_end) {
-            h.roll.x = h.roll.max;
-        }
-        h.roll.x = h.roll.x.clamp(0.0, h.roll.max);
-        if let Some(p) = &v.picture {
-            if old.picture.as_ref() != Some(p) || fresh {
-                let l = &mut self.layers[Id::List as usize];
-                l.set((*p.0).clone());
-                (h.zoom, h.centre) = (1.0, (0.5, 0.5));
-            }
-            hits.push(Hit {
-                r: viewport,
-                what: What::Wall,
-                body: false,
-                radius: 0.0,
-            });
-        } else {
-            let high = total.max(viewport.h).min(MAX_SIDE);
-            let l = &mut self.layers[Id::List as usize].s;
-            let mut all = fresh;
-            if (l.w, l.h) != (viewport.w, high) {
-                *l = Surface::new(viewport.w, high);
-                all = true;
-            }
-            // Only part of a very long body is there. Draw it again when that part runs out.
-            let at = h.roll.x as i32;
-            let mut first = h.first.clamp(0, (total - high).max(0));
-            if at < first || at + viewport.h > first + high {
-                first = (at + viewport.h / 2 - high / 2).clamp(0, (total - high).max(0));
-            }
-            all |= first != h.first;
-            h.first = first;
-            if all {
-                l.clear(l.bounds(), back);
-            }
-            let mut damage = vec![];
-            for (i, it) in v.body.iter().enumerate() {
-                let p = places[i];
-                let on = Rect::new(0, p.y - first, p.w, p.h);
-                let cursor = matches!(it, Item::Field { .. });
-                let paint = (all
-                    || h.places.get(i) != Some(&p)
-                    || old.body.get(i) != Some(it)
-                    || cursor
-                    || ends_of(&old.body, i) != ends[i])
-                    && on.y < high
-                    && on.y + on.h > 0;
-                if paint && !all {
-                    l.clear(on.clip(&l.bounds()), back);
-                    damage.push(on);
-                }
-                let mut mine = vec![];
-                pen.draw(l, it, on, ends[i], &mut mine, true, paint);
-                hits.extend(mine.into_iter().map(|mut h| {
-                    h.r.y += first;
-                    h
-                }));
-            }
-            if !all {
-                // What was there before, between and below the new items.
-                let mut y = 0;
-                for p in places
-                    .iter()
-                    .map(|p| Rect::new(0, p.y - first, p.w, p.h))
-                    .chain([Rect::new(0, high, 1, 1)])
-                {
-                    if p.y > y && h.places != places {
-                        let r = Rect::new(0, y, viewport.w, p.y - y).clip(&l.bounds());
-                        if !r.empty() {
-                            l.clear(r, back);
-                            damage.push(r);
-                        }
-                    }
-                    y = p.y + p.h;
-                }
-            } else {
-                damage.push(l.bounds());
-            }
-            for r in damage {
-                self.redraws += (r.w * r.h.min(high)) as u64;
-                self.layers[Id::List as usize].touch(r);
-            }
-        }
-        h.places = places;
-        h.total = total;
-        h.viewport = viewport;
-
-        // --- something to answer first
-        if let Some(q) = h.view.dialog.clone() {
-            hits.clear();
-            let s = &mut self.layers[Id::App as usize].s;
-            let w = (area.w - 2 * px(20.0)).min(px(440.0));
-            let inner = w - 2 * px(24.0);
-            let heights: Vec<i32> = q.body.iter().map(|i| pen.height(i, inner)).collect();
-            let high = px(24.0 + 20.0)
-                + (28.0 * f) as i32
-                + heights.iter().sum::<i32>()
-                + q.body.len() as i32 * px(8.0);
-            let r = Rect::new(
-                (area.w - w) / 2,
-                area.y + px(40.0).min((area.h - high).max(0) / 2),
-                w,
-                high,
-            );
-            s.fill(area, 0x6600_0000);
-            let face = if pen.t.dark {
-                pen.t.container_high
-            } else {
-                pen.t.surface
-            };
-            s.round(r, 28.0 * k, solid(face));
-            hits.push(Hit {
-                r: area,
-                what: What::Leave,
-                body: false,
-                radius: 0.0,
-            });
-            hits.push(Hit {
-                r,
-                what: What::Wall,
-                body: false,
-                radius: 0.0,
-            });
-            let mut y = r.y + px(24.0);
-            pen.say(
-                s,
-                r.x + px(24.0),
-                y + (20.0 * f) as i32,
-                inner,
-                20.0,
-                &q.title,
-                pen.t.text,
-                Weight::Medium,
-                false,
-            );
-            y += (28.0 * f) as i32 + px(8.0);
-            for (i, (it, high)) in q.body.iter().zip(heights).enumerate() {
-                let e = (
-                    i == 0 || !joins(&q.body[i - 1]),
-                    q.body.get(i + 1).is_none_or(|n| !joins(n)),
-                );
-                pen.draw(
-                    s,
-                    it,
-                    Rect::new(r.x + px(24.0), y, inner, high),
-                    e,
-                    &mut hits,
-                    false,
-                    true,
-                );
-                y += high + px(8.0);
-            }
-            self.layers[Id::App as usize].touch(area);
-        }
-        if let Some((g, m)) = h.view.fab.filter(|_| h.view.dialog.is_none()) {
-            let d = px(60.0);
-            let m2 = px(6.0);
-            let r = Rect::new(
-                area.w - d - px(20.0),
-                area.y + area.h - d - px(16.0) - foot,
-                d,
-                d,
-            );
-            let l = &mut self.layers[Id::Fab as usize];
-            let size = d + 2 * m2;
-            if !h.drawn || old.fab != h.view.fab || l.s.w != size {
-                let mut s = Surface::new(size, size);
-                let at = Rect::new(m2, m2, d, d);
-                s.shadow(at, 18.0 * k, 5.0 * k, 2, 0.35);
-                s.round(at, 18.0 * k, solid(pen.t.primary_container));
-                pen.glyph(
-                    &mut s,
-                    g,
-                    26.0,
-                    m2 + d / 2,
-                    m2 + d / 2,
-                    pen.t.on_primary_container,
-                );
-                l.set(s);
-            }
-            hits.push(Hit {
-                r,
-                what: What::Tap(m),
-                body: false,
-                radius: -1.0,
-            });
-        }
-        h.hits = hits;
-        h.drawn = true;
-        // A field may have asked for the keyboard before it was there to look at.
-        if self.keys.to == Typing::Native {
-            self.keys_for_field();
-        }
-        if !self.settled() {
-            self.stamp_host();
-        }
-        if frame {
-            self.draw_frame();
+    /// Files came or went without the app in front having done it.
+    pub(super) fn host_other_files(&mut self) {
+        if let Some(at) = self.host_at() {
+            self.with_app(at, |a, cx| a.files_changed(cx));
+            self.draw_host();
         }
     }
 
@@ -873,10 +360,30 @@ impl Launcher {
             self.layers[Id::App as usize].touch(f.to);
         }
         self.layers[Id::App as usize].touch(put.to);
+        self.bare = false;
+    }
+    /// Takes the copy of the body off the page again, for when the body moves past its ends.
+    pub(super) fn bare_page(&mut self, r: Rect) {
+        if !std::mem::replace(&mut self.bare, true) {
+            let c = solid(self.theme.surface);
+            self.layers[Id::App as usize].s.clear(r, c);
+            self.drew(Id::App, r);
+        }
     }
 
+    /// A dialog waits for an answer.
+    pub(super) fn host_asks(&self) -> bool {
+        self.host().is_some_and(|h| h.view.dialog.is_some())
+    }
     fn host_room(&self, v: Rect) -> i32 {
         v.h.min(self.h - self.keys.up.x.round() as i32 - v.y).max(0)
+    }
+    /// Where the body is on the screen and how long all of it is, if its layer holds it all.
+    pub(super) fn host_whole(&self) -> Option<(Rect, i32)> {
+        let h = self.host()?;
+        let plain = h.view.dialog.is_none() && h.view.empty.is_none() && h.view.picture.is_none();
+        let layer = self.layers[Id::List as usize].s.h;
+        (plain && h.first == 0 && h.total <= layer).then_some((h.viewport, h.total))
     }
     pub(super) fn host_list(&self) -> Option<Put> {
         let h = self.host()?;
@@ -917,15 +424,19 @@ impl Launcher {
         if h.places.is_empty() {
             return None;
         }
-        let high = self.host_room(v);
-        let y = (h.roll.x.round() as i32 - h.first)
-            .clamp(0, (self.layers[Id::List as usize].s.h - high).max(0));
+        let (room, layer) = (self.host_room(v), self.layers[Id::List as usize].s.h);
+        let max = (h.total - room).max(0);
+        // Past an end the body itself moves on, and the page shows where it was.
+        let past = (h.roll.x.round() as i32 - h.roll.x.round().clamp(0.0, max as f32) as i32)
+            .clamp(-room / 2, room / 2);
+        let high = room - past.abs();
+        let y = (h.roll.x.round() as i32 - h.first).clamp(0, (layer - room).max(0)) + past.max(0);
         let x = v.x + h.enter.x.round() as i32;
         let w = v.w.min(self.w - x);
         (high > 0 && w > 0).then_some(Put {
             id: Id::List,
             from: Rect::new(0, y, w, high),
-            to: Rect::new(x, v.y, w, high),
+            to: Rect::new(x, v.y - past.min(0), w, high),
         })
     }
     pub(super) fn host_fab(&self) -> Option<Put> {
@@ -995,15 +506,16 @@ impl Launcher {
             if h.hold.as_ref().is_none_or(|o| o.way != 1) {
                 h.roll.step(dt);
             }
-            if h.roll.x <= 0.0 || h.roll.x >= h.roll.max {
-                h.roll.v = 0.0;
-                h.roll.x = h.roll.x.clamp(0.0, h.roll.max);
-            }
-            let x = h.roll.x as i32;
+            let past = h.roll.x < 0.0 || h.roll.x > h.roll.max;
+            let (x, v) = (h.roll.x.clamp(0.0, h.roll.max) as i32, h.viewport);
             if h.total > layer && (x < h.first || x + room > h.first + layer) {
                 self.draw_host();
             }
+            if past {
+                self.bare_page(v);
+            }
         }
+        let knobs = self.host_knobs(at, dt);
         let h = &mut self.hosts.all[at];
         let y = h.roll.x as i32;
         let a = h.places.partition_point(|p| p.y + p.h <= y);
@@ -1026,11 +538,27 @@ impl Launcher {
         }
         let h = &mut self.hosts.all[at];
         h.enter.step(dt);
-        h.roll.moving()
+        knobs
+            || h.roll.moving()
             || h.enter.moving()
             || h.side_v != 0.0
             || h.hold.as_ref().is_some_and(|o| o.way == 0)
     }
+    /// Draws the switches that are on their way a little further.
+    fn host_knobs(&mut self, at: usize, dt: f32) -> bool {
+        let mut knobs = std::mem::take(&mut self.hosts.all[at].knobs);
+        if knobs.is_empty() {
+            return false;
+        }
+        for (i, s) in &mut knobs {
+            s.step(dt);
+            self.host_row(at, *i, s.moving().then_some(s.x));
+        }
+        knobs.retain(|k| k.1.moving());
+        self.hosts.all[at].knobs = knobs;
+        true
+    }
+
     /// How long nothing can happen by itself.
     pub(super) fn host_wait(&self) -> f64 {
         let busy = self.hosts.all.iter().any(|h| h.busy > 0);
@@ -1088,7 +616,7 @@ impl Launcher {
         }
         let mut old = Surface::new(r.w, r.h);
         old.draw(s, r, 0, 0, 1.0);
-        s.round(
+        s.sheen(
             r,
             hit.radius,
             color(if self.theme.dark { 0xffffff } else { 0 }, 0.09),
@@ -1141,7 +669,8 @@ impl Launcher {
             Touch::Down => {
                 h.speed.start(t, x, y);
                 h.side_v = 0.0;
-                let rolling = h.roll.v.abs() > 40.0;
+                let rolling =
+                    h.roll.v.abs() > 40.0 || h.roll.x < -1.0 || h.roll.x > h.roll.max + 1.0;
                 h.roll.v = 0.0;
                 let (v, dy) = (h.viewport, h.roll.x.round());
                 let on = v.has(x, y) && h.view.dialog.is_none() && h.view.picture.is_none();
@@ -1235,8 +764,8 @@ impl Launcher {
                         h.side_y = (h.side_y - by.1).clamp(0.0, most);
                         self.host_side(at);
                     }
-                    (1, _) if h.view.dialog.is_none() => {
-                        h.roll.x = (h.roll.x - by.1).clamp(0.0, h.roll.max)
+                    (1, _) if h.view.dialog.is_none() && h.view.empty.is_none() => {
+                        h.roll.drag(-by.1);
                     }
                     (3, _) if h.view.picture.is_some() => {
                         let s = &self.layers[Id::List as usize].s;
@@ -1381,6 +910,7 @@ impl Launcher {
                 f,
                 focus: None,
                 cursor: 0,
+                knob: None,
             };
             let (rows, step, _) = pen.field(r.w, &text, lines);
             let row = ((y - r.y as f32 - 8.0 * self.k) / step as f32).max(0.0) as usize;
@@ -1428,6 +958,7 @@ impl Launcher {
             f,
             focus: None,
             cursor: 0,
+            knob: None,
         };
         let p = h.places[i];
         let (rows, step, _) = pen.field(p.w, &text, lines);
@@ -1503,7 +1034,9 @@ impl Launcher {
             return self.draw_host();
         }
         let mut more = false;
+        self.moves.leaving = true;
         self.with_app(at, |a, cx| more = a.back(cx));
+        self.moves.leaving = false;
         if !more {
             self.stamp_host();
             self.window_gone(self.hosts.all[at].id);

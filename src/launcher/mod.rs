@@ -12,23 +12,31 @@ use crate::apps::App;
 use crate::config::{Config, Place};
 use crate::draw::icons;
 use crate::draw::motion::{Roll, Speed, Spring};
+use crate::draw::signs;
+use crate::draw::steel::{self, Pane};
 use crate::draw::surface::{Rect, Surface, color};
 use crate::draw::text::{Text, Weight};
 use crate::draw::theme::Theme;
 use crate::services::line::{Line, Order};
 use std::collections::HashMap;
 
-mod battery;
 mod calculator;
-mod desktop;
+mod charge;
 pub mod cutout;
+mod desktop;
+mod dress;
+mod editor;
+mod glass;
 mod host;
 mod keys;
 mod locker;
+mod moves;
+pub mod nav;
 mod pop;
 mod recents;
 pub mod settings;
 mod shade;
+mod shot;
 mod timepiece;
 mod widgets;
 mod window;
@@ -59,8 +67,13 @@ pub enum Id {
     Cover,
     /// The home screen as it was when the app list began to rise, and below it the same blurred.
     Behind,
+    /// The page that was in front before this one, while that pushes it away.
+    Past,
+    /// A picture of the screen on its way into the corner, and the editor for pictures.
+    Shot,
+    Edit,
 }
-pub const LAYERS: usize = 15;
+pub const LAYERS: usize = 18;
 
 /// A picture, and which part of it changed since the screen last took it.
 #[derive(Default)]
@@ -137,7 +150,26 @@ pub enum Action {
     NoteOpen(u32),
     NoteGone(u32),
     Screenshot,
+    /// A picture for other programs to paste.
+    Copy(Png),
 }
+
+/// A picture as a file, and nothing that fills the log.
+#[derive(Clone, PartialEq)]
+pub struct Png(pub std::sync::Arc<[u8]>);
+impl Png {
+    fn new(data: Vec<u8>) -> Png {
+        Png(data.into())
+    }
+}
+impl std::fmt::Debug for Png {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Png({} bytes)", self.0.len())
+    }
+}
+
+/// The wallpaper that is drawn here, in the theme's colours.
+pub const BLADES: &str = "harpia";
 
 /// Who follows a finger until it is lifted.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,6 +179,8 @@ enum Owner {
     App,
     Lock,
     Pop,
+    Shot,
+    Edit,
 }
 
 /// What the shell's own finger is for.
@@ -162,6 +196,7 @@ enum Mode {
 #[derive(Clone, Debug, PartialEq)]
 enum Do {
     Settings(&'static str),
+    Dress,
     AllApps,
     Recent,
     WidgetPicker,
@@ -182,6 +217,7 @@ enum Over {
     Menu(Vec<(Rect, Do)>),
     Folder(String, Vec<(Rect, String)>),
     Icon,
+    Dress,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,6 +288,10 @@ pub struct Launcher {
     frosting: bool,
     /// The wallpaper with its shading, to draw on again.
     wall_under: Option<Surface>,
+    /// How far down the light at the top of the page in front reaches; 0 is a plain one, less a black one.
+    head_fade: i32,
+    /// The page doesn't have a copy of what scrolls over it.
+    bare: bool,
     pub layers: [Layer; LAYERS],
     d: Dims,
     placed: Vec<(String, Place)>,
@@ -262,7 +302,15 @@ pub struct Launcher {
     net_speed: Option<f64>,
     date: (String, String),
     battery: Option<(u8, bool)>,
-    wifi: bool,
+    /// How well it is heard, 1 to 4, when there is one.
+    wifi: Option<u8>,
+    /// The signs of the status bar in all their styles, for the settings.
+    signs: HashMap<String, crate::native::Pic>,
+    charge: charge::Charge,
+    /// When and where the empty home screen was tapped.
+    tap: Option<(f64, f32, f32)>,
+    /// Whether it was evening or night when last looked.
+    late: Option<bool>,
     page: Spring,
     sheet: Spring,
     /// The arrow above the dock: 1 points up, 0 is flat. And how it was last drawn, in tenths.
@@ -277,6 +325,7 @@ pub struct Launcher {
     flat_left: u8,
     caught: bool, // a finger went down on a page that was still moving
     over: Over,
+    dress: dress::Dress,
     over_at: Rect,
     over_from: (f32, f32),
     zoom: Spring,
@@ -295,6 +344,10 @@ pub struct Launcher {
     mode: Mode,
     watch: timepiece::Clock,
     calc: calculator::Calculator,
+    /// All fingers, where they came down and where they are; and that they took a picture of the screen.
+    many: (Vec<(i32, (f32, f32), (f32, f32))>, bool),
+    shot: shot::Shot,
+    edit: editor::Editor,
     panel: settings::Panel,
     owners: Vec<(i32, Owner)>,
     /// What was typed into the search field, and which apps that leaves in the list.
@@ -324,14 +377,31 @@ pub struct Launcher {
     /// How many pixels were drawn. Doesn't grow while something only moves.
     pub redraws: u64,
     desk: desktop::Desk,
+    pub(crate) moves: moves::Moves,
+    nav: nav::Nav,
 }
 
 /// Where the wallpapers that come with the shell are.
 pub fn wallpaper_folders() -> Vec<std::path::PathBuf> {
     let own = std::env::var_os("PSHELL_WALLPAPERS").map(Into::into);
     own.into_iter()
-        .chain(["/usr/share/pshellmaterial/wallpapers".into()])
+        .chain(["/usr/share/pshell/wallpapers".into()])
         .collect()
+}
+/// A wallpaper by its name. Our own are there twice, for screens that are taller and for those that are wider.
+fn wallpaper_file(d: &std::path::Path, name: &str, tall: bool) -> Option<std::path::PathBuf> {
+    let way = if tall { "tall" } else { "wide" };
+    [format!("{name}.jpg"), format!("{name}-{way}.jpg")]
+        .into_iter()
+        .map(|f| d.join(f))
+        .find(|f| f.is_file())
+}
+/// Ours first, and only the tall one of two.
+fn each_once(mut all: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let ends = |p: &std::path::PathBuf, with: &str| p.to_string_lossy().ends_with(with);
+    all.retain(|p| !ends(p, "-wide.jpg"));
+    all.sort_by_key(|p| !ends(p, "-tall.jpg"));
+    all
 }
 /// Those, and pictures of the user's own.
 pub fn wallpapers() -> Vec<std::path::PathBuf> {
@@ -347,7 +417,7 @@ pub fn wallpapers() -> Vec<std::path::PathBuf> {
         l.sort();
         l
     };
-    let mut all: Vec<_> = wallpaper_folders().into_iter().flat_map(list).collect();
+    let mut all: Vec<_> = each_once(wallpaper_folders().into_iter().flat_map(list).collect());
     let mine = xdg("XDG_PICTURES_DIR", "Pictures");
     all.extend(
         list(mine.join("Wallpapers"))
@@ -359,7 +429,66 @@ pub fn wallpapers() -> Vec<std::path::PathBuf> {
 }
 
 use pshell_kit::pen::mix;
-pub use desktop::{LEFT, Mouse, Win};
+
+/// Whether the dock fills the bottom of the screen, as on phones with a home button.
+fn edge_to_edge(cfg: &crate::config::Settings) -> bool {
+    cfg.str("dockShape") == "edge"
+}
+
+/// The bar the dock is then: from side to side, and down to the edge.
+fn dock_bar(d: &Dims, w: i32, h: i32, k: f32) -> Rect {
+    let top = d.dock.y - (8.0 * k).round() as i32;
+    Rect::new(0, top, w, h - top)
+}
+
+/// The plate the dock lies on: as wide as the screen allows on a phone, as its icons on a tablet.
+fn dock_plate(d: &Dims, n: i32, k: f32) -> Rect {
+    let px = |v: f32| (v * k).round() as i32;
+    let w = if d.dock.w > px(620.0) {
+        (d.dock.w / n.max(1)).min(px(112.0)) * n + px(16.0)
+    } else {
+        d.dock.w
+    };
+    Rect::new(
+        d.dock.x + (d.dock.w - w) / 2,
+        d.dock.y - px(5.0),
+        w,
+        d.icon + px(26.0),
+    )
+}
+
+/// The hours and minutes of a time, for the tall numerals.
+fn clock_face(now: &str) -> String {
+    let t = now.split(' ').next().unwrap_or(now);
+    t.splitn(3, ':').take(2).collect::<Vec<_>>().join(":")
+}
+
+const DARK_INK: u32 = 0xff1c_1b1f;
+/// Whether white text would be lost on this part of a picture.
+fn bright(s: &Surface, r: Rect) -> bool {
+    const N: i32 = 24;
+    let mut sum = 0.0;
+    for i in 0..N * N {
+        let (x, y) = (i % N * 2 + 1, i / N * 2 + 1);
+        let p = s.at(r.x + x * r.w / (2 * N), r.y + y * r.h / (2 * N));
+        let part = |c: u32| ((p >> c & 255) as f32 / 255.0).powf(2.2);
+        sum += 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0);
+    }
+    sum / (N * N) as f32 > 0.42
+}
+/// The metal the tall numerals are of, and how dark their shadow is. On a picture they are always bright.
+fn metal_ink(t: &Theme, picture: bool) -> ([u32; 3], f32) {
+    if picture {
+        ([0xffffff, 0xeef2f6, 0xd3dce5], 0.42)
+    } else if t.dark {
+        ([mix(t.lit[0], t.lit[1], 0.5), t.lit[1], t.lit[2]], 0.5)
+    } else {
+        (t.lit, 0.16)
+    }
+}
+#[cfg(target_os = "linux")]
+pub use desktop::Mouse;
+pub use desktop::{LEFT, Win};
 
 impl Launcher {
     pub fn new(w: i32, h: i32, k: f32, cfg: Config, apps: Vec<App>) -> Result<Launcher, String> {
@@ -381,6 +510,8 @@ impl Launcher {
             frost_at: 0.0,
             frosting: false,
             wall_under: None,
+            head_fade: 0,
+            bare: false,
             layers: Default::default(),
             d: Self::dims(w, h, k, &cfg, 0),
             cfg,
@@ -391,7 +522,11 @@ impl Launcher {
             net_speed: None,
             date: Default::default(),
             battery: None,
-            wifi: false,
+            wifi: None,
+            signs: HashMap::new(),
+            charge: Default::default(),
+            tap: None,
+            late: None,
             page: Spring::new(0.0, 15.0, 0.5),
             sheet: Spring::new(0.0, 15.0, 0.5),
             caret: Spring::new(1.0, 18.0, 0.01).bouncy(0.35),
@@ -405,9 +540,10 @@ impl Launcher {
             flat_left: 0,
             caught: false,
             over: Over::None,
+            dress: Default::default(),
             over_at: Rect::default(),
             over_from: (0.0, 0.0),
-            zoom: Spring::new(1.0, 26.0, 0.004),
+            zoom: Spring::new(1.0, 24.0, 0.004).bouncy(0.76),
             grip: Grip::None,
             hit: Hit::Nothing,
             lit: None,
@@ -424,6 +560,9 @@ impl Launcher {
             owners: vec![],
             watch: Default::default(),
             calc: Default::default(),
+            many: Default::default(),
+            shot: Default::default(),
+            edit: Default::default(),
             panel: settings::Panel::default(),
             query: String::new(),
             listed: vec![],
@@ -446,6 +585,8 @@ impl Launcher {
             actions: vec![],
             redraws: 0,
             desk: Default::default(),
+            moves: Default::default(),
+            nav: Default::default(),
         };
         for id in [Id::Base, Id::App, Id::Keys, Id::List] {
             l.layers[id as usize].opaque = true;
@@ -462,8 +603,25 @@ impl Launcher {
         self.faces.clear();
         self.other_wall = None;
         self.wall = self.wallpaper();
+        self.shade.soft = None;
         self.keys_back = None;
         self.draw_all();
+    }
+
+    /// Pixels per dp, for another monitor. What is drawn follows with the next `resize`.
+    #[cfg(target_os = "linux")]
+    pub fn set_scale(&mut self, k: f32) {
+        if k != self.k {
+            self.k = k;
+            self.faces.clear();
+            (self.keys_back, self.other_wall) = (None, None);
+            // Never the same as before, so that everything is laid out again.
+            self.w = 0;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    pub fn turn(&self) -> u8 {
+        self.turn
     }
 
     pub fn set_rotates(&mut self) {
@@ -473,6 +631,7 @@ impl Launcher {
     /// Nothing is under a finger or open that would lose its place.
     pub fn calm(&self) -> bool {
         self.owners.is_empty()
+            && !self.edit_rises()
             && !self.lock.menu
             && !self.recents.on
             && self.carried.is_none()
@@ -519,9 +678,52 @@ impl Launcher {
         self.window_moved();
         self.draw_all();
         self.shade_changed();
+        self.shot_away();
+        self.edit_shape();
+    }
+
+    /// Every style of the status bar's signs on a small plate, to choose from.
+    fn draw_signs(&mut self) {
+        if !self.signs.is_empty() {
+            return;
+        }
+        let (w, h, k) = (self.px(92.0), self.px(58.0), self.k * 1.5);
+        let t = self.theme.clone();
+        for on in [false, true] {
+            let ink = if on { t.on_primary } else { t.text };
+            let mut add = |key: &str, style: &str, icon: Surface| {
+                let mut s = Surface::new(w, h);
+                let all = s.bounds();
+                s.clear(all, 0xff00_0000 | t.container_high);
+                if on {
+                    steel::lit(&mut s, all, [0.0; 4], &t, self.k);
+                }
+                s.draw(
+                    &icon,
+                    icon.bounds(),
+                    (w - icon.w) / 2,
+                    (h - icon.h) / 2,
+                    1.0,
+                );
+                let key = format!("{key} {style}{}", if on { " on" } else { "" });
+                let pic = crate::native::Pic(std::sync::Arc::new(s));
+                self.signs.insert(key, pic);
+            };
+            for (style, _) in signs::WIFI {
+                add("wifiStyle", style, signs::wifi(style, 3, k, ink));
+            }
+            for (style, _) in signs::CELL {
+                add("signalStyle", style, signs::cell(style, 3, k, ink));
+            }
+            for (style, _) in signs::BATTERY {
+                let s = signs::battery(&mut self.text, style, 76, false, k, ink);
+                add("batteryStyle", style, s);
+            }
+        }
     }
 
     fn draw_all(&mut self) {
+        self.signs.clear();
         self.widgets.edit = None;
         self.desk.all = self.desk.on;
         (self.flat, self.lit) = (None, None);
@@ -550,31 +752,34 @@ impl Launcher {
         let roomy = wide && h >= px(600.0);
         let icon = px(cfg.int("iconSize", 40, 76) as f32 * if roomy { 1.3 } else { 1.0 });
         let margin = px(if wide { 32.0 } else { 12.0 });
+        // A phone on its side has no room for more than icons.
+        let low = h < px(480.0);
         let searching = cfg.on("showSearch") && h >= px(480.0);
-        let sw = if wide {
-            px(560.0).min(w - 2 * margin)
+        // The plate ends above the strip at the bottom of the screen. Edge to edge, the dock is all there is
+        // down there, and the strip is part of it.
+        let strip = nav::strip(cfg);
+        let under = if !edge_to_edge(cfg) {
+            strip.max(10.0) + 14.0
+        } else if strip == 0.0 {
+            16.0
         } else {
-            w - px(48.0)
+            strip + 6.0
         };
-        let search = Rect::new(
-            (w - sw) / 2,
-            h - px(if searching { 52.0 + 40.0 } else { 14.0 }),
-            sw,
-            px(if searching { 52.0 } else { 0.0 }),
-        );
         let dock = Rect::new(
             margin,
-            search.y - icon - px(28.0),
+            h - icon - px(under) - px(8.0),
             w - 2 * margin,
             icon + px(20.0),
         );
+        // A small pill between the dock and the pages.
+        let sh = if searching { px(34.0) } else { 0 };
+        let sw = px(if roomy { 128.0 } else { 108.0 });
+        let search = Rect::new((w - sw) / 2, dock.y - px(18.0) - sh, sw, sh);
         let cut = if turn % 2 == 1 {
             None
         } else {
             cutout::of(cfg, w, h)
         };
-        // A phone on its side has no room for more than icons.
-        let low = h < px(480.0);
         let pad = px(cfg.int("statusPad", 4, 60) as f32).min(w / 6);
         let bar = if turn % 2 == 1 {
             cutout::side_bar(cfg, w, h, turn, pad, k)
@@ -590,7 +795,7 @@ impl Launcher {
             } else {
                 122.0
             });
-        let dots = dock.y - px(30.0);
+        let dots = search.y - px(if searching { 14.0 } else { 8.0 });
         let cols = if roomy {
             ((w - 2 * margin) / px(170.0)).clamp(4, 7)
         } else if wide {
@@ -650,8 +855,7 @@ impl Launcher {
         let file = if let Some(n) = name.strip_prefix("picture:") {
             wallpaper_folders()
                 .into_iter()
-                .map(|d| d.join(format!("{n}.jpg")))
-                .find(|f| f.is_file())
+                .find_map(|d| wallpaper_file(&d, n, h > w))
         } else {
             name.strip_prefix("file://")
                 .map(|f| f.replace("%20", " ").into())
@@ -661,6 +865,10 @@ impl Launcher {
         }
         let t = &self.theme;
         let mut s = Surface::new(w, h);
+        if name == BLADES {
+            steel::blades(&mut s, t, 0.63, 0.198);
+            return s;
+        }
         s.clear(
             s.bounds(),
             0xff00_0000
@@ -701,11 +909,25 @@ impl Launcher {
         s
     }
 
+    /// The steel of large digits on the wallpaper.
+    fn wall_metal(&self) -> ([u32; 3], f32) {
+        let (ink, shade) = self.ink();
+        if ink == DARK_INK && self.theme.dark {
+            // The theme's own would be light.
+            return ([0x3a434c, 0x242b32, 0x12161a], 0.16);
+        }
+        metal_ink(&self.theme, shade)
+    }
+
     /// Text on the wallpaper, and whether it needs a shadow.
     fn ink(&self) -> (u32, bool) {
         let picture = self.cfg.str("wallpaper").contains(':');
+        // The lowest part doesn't count: there is only the dock.
+        let most = Rect::new(0, 0, self.wall.w, self.wall.h * 3 / 4);
         match self.cfg.str("wallpaperInk") {
-            "dark" if picture => (0xff1c_1b1f, false),
+            "dark" if picture => (DARK_INK, false),
+            "light" if picture => (0xffff_ffff, true),
+            _ if picture && bright(&self.wall, most) => (DARK_INK, false),
             _ if picture => (0xffff_ffff, true),
             _ => (0xff00_0000 | self.theme.text, false),
         }
@@ -717,30 +939,37 @@ impl Launcher {
         }
         let px = self.d.icon;
         let s = if let Some((_, apps)) = self.cfg.folder(id) {
-            let mut s = icons::plate(
-                "circle",
-                px,
-                if self.theme.dark {
-                    self.theme.container_highest
-                } else {
-                    self.theme.container_high
-                },
+            let mut s = Surface::new(px, px);
+            let radius = match self.cfg.str("iconShape") {
+                "circle" => 0.5,
+                "square" => 0.06,
+                "rounded" => 0.22,
+                _ => 0.30,
+            } * px as f32;
+            steel::frost(
+                &mut s,
+                Rect::new(0, 0, px, px),
+                [radius; 4],
+                &self.theme,
+                self.k,
             );
-            let small = px * 34 / 100;
-            let gap = px * 5 / 100;
-            let from = (px - 2 * small - gap) / 2;
+            // Four, or nine smaller ones when there are more.
+            let side = if apps.len() > 4 { 3 } else { 2 };
+            let small = px * if side == 3 { 21 } else { 33 } / 100;
+            let gap = px * if side == 3 { 5 } else { 6 } / 100;
+            let from = (px - side * small - (side - 1) * gap) / 2;
             let shown: Vec<String> = apps
                 .into_iter()
                 .filter(|a| self.app(a).is_some())
-                .take(4)
+                .take((side * side) as usize)
                 .collect();
             for (i, a) in shown.iter().enumerate() {
                 let f = self.face(a).resized(small, small);
                 s.draw(
                     &f,
                     f.bounds(),
-                    from + i as i32 % 2 * (small + gap),
-                    from + i as i32 / 2 * (small + gap),
+                    from + i as i32 % side * (small + gap),
+                    from + i as i32 / side * (small + gap),
                     1.0,
                 );
             }
@@ -772,10 +1001,19 @@ impl Launcher {
             (12.0 * self.k, top + icon + self.px(19.0))
         };
         let name = self.label(id);
+        let x = cx - icon / 2;
+        let glass = match on {
+            Id::Pages => self.icon_glass(&f, (x.rem_euclid(self.w), top + self.d.pages.y), false),
+            Id::Base => self.icon_glass(&f, (x, top), top >= self.d.dock.y),
+            _ => None,
+        };
         let s = &mut self.layers[on as usize].s;
-        s.draw(&f, f.bounds(), cx - icon / 2, top, 1.0);
+        if let Some(g) = glass {
+            s.draw(&g, g.bounds(), x, top, 1.0);
+        }
+        s.draw(&f, f.bounds(), x, top, 1.0);
         if let Some((c, shade)) = ink {
-            let l = self.text.line(&name, size, Weight::Regular, (w - 8) as f32);
+            let l = self.text.line(&name, size, Weight::Medium, (w - 8) as f32);
             self.text
                 .draw_shaded(s, &l, cx as f32 - l.width / 2.0, base as f32, c, shade);
         }
@@ -807,44 +1045,56 @@ impl Launcher {
             s.veil(Rect::new(0, 0, w, top), 0, 0.28, 0.0);
             s.veil(Rect::new(0, h - low, w, low), 0, 0.0, 0.30);
         }
-        self.wall_under = Some(self.layers[0].s.clone());
-        self.draw_status();
-        for (i, id) in self.dock().iter().enumerate() {
-            let r = self.dock_cell(i);
-            self.draw_app(Id::Base, id, r.x + r.w / 2, r.y + self.px(8.0), r.w, None);
+        let dock = self.dock();
+        let glass = self.glass();
+        let t = &self.theme;
+        let s = &mut self.layers[0].s;
+        if !dock.is_empty() && edge_to_edge(&self.cfg) {
+            let r = dock_bar(&self.d, w, h, self.k);
+            // Its sides and its lower edge are off the screen, so only the upper one catches the light.
+            let m = (4.0 * self.k) as i32;
+            let r = Rect::new(-m, r.y, w + 2 * m, r.h + m);
+            glass(s, r, 0.0, t, self.k);
+        } else if !dock.is_empty() {
+            let r = dock_plate(&self.d, dock.len() as i32, self.k);
+            let radius = (30.0 * self.k).min(r.h as f32 / 2.0);
+            s.shadow(
+                r,
+                radius,
+                14.0 * self.k,
+                (4.0 * self.k) as i32,
+                if t.dark { 0.34 } else { 0.12 },
+            );
+            glass(s, r, radius, t, self.k);
         }
         if self.d.search.h > 0 {
             let r = self.d.search;
-            let t = &self.theme;
-            // Flat, a little see-through, as in the Python shell.
-            let (back, ic, dim) = (
-                mix(
-                    self.wall_at(r.x + r.w / 2, r.y + r.h / 2),
-                    t.container_high,
-                    0.75,
-                ),
-                t.primary,
-                t.text_dim,
-            );
-            let g = icons::glyph("search", self.px(22.0), ic);
+            glass(s, r, r.h as f32 / 2.0, t, self.k);
+            let g = icons::glyph("search", (16.0 * self.k) as i32, t.text);
             let hint = self
                 .text
-                .line("Search apps", 15.0 * self.k, Weight::Regular, r.w as f32);
-            let (gx, gy, tx, ty) = (
-                r.x + self.px(18.0),
-                r.y + (r.h - g.h) / 2,
-                r.x + self.px(52.0),
-                r.y as f32 + r.h as f32 / 2.0 + 5.4 * self.k,
+                .line("Search", 13.5 * self.k, Weight::Medium, r.w as f32);
+            let gap = (6.0 * self.k) as i32;
+            let x = r.x + (r.w - g.w - gap - hint.width as i32) / 2;
+            s.draw(&g, g.bounds(), x, r.y + (r.h - g.h) / 2, 1.0);
+            self.text.draw(
+                s,
+                &hint,
+                (x + g.w + gap) as f32,
+                r.y as f32 + r.h as f32 / 2.0 + 4.8 * self.k,
+                0xff00_0000 | t.text,
             );
-            let s = &mut self.layers[0].s;
-            s.round(r, r.h as f32 / 2.0, 0xff00_0000 | back);
-            s.draw(&g, g.bounds(), gx, gy, 1.0);
-            self.text.draw(s, &hint, tx as f32, ty, 0xff00_0000 | dim);
+        }
+        self.wall_under = Some(self.layers[0].s.clone());
+        self.draw_status();
+        for (i, id) in dock.iter().enumerate() {
+            let r = self.dock_cell(i);
+            self.draw_app(Id::Base, id, r.x + r.w / 2, r.y + self.px(8.0), r.w, None);
         }
         self.draw_dots();
         self.caret_drawn = i32::MIN;
         self.draw_caret();
-        self.draw_pill(Id::Base, h - self.nav(), ink);
+        self.draw_strip(Id::Base, h - self.nav(), ink);
         self.drew(Id::Base, Rect::new(0, 0, w, h));
     }
 
@@ -860,6 +1110,32 @@ impl Launcher {
         }
     }
 
+    /// Battery, Wi-Fi, the network's name and how well it is heard, as the settings want them.
+    fn signs_now(&mut self, ink: u32) -> [Option<Surface>; 4] {
+        let rgb = ink & 0xff_ffff;
+        let wifi = self
+            .wifi
+            .filter(|_| self.cfg.on("showWifi"))
+            .map(|n| signs::wifi(self.cfg.str("wifiStyle"), n, self.k, rgb));
+        let (cell, word) = match self.line.bars.filter(|_| self.cfg.on("showMobile")) {
+            Some((n, what)) => (
+                Some(signs::cell(self.cfg.str("signalStyle"), n, self.k, rgb)),
+                // With Wi-Fi it is that which matters.
+                (self.cfg.on("signalWord") && !what.is_empty() && self.wifi.is_none())
+                    .then(|| signs::word(&mut self.text, what, self.k, rgb)),
+            ),
+            None => (None, None),
+        };
+        let battery = self
+            .battery
+            .filter(|_| self.cfg.str("batteryStyle") != "none")
+            .map(|(n, charging)| {
+                let style = self.cfg.str("batteryStyle");
+                signs::battery(&mut self.text, style, n, charging, self.k, rgb)
+            });
+        [battery, wifi, word, cell]
+    }
+
     /// Clock, Wi-Fi and battery, at some height of a layer.
     fn status_on(&mut self, on: Id, at: i32, ink: u32, shade: bool) {
         let bar = self.d.bar;
@@ -868,11 +1144,7 @@ impl Launcher {
         let glyph = |name: &str, px: i32| icons::glyph(name, px, ink & 0xff_ffff);
         let bell = (self.cfg.on("showNotifIcons") && !self.shade.notes.is_empty())
             .then(|| glyph("notifications", self.px(15.0)));
-        let wifi = (self.wifi && self.cfg.on("showWifi")).then(|| glyph("wifi", self.px(16.0)));
-        let battery = self
-            .battery
-            .filter(|_| self.cfg.str("batteryStyle") != "none")
-            .map(|(n, charging)| self.battery_icon(n, charging, ink));
+        let [battery, wifi, word, cell] = self.signs_now(ink);
         // The network's speed, two lines of small numbers as on Samsung phones.
         let meter = self.net_speed.filter(|_| self.cfg.on("netSpeed")).map(|b| {
             let (n, unit) = speed(b);
@@ -895,7 +1167,7 @@ impl Launcher {
         let mut right = bar.right.1;
         // The clock goes before anything else when there is little room.
         let least = bar.right.0 + if shared { (44.0 * self.k) as i32 } else { 0 };
-        for g in [battery, wifi, meter]
+        for g in [battery, wifi, word, cell, meter]
             .into_iter()
             .flatten()
             .filter(|g| bar.right.1 - g.w >= least)
@@ -979,7 +1251,7 @@ impl Launcher {
                     l.width.ceil() as i32 + 2 * pad + side + gap / 2,
                     high,
                 );
-                s.round(r, high as f32 / 2.0, 0xff00_0000 | self.theme.primary);
+                steel::lit(s, r, [high as f32 / 2.0; 4], &self.theme, self.k);
                 let g = icons::glyph(name, side, self.theme.on_primary);
                 s.draw(&g, g.bounds(), r.x + pad, mid - g.h / 2, 1.0);
                 self.text.draw(
@@ -1028,35 +1300,41 @@ impl Launcher {
         self.wipe(area);
         self.status_on(Id::Base, 0, ink, shade);
         if self.cfg.on("showGlance") && self.h >= self.px(480.0) && !self.date.0.is_empty() {
-            // The day, large, and the date under it; larger on a tablet.
-            let max = self.w as f32 * 0.8;
+            // The time in tall numerals, and beside it the day and the date; larger on a tablet.
             let big = self.w > self.px(700.0) && self.h >= self.px(600.0);
-            let (a, b, gap, down) = if big {
-                (56.0, 22.0, 36.0, 96.0)
-            } else {
-                (34.0, 16.0, 24.0, 64.0)
-            };
-            let day = self
-                .text
-                .line(&self.date.0, a * self.k, Weight::Regular, max);
-            let date = self
-                .text
-                .line(&self.date.1, b * self.k, Weight::Regular, max);
-            let dim = if shade {
-                ink
-            } else {
-                0xff00_0000 | self.theme.text_dim
-            };
+            let more = if big { 1.45 } else { 1.0 } * self.k;
+            let (high, wide) = (82.0 * more, 14.5 * more);
             let x = if big {
                 self.d.margin + self.px(12.0)
             } else {
                 self.px(28.0).max(pad)
             } as f32;
-            let y = self.d.status as f32 + down * self.k;
+            let y = self.d.status as f32 + if big { 34.0 } else { 20.0 } * self.k;
+            let time = clock_face(&self.now);
+            let (c, drop) = self.wall_metal();
+            let max = self.w as f32 - x - 24.0 * self.k;
             let s = &mut self.layers[0].s;
-            self.text.draw_shaded(s, &day, x, y, ink, shade);
+            steel::digits(s, &time, (x, y), wide, high, c, drop);
+            let x = x + steel::digits_width(&time, wide) + 20.0 * more;
+            let room = (max - x).max(1.0);
+            let day = self
+                .text
+                .line(&self.date.0, 25.0 * more, Weight::Strong, room);
+            let date = self
+                .text
+                .line(&self.date.1, 15.5 * more, Weight::Medium, room);
+            let dim = if shade {
+                ink
+            } else if ink == DARK_INK {
+                0xff3d_444b
+            } else {
+                0xff00_0000 | self.theme.text_dim
+            };
+            let mid = y + high / 2.0;
             self.text
-                .draw_shaded(s, &date, x, y + gap * self.k, dim, shade);
+                .draw_shaded(s, &day, x, mid + 2.0 * more, ink, shade);
+            self.text
+                .draw_shaded(s, &date, x, mid + 25.0 * more, dim, shade);
         }
         self.drew(Id::Base, area);
     }
@@ -1064,7 +1342,8 @@ impl Launcher {
     /// The arrow that shows where the app list is, as in Trebuchet. Drawn again only when its bend changes.
     fn draw_caret(&mut self) {
         let q = (self.caret.x * 10.0).round() as i32;
-        if q == self.caret_drawn || self.d.search.h == 0 && self.d.dock.h == 0 {
+        // The pill says it already.
+        if q == self.caret_drawn || self.d.search.h > 0 || self.d.dock.h == 0 {
             return;
         }
         self.caret_drawn = q;
@@ -1072,7 +1351,7 @@ impl Launcher {
         let size = self.px(32.0);
         let area = Rect::new(
             self.w / 2 - size / 2,
-            self.d.dock.y - self.px(18.0),
+            self.d.dock.y - self.px(22.0),
             size,
             size / 2,
         );
@@ -1232,8 +1511,7 @@ impl Launcher {
         std::mem::swap(&mut self.layers[Id::Pages as usize].s, &mut s);
         let ink = self.cfg.on("labels").then(|| self.ink());
         for (id, p) in self.placed.clone() {
-            if p.page < self.first || p.page >= self.first + n || self.carried.as_ref() == Some(&id)
-            {
+            if p.page < self.first || p.page >= self.first + n || self.in_the_air(&id) {
                 continue;
             }
             let c = self.cell(p);
@@ -1262,13 +1540,15 @@ impl Launcher {
 
     fn draw_sheet(&mut self) {
         // More apps than fit in one layer: smaller steps between them instead of losing some.
-        let most = ((MAX_SIDE - self.d.head - self.px(24.0)) / self.d.cell).max(1);
+        let most = ((MAX_SIDE - self.d.head - self.px(24.0) - self.foot()) / self.d.cell).max(1);
         self.d.dcols = self
             .d
             .dcols
             .max((self.listed.len() as i32 + most - 1) / most);
         let rows = (self.listed.len() as i32 + self.d.dcols - 1) / self.d.dcols;
-        let h = (self.d.head + rows * self.d.cell + self.px(24.0)).max(self.h);
+        // Its end comes to lie above the buttons, where there are any.
+        let long = self.d.head + rows * self.d.cell + self.px(24.0) + self.foot();
+        let h = long.max(self.h);
         if (
             self.layers[Id::Sheet as usize].s.w,
             self.layers[Id::Sheet as usize].s.h,
@@ -1328,18 +1608,44 @@ impl Launcher {
         self.cfg.on("blur")
     }
 
-    /// The app list's background: its colour, or with blur that colour over what is behind it.
+    /// How to draw a plate on a picture: with blur it is frosted.
+    pub(super) fn glass(&self) -> fn(&mut Surface, Rect, f32, &Theme, f32) {
+        if self.blurs() {
+            steel::frosted
+        } else {
+            |s, r, radius, t, k| steel::glass(s, r, [radius; 4], t, k)
+        }
+    }
+    /// A part of a picture as it is behind glass. Without blur it only gets darker or lighter, by `veil`.
+    pub(super) fn behind_glass(&self, s: &Surface, part: Rect, pane: Pane, veil: f32) -> Surface {
+        if self.blurs() {
+            return s.frosted(part, &steel::look(pane, &self.theme, self.k));
+        }
+        let mut out = Surface::new(part.w, part.h);
+        out.draw(s, part, 0, 0, 1.0);
+        out.fill(out.bounds(), color(self.theme.surface, veil));
+        out
+    }
+
+    /// The app list's background: its colour, or with blur nothing, as its glass is in the layer below.
     fn sheet_back(&mut self, r: Rect) {
-        let back = self.theme.container;
-        let veil = if self.theme.dark { 0.72 } else { 0.66 };
+        let back = self.theme.surface;
         let blur = self.blurs();
         let s = &mut self.layers[Id::Sheet as usize].s;
         let r = r.clip(&s.bounds());
         if blur {
             s.clear(r, 0);
-            s.fill(r, crate::draw::surface::color(back, veil));
         } else {
             s.clear(r, 0xff00_0000 | back);
+        }
+    }
+
+    /// How much of the screen the app list leaves to the buttons at the bottom.
+    fn foot(&self) -> i32 {
+        if self.way() == nav::Way::Buttons {
+            self.nav()
+        } else {
+            0
         }
     }
 
@@ -1364,13 +1670,18 @@ impl Launcher {
         }
         let mut home = Surface::new(w, h);
         self.compose_scene(&mut home, &puts);
-        let soft = home.blurred();
+        let soft = self.behind_glass(&home, home.bounds(), Pane::Page, 0.0);
         let mut s = Surface::new(w, 2 * h);
         let n = (w * h) as usize;
         s.px[..n].copy_from_slice(&home.px);
         s.px[n..].copy_from_slice(&soft.px);
         self.layers[Id::Behind as usize].s = s;
         self.layers[Id::Behind as usize].opaque = true;
+        let foot = self.foot();
+        if foot > 0 {
+            // The list ends above the buttons, which lie on the same glass.
+            self.draw_strip(Id::Behind, 2 * h - foot, 0xff00_0000 | self.theme.text);
+        }
         self.behind_ok = true;
         self.redraws += 2 * (w * h) as u64;
         self.layers[Id::Behind as usize].touch(Rect::new(0, 0, w, 2 * h));
@@ -1389,11 +1700,7 @@ impl Launcher {
     fn draw_head(&mut self, at: i32) {
         let (w, head, r) = (self.w, self.d.head, self.px(28.0) as f32);
         let t = &self.theme;
-        let (field, dim, ic) = (
-            0xff00_0000 | t.container_highest,
-            0xff00_0000 | t.text_dim,
-            t.text_dim,
-        );
+        let (dim, ic) = (0xff00_0000 | t.text_dim, t.text_dim);
         let top = at + self.d.status;
         let bar = self.drawer_search_bar(at);
         let g = icons::glyph("search", self.px(22.0), ic);
@@ -1430,7 +1737,11 @@ impl Launcher {
             s.cut_top_corners(Rect::new(0, at, w, head), r);
         }
         s.round(grip, grip.h as f32 / 2.0, color(dim, 0.5));
-        s.round(bar, bar.h as f32 / 2.0, field);
+        if self.cfg.on("blur") {
+            steel::frost(s, bar, [bar.h as f32 / 2.0; 4], &self.theme, self.k);
+        } else {
+            steel::groove(s, bar, bar.h as f32 / 2.0, &self.theme, self.k);
+        }
         s.draw(&g, g.bounds(), gx, bar.y + (bar.h - g.h) / 2, 1.0);
         self.text
             .draw(s, &hint, tx, ty, if asked { bright } else { dim });
@@ -1484,7 +1795,7 @@ impl Launcher {
         let (page, ink) = (self.page_now(), self.cfg.on("labels").then(|| self.ink()));
         let mut areas = vec![];
         for (id, p) in self.placed.clone() {
-            if p.page == page && self.carried.as_ref() != Some(&id) {
+            if p.page == page && !self.in_the_air(&id) {
                 let c = self.cell(p);
                 let y = self.d.pages.y;
                 self.draw_app(Id::Base, &id, c.x + c.w / 2, y + self.icon_top(c), c.w, ink);
@@ -1498,6 +1809,26 @@ impl Launcher {
             areas.push(r);
         }
         (self.flat, self.flat_left) = (Some(areas), 2);
+    }
+    /// Something lies on the home screen, whose icons are part of its lowest layer then.
+    fn above_home(&self) -> bool {
+        self.window.is_some()
+            || self.has_over()
+            || self.shade.open.x > 0.0
+            || self.level_put().is_some()
+            || self.shot_put().is_some()
+            || self.lifts_plainly()
+    }
+    /// The lock screen's glass is on its way up where the display may not have two layers over the lowest: see
+    /// the top of this file. There the icons don't fly in.
+    fn lifts_plainly(&self) -> bool {
+        self.lock_lifts() && !self.blurs()
+    }
+    /// For a picture of the screen: nothing is on two layers at once.
+    fn settle_home(&mut self) {
+        if !self.above_home() {
+            self.unflatten();
+        }
     }
     fn unflatten(&mut self) {
         for r in self.flat.take().unwrap_or_default() {
@@ -1523,16 +1854,9 @@ impl Launcher {
                 },
         );
         if let Some(c) = self.letter {
-            s.round_corners(
-                Rect::new(0, 0, h, h),
-                [
-                    h as f32 / 2.0,
-                    h as f32 / 2.0,
-                    self.px(6.0) as f32,
-                    h as f32 / 2.0,
-                ],
-                0xff00_0000 | t.primary,
-            );
+            let half = h as f32 / 2.0;
+            let r = Rect::new(0, 0, h, h);
+            steel::lit(&mut s, r, [half, half, 6.0 * self.k, half], t, self.k);
             let ink = 0xff00_0000 | t.on_primary;
             let l = self
                 .text
@@ -1558,58 +1882,63 @@ impl Launcher {
         // Whatever was settling by its last pixels is there now.
         self.page.jump(self.page.to);
         self.sheet.jump(self.sheet.to);
-        self.zoom.x = 0.72;
+        self.landed();
+        self.moves.fading = false;
+        self.zoom = Spring::new(0.5, 22.0, 0.004).bouncy(0.76);
         self.zoom.go(1.0, 0.0);
     }
 
     /// Rows beside an icon, or around a point of the wallpaper.
     fn menu(&mut self, items: Vec<(&str, &str, Do)>, around: Rect) {
-        let (row, gap, w, m) = (self.px(48.0), self.px(2.0), self.px(224.0), self.px(10.0));
+        let (row, w, m) = (self.px(48.0), self.px(244.0), self.px(16.0));
         let n = items.len() as i32;
-        let h = n * row + (n - 1) * gap;
+        let h = n * row;
+        let t = &self.theme;
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
-        let big = self.px(20.0) as f32;
-        let small = self.px(5.0) as f32;
-        let blur = m as f32 * 0.8;
-        s.shadow(Rect::new(m, m, w, h), big, blur, 1, 0.30);
+        let radius = 22.0 * self.k;
+        let card = Rect::new(m, m, w, h);
+        s.shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
+        let face = if t.dark { t.container_high } else { t.plate };
+        steel::plate(&mut s, card, [radius; 4], face, t, self.k);
         let mut rows = vec![];
         for (i, (text, icon, what)) in items.into_iter().enumerate() {
-            let i = i as i32;
-            let r = Rect::new(m, m + i * (row + gap), w, row);
-            let (a, b) = (
-                if i == 0 { big } else { small },
-                if i == n - 1 { big } else { small },
-            );
-            s.round_corners(
-                r,
-                [a, a, b, b],
-                0xff00_0000
-                    | if self.theme.dark {
-                        self.theme.container_highest
-                    } else {
-                        self.theme.surface
-                    },
-            );
-            let g = icons::glyph(icon, self.px(21.0), self.theme.text_dim);
+            let r = Rect::new(m, m + i as i32 * row, w, row);
+            // What takes something away says so.
+            let ink = if icon == "close" {
+                if t.dark { 0xff8a80 } else { 0xc0271d }
+            } else {
+                t.text
+            };
+            let g = icons::glyph(icon, self.px(20.0), ink);
             s.draw(
                 &g,
                 g.bounds(),
-                r.x + self.px(16.0),
+                r.x + w - self.px(18.0) - g.w,
                 r.y + (row - g.h) / 2,
                 1.0,
             );
             let l = self.text.line(
                 text,
-                14.5 * self.k,
+                15.0 * self.k,
                 Weight::Medium,
                 (w - self.px(64.0)) as f32,
             );
             let (x, y) = (
-                (r.x + self.px(52.0)) as f32,
-                r.y as f32 + row as f32 / 2.0 + 5.2 * self.k,
+                (r.x + self.px(18.0)) as f32,
+                r.y as f32 + row as f32 / 2.0 + 5.3 * self.k,
             );
-            self.text
-                .draw(&mut s, &l, x, y, 0xff00_0000 | self.theme.text);
+            self.text.draw(&mut s, &l, x, y, 0xff00_0000 | ink);
+            if i as i32 + 1 < n {
+                s.fill(
+                    Rect::new(
+                        r.x + self.px(18.0),
+                        r.y + row - 1,
+                        w - self.px(36.0),
+                        self.px(0.6).max(1),
+                    ),
+                    color(t.text, 0.09),
+                );
+            }
             rows.push((r, what));
         }
         let (cx, _) = around.middle();
@@ -1649,31 +1978,27 @@ impl Launcher {
         let apps: Vec<String> = apps.into_iter().filter(|a| self.app(a).is_some()).collect();
         let cols = (apps.len() as f32).sqrt().ceil().clamp(2.0, 4.0) as i32;
         let (cw, ch, pad, m) = (
-            self.px(92.0),
+            self.px(92.0).min((self.w - self.px(52.0)) / cols),
             self.d.icon + self.px(44.0),
             self.px(14.0),
-            self.px(12.0),
+            self.px(16.0),
         );
         let rows = (apps.len() as i32 + cols - 1) / cols;
-        let (w, h) = (cols * cw + 2 * pad, rows * ch + 2 * pad + self.px(40.0));
+        let head = self.px(48.0);
+        let (w, h) = (cols * cw + 2 * pad, rows * ch + pad + head + self.px(6.0));
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
-        let back = if self.theme.dark {
-            self.theme.container_high
-        } else {
-            self.theme.surface
-        };
         let panel = Rect::new(m, m, w, h);
-        s.shadow(panel, self.px(28.0) as f32, m as f32 * 0.8, 2, 0.32);
-        s.round(panel, self.px(28.0) as f32, 0xff00_0000 | back);
-        let (ink, dim) = (
-            0xff00_0000 | self.theme.text,
-            0xff00_0000 | self.theme.text_dim,
-        );
+        let radius = 32.0 * self.k;
+        s.shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
+        let t = &self.theme;
+        let face = if t.dark { t.container_high } else { t.plate };
+        steel::plate(&mut s, panel, [radius; 4], face, t, self.k);
+        let ink = 0xff00_0000 | self.theme.text;
         let mut hits = vec![];
         for (i, a) in apps.iter().enumerate() {
             let r = Rect::new(
                 m + pad + i as i32 % cols * cw,
-                m + pad + i as i32 / cols * ch,
+                m + head + i as i32 / cols * ch,
                 cw,
                 ch,
             );
@@ -1704,10 +2029,9 @@ impl Launcher {
         };
         let l = self
             .text
-            .line(&title, 15.0 * self.k, Weight::Medium, (w - 2 * pad) as f32);
+            .line(&title, 20.0 * self.k, Weight::Strong, (w - 2 * pad) as f32);
         let x = (s.w as f32 - l.width) / 2.0;
-        self.text
-            .draw(&mut s, &l, x, (m + h) as f32 - 18.0 * self.k, dim);
+        self.text.draw(&mut s, &l, x, m as f32 + 33.0 * self.k, ink);
         let (cx, cy) = around.middle();
         let x = (cx as i32 - s.w / 2).clamp(0, (self.w - s.w).max(0));
         let y = (cy as i32 - s.h / 2).clamp(self.d.status, (self.h - s.h).max(self.d.status));
@@ -1717,8 +2041,21 @@ impl Launcher {
     }
 
     fn close_over(&mut self) {
-        self.over = Over::None;
-        self.zoom.jump(1.0);
+        self.landed();
+        if self.over == Over::Dress {
+            self.dress_done();
+        }
+        if matches!(
+            std::mem::replace(&mut self.over, Over::None),
+            Over::Menu(_) | Over::Folder(..) | Over::Dress
+        ) {
+            // Back into what it came from.
+            self.zoom = Spring::new(self.zoom.x.min(1.0), 26.0, 0.004);
+            self.zoom.go(0.0, 0.0);
+            self.moves.fading = true;
+        } else if !self.moves.fading {
+            self.zoom.jump(1.0);
+        }
     }
 
     fn run(&mut self, what: Do) {
@@ -1726,6 +2063,7 @@ impl Launcher {
         match what {
             // Which page it should open on isn't passed on yet: the app can't be told.
             Do::Settings(page) => self.settings_shortcut(page),
+            Do::Dress => self.open_dress(),
             Do::AllApps => self.sheet.go(self.h as f32, 0.0),
             Do::Recent => self.open_recents(),
             Do::WidgetPicker => self.widget_picker(),
@@ -1779,6 +2117,10 @@ impl Launcher {
         d.len() < 5 && !d.iter().any(|a| a == id)
     }
 
+    /// This icon is not at its place: a finger carries it, or it flies there.
+    fn in_the_air(&self, id: &str) -> bool {
+        self.carried.as_deref() == Some(id) || self.moves.land.as_ref().is_some_and(|l| l.0 == id)
+    }
     fn rearranged(&mut self) {
         self.faces.retain(|id, _| !id.starts_with("folder-"));
         self.arrange();
@@ -1894,7 +2236,8 @@ impl Launcher {
         })
     }
 
-    /// Darkens what is under the finger. Only that piece is drawn.
+    /// What is under the finger sinks in: an icon gets smaller and darker, a row of a menu lights up. Only
+    /// that piece is drawn.
     fn light(&mut self, r: Rect) {
         let (id, r, round) = match &self.hit {
             Hit::Home(_) => {
@@ -1937,11 +2280,6 @@ impl Launcher {
             ),
             _ => return,
         };
-        let radius = if round {
-            r.w as f32 / 2.0
-        } else {
-            self.px(5.0) as f32
-        };
         let s = &mut self.layers[id as usize].s;
         let r = r.clip(&s.bounds());
         if r.empty() {
@@ -1949,11 +2287,23 @@ impl Launcher {
         }
         let mut old = Surface::new(r.w, r.h);
         old.draw(s, r, 0, 0, 1.0);
-        let shade = color(
-            if self.theme.dark { 0xffffff } else { 0 },
-            if round { 0.22 } else { 0.10 },
-        );
-        s.round(r, radius, shade);
+        if round {
+            match id {
+                Id::Base => self.wipe(r),
+                Id::Sheet => self.sheet_back(r),
+                _ => self.layers[id as usize].s.clear(r, 0),
+            }
+            let by = r.w * 5 / 100;
+            let mut small = old.resized(r.w - 2 * by, r.h - 2 * by);
+            if id == Id::Pages {
+                small.sheen(small.bounds(), 0.0, color(0, 0.24));
+            }
+            self.layers[id as usize]
+                .s
+                .draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
+        } else {
+            s.sheen(r, 0.0, color(self.theme.text, 0.10));
+        }
         self.lit = Some((id, r, old));
         self.drew(id, r);
     }
@@ -1979,7 +2329,17 @@ impl Launcher {
         if self.lock.menu {
             return self.menu_touch(what, x, y);
         }
-        if self.recents.on && !self.popped().is_some_and(|r| r.has(x, y)) && !self.locked() {
+        if self.three_fingers(what, id, x, y, t) {
+            return;
+        }
+        if self.nav_finger(what, id, x, y) {
+            return;
+        }
+        if self.recents.on
+            && !self.edit.on
+            && !self.popped().is_some_and(|r| r.has(x, y))
+            && !self.locked()
+        {
             return self.recents_touch(what, x, y);
         }
         self.recents_watch(x, y);
@@ -1999,11 +2359,15 @@ impl Launcher {
                 if keys { Owner::Keys } else { Owner::Lock }
             } else if self.lock.on && y < self.d.status as f32 {
                 return; // a call in front of the lock: nothing else is open
+            } else if self.edit.on {
+                Owner::Edit
             } else if self.shade.open.x > 0.0 {
                 Owner::Shell
+            } else if self.shot_has(x, y) {
+                Owner::Shot
             } else if keys {
                 Owner::Keys
-            } else if self.settled() && a.has(x, y) && !self.at_edge(x) {
+            } else if self.settled() && a.has(x, y) && !self.at_edge(x) && !self.pulls_keys(y) {
                 Owner::App
             } else {
                 Owner::Shell
@@ -2023,10 +2387,62 @@ impl Launcher {
             }
             o
         };
+        self.give(owner, what, id, x, y, t);
+    }
+
+    /// Three fingers that go down together take a picture of the screen. True while they do nothing else.
+    fn three_fingers(&mut self, what: Touch, id: i32, x: f32, y: f32, t: f64) -> bool {
+        let far = 56.0 * self.k;
+        match what {
+            Touch::Down => {
+                self.many.0.retain(|f| f.0 != id);
+                self.many.0.push((id, (x, y), (x, y)));
+            }
+            Touch::Move => {
+                if let Some(f) = self.many.0.iter_mut().find(|f| f.0 == id) {
+                    f.2 = (x, y);
+                }
+            }
+            _ => self.many.0.retain(|f| f.0 != id),
+        }
+        if self.many.1 {
+            self.many.1 = !self.many.0.is_empty();
+            return true;
+        }
+        let down = |f: &(i32, (f32, f32), (f32, f32))| {
+            let (dx, dy) = (f.2.0 - f.1.0, f.2.1 - f.1.1);
+            dy > far && dy > 1.5 * dx.abs()
+        };
+        if self.many.0.len() != 3
+            || !self.many.0.iter().all(down)
+            || self.edit.on
+            || !self.can_screenshot()
+            || !self.cfg.on("threeFingers")
+        {
+            return false;
+        }
+        // Whatever they had begun to move goes back.
+        for (id, owner) in std::mem::take(&mut self.owners) {
+            let at = self
+                .many
+                .0
+                .iter()
+                .find(|f| f.0 == id)
+                .map_or((x, y), |f| f.1);
+            self.give(owner, Touch::Cancel, id, at.0, at.1, t);
+        }
+        self.many.1 = true;
+        self.request_screenshot();
+        true
+    }
+
+    fn give(&mut self, owner: Owner, what: Touch, id: i32, x: f32, y: f32, t: f64) {
         match owner {
             Owner::Keys => self.keys_touch(what, id, x, y),
             Owner::Lock => self.lock_touch(what, x, y),
             Owner::Pop => self.pop_touch(what, x, y),
+            Owner::Shot => self.shot_touch(what, x, y),
+            Owner::Edit => self.edit_touch(what, id, x, y),
             Owner::App if self.front() == Some(timepiece::ID) => self.clock_touch(what, id, x, y),
             Owner::App if self.front() == Some(calculator::ID) => self.calc_touch(what, id, x, y),
             Owner::App if self.front() == Some(settings::PANEL) => {
@@ -2080,6 +2496,9 @@ impl Launcher {
         if self.widgets.edit.is_some() {
             return self.touch_widget_edit(what, x, y);
         }
+        if self.over == Over::Dress {
+            return self.dress_touch(what, x, y);
+        }
         if what == Touch::Move
             && self.grip == Grip::Held
             && let Hit::Widget(index) = self.hit
@@ -2103,6 +2522,9 @@ impl Launcher {
                 (self.down, self.last, self.since) = ((x, y), (x, y), t);
                 self.speed.start(t, x, y);
                 self.caught = false;
+                if std::mem::take(&mut self.moves.fading) {
+                    self.zoom.jump(1.0);
+                }
                 let rolling = self.roll.v.abs() > 50.0;
                 self.roll.v = 0.0;
                 let (hit, r) = self.find(x, y);
@@ -2176,6 +2598,7 @@ impl Launcher {
                     Grip::Carry => {
                         self.over_at.x = x as i32 - self.over_at.w / 2;
                         self.over_at.y = y as i32 - self.over_at.h / 2;
+                        self.over_from = (x, y);
                         let m = 36.0 * self.k;
                         if x > m && x < self.w as f32 - m {
                             self.edge = t;
@@ -2210,7 +2633,11 @@ impl Launcher {
             let at = Rect::new(x as i32 - big.w / 2, y as i32 - big.h / 2, big.w, big.h);
             self.layers[Id::Over as usize].set(big);
             (self.over, self.over_at, self.edge) = (Over::Icon, at, self.clock);
-            self.zoom.jump(1.0);
+            self.landed();
+            self.moves.fading = false;
+            self.over_from = (x, y);
+            self.zoom = Spring::new(0.9, 24.0, 0.004).bouncy(0.6);
+            self.zoom.go(1.0, 0.0);
             self.carried = Some(id);
             self.draw_pages();
             return Grip::Carry;
@@ -2327,8 +2754,23 @@ impl Launcher {
                 self.show_keys(Typing::Search);
             }
             // The bar at the bottom has nothing else to do here.
-            (_, Hit::Nothing) if !self.opened() && self.down.1 >= (self.h - self.nav()) as f32 => {
+            (_, Hit::Nothing)
+                if !self.opened()
+                    && self.swipes()
+                    && self.down.1 >= (self.h - self.nav()) as f32 =>
+            {
                 self.open_recents()
+            }
+            (_, Hit::Nothing) if !self.opened() && self.cfg.on("tapToLock") => {
+                let (x, y) = self.down;
+                let near = 40.0 * self.k;
+                let twice = self.tap.take().is_some_and(|(t, x0, y0)| {
+                    self.clock - t < 0.4 && (x - x0).hypot(y - y0) < near
+                });
+                if twice {
+                    return self.lock_now();
+                }
+                self.tap = Some((self.clock, x, y));
             }
             _ => {}
         }
@@ -2337,7 +2779,8 @@ impl Launcher {
     fn held(&mut self) {
         self.hide_keys(true);
         self.unlight();
-        if self.down.1 >= (self.h - self.nav()) as f32 && !matches!(self.hit, Hit::Dock(_)) {
+        let low = self.swipes() && self.down.1 >= (self.h - self.nav()) as f32;
+        if low && !matches!(self.hit, Hit::Dock(_)) {
             self.grip = Grip::None;
             return self.open_recents();
         }
@@ -2398,6 +2841,7 @@ impl Launcher {
                 self.menu(
                     vec![
                         ("Wallpaper and style", "palette", Do::Settings("Colour")),
+                        ("Icons", "star", Do::Dress),
                         ("Home settings", "settings", Do::Settings("Home")),
                         ("Widgets", "grid_view", Do::WidgetPicker),
                         ("All apps", "apps", Do::AllApps),
@@ -2420,6 +2864,7 @@ impl Launcher {
             return;
         };
         self.over = Over::None;
+        self.zoom.jump(1.0);
         if let Some(to) = at {
             let mut places = self.placed.clone();
             let old = places.iter().find(|p| p.0 == id).map(|p| p.1);
@@ -2454,6 +2899,17 @@ impl Launcher {
                 }
             }
             self.cfg.set_places(&places);
+        }
+        self.arrange();
+        let page = self.page_now();
+        if let Some(p) = self.placed.iter().find(|p| p.0 == id && p.1.page == page) {
+            let c = self.cell(p.1);
+            let to = (
+                c.x as f32 + c.w as f32 / 2.0,
+                (self.d.pages.y + self.icon_top(c) + self.d.icon / 2) as f32,
+            );
+            let v = self.speed.get(self.clock);
+            self.fly(id, to, v);
         }
         self.rearranged();
     }
@@ -2541,16 +2997,19 @@ impl Launcher {
         }
         self.shade.open.step(dt);
         let others = self.keys_tick(dt) | self.window_tick(dt) | self.shade.open.moving();
-        let others = self.settings_tick(dt)
+        let others = self.moves_tick(dt)
+            | self.shade_tick(dt)
+            | self.shot_tick(dt)
+            | self.edit_tick(dt)
+            | self.settings_tick(dt)
             | self.host_tick(dt)
             | self.lock_tick(dt)
             | self.recents_tick(dt)
             | self.level_tick()
+            | self.nav_tick()
+            | self.dress_tick()
             | others;
-        let above = self.window.is_some()
-            || self.over != Over::None
-            || self.shade.open.x > 0.0
-            || self.level_put().is_some();
+        let above = self.above_home();
         let flat = above && !self.page.moving() && self.grip != Grip::Pages && !self.opened();
         match (flat, self.flat.is_some()) {
             (true, false) => self.flatten(),
@@ -2584,16 +3043,6 @@ impl Launcher {
         }
     }
 
-    /// The wallpaper's colour at a place on the screen.
-    fn wall_at(&self, x: i32, y: i32) -> u32 {
-        let (w, h) = (self.wall.w, self.wall.h);
-        let i = (y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize;
-        self.wall
-            .px
-            .get(i)
-            .map_or(self.theme.surface, |p| p & 0xff_ffff)
-    }
-
     /// "Mon, 14 Dec".
     pub(crate) fn short_date(&self) -> String {
         let cut = |s: &str| s.chars().take(3).collect::<String>();
@@ -2605,6 +3054,7 @@ impl Launcher {
 
     pub fn set_time(&mut self, time: &str, day: &str, date: &str) {
         self.activity();
+        self.night_falls(chrono::Timelike::hour(&crate::native::agenda::now()));
         if self.refresh_widgets() {
             self.draw_pages();
         }
@@ -2612,6 +3062,33 @@ impl Launcher {
             (self.now, self.date) = (time.into(), (day.into(), date.into()));
             self.status_changed();
             self.remind();
+        }
+    }
+    /// The screen can show warmer colours.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_can_warm(&mut self, can: bool) {
+        self.system.can_warm = can;
+    }
+    /// How warm the colours of the screen should be, from 0 to 1.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn warmth(&self) -> f32 {
+        if self.system.can_warm && self.cfg.on("nightLight") {
+            self.cfg.num("nightWarmth").clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+    /// Turns the night light on in the evening and off in the morning. In between the user decides.
+    fn night_falls(&mut self, hour: u32) {
+        if !self.cfg.on("nightAuto") {
+            self.late = None;
+            return;
+        }
+        let late = !(7..20).contains(&hour);
+        if self.late.replace(late) != Some(late) && self.cfg.on("nightLight") != late {
+            self.cfg.all.insert("nightLight".into(), late.into());
+            self.actions.push(Action::Save(vec!["nightLight"]));
+            self.shade_changed();
         }
     }
     /// How fast the network goes, for the status bar.
@@ -2623,9 +3100,10 @@ impl Launcher {
         self.net_speed = Some(bytes);
     }
 
-    pub fn set_status(&mut self, battery: Option<(u8, bool)>, wifi: bool) {
+    pub fn set_status(&mut self, battery: Option<(u8, bool)>, wifi: Option<u8>) {
         if (self.battery, self.wifi) != (battery, wifi) {
             (self.battery, self.wifi) = (battery, wifi);
+            self.widgets_show(widgets::Kind::Battery);
             self.power_changed();
             self.status_changed();
         }
@@ -2640,6 +3118,7 @@ impl Launcher {
         self.draw_frame();
         self.shade_changed();
         self.lock_changed();
+        self.desk_signs_changed();
     }
     /// For finding faults.
     pub fn state(&self) -> String {
@@ -2681,17 +3160,55 @@ impl Launcher {
         });
         if let Some(lock) = self.lock_put() {
             if lock.from.y == 0 {
+                self.drop_edge();
                 return [Some(lock), keys.or_else(|| self.level_put())]
                     .into_iter()
                     .flatten()
                     .collect();
             }
             // On its way up: what comes out below it.
-            let mut out = self.scene_below(None);
+            let mut out = if self.edit.on {
+                self.edit_scene(vec![])
+            } else {
+                self.scene_below(None)
+            };
+            if out.len() > 2 && out[0].id == Id::Base && out[0].to.h < h {
+                // Only the strip below the app list.
+                out.remove(0);
+            }
             out.truncate(2);
+            let glassy = self.glassy();
+            if glassy && !self.blurs() {
+                out.retain(|p| self.solid(p.id));
+            }
+            if self.window.is_none() && !self.edit.on {
+                let part = lock.to.h as f32 / h as f32;
+                if glassy {
+                    self.home_flies_in(&mut out, part);
+                } else {
+                    self.home_nearer(&mut out, part);
+                }
+            }
+            if glassy {
+                self.draw_edge(lock.from.y, &out);
+            }
             out.push(lock);
             return out;
         }
+        if self.edit.on {
+            let below = if self.edit_rises() {
+                self.scene_open(None)
+            } else {
+                vec![]
+            };
+            return self.edit_scene(below);
+        }
+        self.scene_open(keys)
+    }
+
+    /// What is there without the lock screen or anything else over it.
+    fn scene_open(&mut self, keys: Option<Put>) -> Vec<Put> {
+        let (w, h) = (self.w, self.h);
         if self.desk.on && self.window.is_none() {
             let all = Rect::new(0, 0, w, h);
             return std::iter::once(Put {
@@ -2699,7 +3216,7 @@ impl Launcher {
                 from: all,
                 to: all,
             })
-            .chain(self.level_put())
+            .chain(self.level_put().or_else(|| self.shot_put()))
             .collect();
         }
         if self.recents.on {
@@ -2712,32 +3229,46 @@ impl Launcher {
         let (w, h) = (self.w, self.h);
         let shade = self.shade_put();
         let level = if shade.is_none() {
-            self.level_put()
+            self.level_put().or_else(|| self.shot_put())
         } else {
             None
         };
         if self.settled() {
+            if let Some(s) = self.page_scene() {
+                return s;
+            }
             let all = Rect::new(0, 0, w, h);
             let app = Put {
                 id: Id::App,
                 from: all,
                 to: all,
             };
+            let dialog = self.dialog_put().filter(|_| shade.is_none());
             if let Some(list) = self.settings_list().or_else(|| self.host_list()) {
-                let top = shade.or(level).or(keys).or_else(|| self.host_fab());
+                let top = shade
+                    .or(dialog)
+                    .or(level)
+                    .or(keys)
+                    .or_else(|| self.host_fab());
                 return [Some(app), Some(list), top].into_iter().flatten().collect();
             }
             let keys = keys.or_else(|| self.host_fab());
-            return [Some(app), keys, shade.or(level)]
-                .into_iter()
-                .flatten()
-                .collect();
+            return [
+                Some(app),
+                dialog.or(keys),
+                shade.or(level).or(keys.filter(|_| dialog.is_some())),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
         }
         let mut out = self.home_scene();
         if self.window.is_some() {
             // A card with round corners: only what fills its place may be below it.
             out.retain(|p| self.solid(p.id));
             out.truncate(2);
+            let open = self.window.as_ref().map_or(0.0, |w| w.z.x);
+            self.home_nearer(&mut out, open);
             out.extend(self.window_put());
             return out;
         }
@@ -2761,6 +3292,11 @@ impl Launcher {
         out
     }
 
+    /// Something lies over the pages: a menu, a folder or an icon, also on its way out.
+    fn has_over(&self) -> bool {
+        self.over != Over::None || self.moves.fading || self.moves.land.is_some()
+    }
+
     /// Whether nothing shines through this layer. The display must know: see the top of this file.
     pub fn solid(&self, id: Id) -> bool {
         self.layers[id as usize].opaque && !(id == Id::App && self.moves())
@@ -2772,7 +3308,7 @@ impl Launcher {
         let up = self.sheet.x.round() as i32;
         let mut out = Vec::with_capacity(3);
         let full = up >= h;
-        let over = self.over != Over::None;
+        let over = self.has_over();
         let blur = self.blurs() && up > 0;
         if up == 0 {
             self.behind_ok = false;
@@ -2782,7 +3318,16 @@ impl Launcher {
         if full {
             // The list fills the screen: what is below needn't be there at all.
             let y = self.roll.x.round() as i32;
-            let head = self.d.head;
+            let (head, foot) = (self.d.head, self.foot());
+            let low = h - foot;
+            if foot > 0 && !blur {
+                // The buttons are the home screen's.
+                out.push(Put {
+                    id: Id::Base,
+                    from: Rect::new(0, low, w, foot),
+                    to: Rect::new(0, low, w, foot),
+                });
+            }
             if blur {
                 out.push(Put {
                     id: Id::Behind,
@@ -2793,8 +3338,8 @@ impl Launcher {
             if y == 0 {
                 out.push(Put {
                     id: Id::Sheet,
-                    from: Rect::new(0, 0, w, h),
-                    to: Rect::new(0, 0, w, h),
+                    from: Rect::new(0, 0, w, low),
+                    to: Rect::new(0, 0, w, low),
                 });
             } else {
                 // Pulled past an end: the picture stays and the edge shows the list's own colour.
@@ -2804,8 +3349,8 @@ impl Launcher {
                 let (a, b) = (shift.max(0), shift.min(0));
                 out.push(Put {
                     id: Id::Sheet,
-                    from: Rect::new(0, y0 + head - b.min(0), w, h - head - a + b),
-                    to: Rect::new(0, head + a, w, h - head - a + b),
+                    from: Rect::new(0, y0 + head - b.min(0), w, low - head - a + b),
+                    to: Rect::new(0, head + a, w, low - head - a + b),
                 });
                 out.push(Put {
                     id: Id::Sheet,
@@ -2816,7 +3361,7 @@ impl Launcher {
             if !over && self.roll.max > 0.0 && out.len() < 3 {
                 let t = self.layers[Id::Thumb as usize].s.bounds();
                 let part = (self.roll.x / self.roll.max).clamp(0.0, 1.0);
-                let y = head + (part * (h - head - t.h) as f32) as i32;
+                let y = head + (part * (low - head - t.h) as f32) as i32;
                 out.push(Put {
                     id: Id::Thumb,
                     from: t,
@@ -2831,21 +3376,8 @@ impl Launcher {
             });
             let x = self.page.x.round() as i32 - self.first as i32 * w;
             let room = (h - up - self.d.pages.y).clamp(0, self.d.pages.h);
-            let from = Rect::new(
-                x,
-                0,
-                w,
-                if (over
-                    || self.window.is_some()
-                    || self.shade.open.x > 0.0
-                    || self.level_put().is_some())
-                    && self.flat.is_some()
-                {
-                    0
-                } else {
-                    room
-                },
-            );
+            let below = self.flat.is_some() && self.above_home();
+            let from = Rect::new(x, 0, w, if below { 0 } else { room });
             let seen = from.clip(&self.layers[Id::Pages as usize].s.bounds());
             if !seen.empty() {
                 out.push(Put {
@@ -2870,7 +3402,8 @@ impl Launcher {
                     to: Rect::new(0, h - up, w, up),
                 });
             }
-            if up > 0 && out.len() + (over as usize) < 3 {
+            let list = up - self.foot();
+            if list > 0 && out.len() + (over as usize) < 3 {
                 let at = self.roll.x.round().clamp(0.0, self.roll.max) as i32;
                 if at > 0 && !self.stamped {
                     // Closing from the middle of the list: its top goes along with it.
@@ -2880,8 +3413,8 @@ impl Launcher {
                 }
                 out.push(Put {
                     id: Id::Sheet,
-                    from: Rect::new(0, at, w, up),
-                    to: Rect::new(0, h - up, w, up),
+                    from: Rect::new(0, at, w, list),
+                    to: Rect::new(0, h - up, w, list),
                 });
             }
         }
@@ -2893,8 +3426,9 @@ impl Launcher {
                 at(o.x, o.w, self.over_from.0),
                 at(o.y, o.h, self.over_from.1),
             );
-            let to = if z == 1.0 {
-                o
+            // Less than a pixel wider or narrower counts as there: a tall one would still be a pixel too high.
+            let to = if w0 as i32 == o.w {
+                Rect::new(x as i32, y as i32, o.w, o.h)
             } else {
                 Rect::new(x as i32, y as i32, w0 as i32, h0 as i32)
             };

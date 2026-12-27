@@ -110,9 +110,7 @@ fn run(asks: Receiver<Ask>) {
                     } else {
                         -1i32
                     };
-                    if let Ok(id) =
-                        f.call("TriggerFeedback", &("pshellmaterial", event, hints, time))
-                    {
+                    if let Ok(id) = f.call("TriggerFeedback", &("pshell", event, hints, time)) {
                         ids.insert(event, id);
                     }
                     continue;

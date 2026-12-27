@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=pShell
+Comment=Material 3 shell for phones
+Exec=pshell-session
+Type=Application
+DesktopNames=pShell

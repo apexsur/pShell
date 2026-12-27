@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 root=$(mktemp -d); trap 'rm -rf "$root"' EXIT
 BIN=$(packaging/build.sh arm64) DESTDIR=$root PREFIX=/usr PAM=system-auth packaging/install.sh
 COPYFILE_DISABLE=1 tar cz --no-xattrs -C "$root" usr etc |
-	vm/ssh 'sudo rm -rf /usr/share/pshellmaterial && sudo tar xz --no-same-owner --keep-directory-symlink -C / && sudo rm -f /run/greetd.run && sudo systemctl restart greetd'
+	vm/ssh 'sudo rm -rf /usr/share/pshell && sudo tar xz --no-same-owner --keep-directory-symlink -C / && sudo rm -f /run/greetd.run && sudo systemctl restart greetd'
 echo "Updated."

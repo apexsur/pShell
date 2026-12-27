@@ -33,7 +33,7 @@ jobs:
       # The tests against pretend system services: a modem, a fingerprint reader, a music player.
       - run: dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS FAKES=$PWD/tests/fakes.py cargo test --locked --config profile.test.opt-level=1 with_ -- --ignored --test-threads=1'
       - run: tools/licences.py --check
-      - run: shellcheck packaging/*.sh session/pshellmaterial-session vm/start vm/ssh vm/build.sh vm/sync
+      - run: shellcheck packaging/*.sh session/pshell-session vm/start vm/ssh vm/build.sh vm/sync
 
   # One static file per processor, for the packages that don't build their own.
   program:
@@ -164,11 +164,11 @@ jobs:
           tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # Without a tag yet, the release makes it, on the commit that was built.
           if [ "$GITHUB_REF_TYPE" = tag ]; then test "$tag" = "$GITHUB_REF_NAME"; else set -- --target "$GITHUB_SHA"; fi
-          rm -f dist/pshell-*
+          rm -f dist/pshell-amd64 dist/pshell-arm64 dist/pshell-armhf # only the bare programs
           # The terminal's own Debian and Fedora packages, of the version that comes with this release.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
           gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
           (cd dist && sha256sum -- * > SHA256SUMS)
-          gh release create "$tag" dist/* "$@" --title "pShellMaterial ${tag#v}" --generate-notes
+          gh release create "$tag" dist/* "$@" --title "pShell ${tag#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

@@ -168,19 +168,32 @@ impl Launcher {
         if (s.w, s.h) != (self.w, self.h) {
             *s = Surface::new(self.w, self.h)
         }
-        s.clear(area, 0xff000000 | t.surface);
+        self.head_fade = area.y + area.h / 2;
+        steel::page(s, area, self.head_fade, t);
         watch.hits.clear();
         watch.last.clear();
         let w = (area.w - dp(28.)).min(dp(480.));
         let x = (area.w - w) / 2;
         let bottom = area.y + area.h - dp(64.);
+        let bar = Rect::new(x, bottom - dp(4.), w, dp(56.));
+        steel::plate(s, bar, [bar.h as f32 / 2.; 4], t.container_high, t, k);
         let mut button = |r: Rect, title: &str, button: Button, active: bool| {
-            let (bg, fg) = if active {
-                (t.primary, t.on_primary)
-            } else {
-                (t.container_high, t.text)
+            let round = [r.h as f32 / 2.; 4];
+            let fg = match (button, active) {
+                (Tab(_), false) => t.text_dim,
+                (Tab(_), true) => {
+                    steel::lit(s, r, round, t, k);
+                    t.on_primary
+                }
+                (_, true) => {
+                    steel::raised(s, r, round[0], t, k);
+                    t.on_primary
+                }
+                _ => {
+                    steel::plate(s, r, round, t.plate, t, k);
+                    t.text
+                }
             };
-            s.round(r, r.h as f32 / 2., 0xff000000 | bg);
             let size = (14. * k).min(r.w as f32 / 5.8);
             let line = self.text.line(title, size, Weight::Medium, r.w as f32);
             let (cx, cy) = r.middle();
@@ -195,7 +208,12 @@ impl Launcher {
         };
         for (i, title) in ["Clock", "Timer", "Stopwatch"].iter().enumerate() {
             button(
-                Rect::new(x + i as i32 * w / 3, bottom, w / 3 - dp(3.), dp(50.)),
+                Rect::new(
+                    x + dp(4.) + i as i32 * (w - dp(8.)) / 3,
+                    bottom,
+                    (w - dp(8.)) / 3,
+                    dp(48.),
+                ),
                 title,
                 Tab(i),
                 watch.tab == i,
@@ -239,12 +257,12 @@ impl Launcher {
             let y = area.y + (h - d - dp(92.)) / 2;
             watch.display = Rect::new(x, y, w, d + dp(92.));
             if d > 0 {
-                watch.face = icons::cookie(d, 12., 0.04, t.primary_container)
+                watch.face = dial(d, t)
             } else {
                 watch.face = Surface::default()
             }
         } else {
-            let dh = h.min(dp(104.));
+            let dh = (h - dp(24.)).min(dp(210.)).max(h.min(dp(60.)));
             watch.display = Rect::new(x, area.y + (h - dh) / 2, w, dh);
         }
         self.clock_display(self.clock);
@@ -266,7 +284,7 @@ impl Launcher {
         let s = &mut self.layers[Id::App as usize].s;
         let t = &self.theme;
         let k = self.k;
-        s.clear(r, 0xff000000 | t.surface);
+        steel::page(s, r, self.head_fade, t);
         let (cx, cy) = r.middle();
         let mut y = cy;
         if watch.tab == 0 {
@@ -275,36 +293,36 @@ impl Launcher {
                 s.draw(&watch.face, watch.face.bounds(), (self.w - d) / 2, r.y, 1.);
                 let n = chrono::Local::now();
                 let (hour, minute) = if std::env::var_os("PSHELL_STILL").is_some() {
-                    (12, 0)
+                    // In a picture, the time that the rest of it shows.
+                    let (h, m) = self.now.split_once(':').unwrap_or(("12", "0"));
+                    (h.parse().unwrap_or(12), m.parse().unwrap_or(0))
                 } else {
                     (n.hour(), n.minute())
                 };
-                for (turn, ratio, thick, c) in [
+                let mid = (r.y + d / 2) as f32;
+                let d = d as f32;
+                for (turn, from, to, thick, c) in [
                     (
                         (hour as f32 + minute as f32 / 60.) / 12.,
-                        0.25,
-                        0.055,
-                        t.on_primary_container,
+                        0.0,
+                        0.23,
+                        0.040,
+                        t.text,
                     ),
-                    (minute as f32 / 60., 0.36, 0.04, t.primary),
+                    (minute as f32 / 60., 0.0, 0.345, 0.028, t.text),
                 ] {
-                    let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
-                    let diameter = (thick * d as f32).max(2.) as i32;
-                    for i in 0..(d as f32 * ratio) as i32 {
-                        let x = cx + sin * i as f32;
-                        let y = (r.y + d / 2) as f32 - cos * i as f32;
-                        s.round(
-                            Rect::new(
-                                x as i32 - diameter / 2,
-                                y as i32 - diameter / 2,
-                                diameter,
-                                diameter,
-                            ),
-                            diameter as f32 / 2.,
-                            0xff000000 | c,
-                        );
-                    }
+                    hand(
+                        s,
+                        (cx, mid),
+                        turn,
+                        (from * d, to * d),
+                        thick * d,
+                        0xff000000 | c,
+                    );
                 }
+                let r = (0.035 * d) as i32;
+                let b = Rect::new(cx as i32 - r, mid as i32 - r, 2 * r, 2 * r);
+                steel::lit(s, b, [r as f32; 4], t, k);
             }
             y = (r.y + d) as f32 + 40. * k;
             let date = format!("{}, {}", self.date.0, self.date.1);
@@ -317,18 +335,95 @@ impl Launcher {
                 0xff000000 | t.text_dim,
             );
         }
-        let size = (if watch.tab == 0 { 50. } else { 72. } * k)
-            .min(r.h as f32 * 0.64)
-            .min(r.w as f32 / (value.len() as f32 * 0.63));
-        let line = self.text.line(&value, size, Weight::Medium, r.w as f32);
-        self.text.draw(
-            s,
-            &line,
-            cx - line.width / 2.,
-            y + size * 0.35,
-            0xff000000 | t.primary,
-        );
+        if watch.tab == 0 {
+            let size = 46. * k;
+            let line = self.text.line(&value, size, Weight::Strong, r.w as f32);
+            self.text.draw(
+                s,
+                &line,
+                cx - line.width / 2.,
+                y + size * 0.35,
+                0xff000000 | t.text,
+            );
+        } else {
+            let high = (r.h as f32 - 12. * k).max(1.);
+            let wide = (high / 5.2).min((r.w as f32 - 12. * k) / steel::digits_width(&value, 1.));
+            let all = steel::digits_width(&value, wide);
+            let (c, drop) = metal_ink(t, false);
+            steel::digits(
+                s,
+                &value,
+                (cx - all / 2., cy - high / 2.),
+                wide,
+                high,
+                c,
+                drop,
+            );
+        }
         self.drew(Id::App, r);
+    }
+}
+/// The clock's face: a ring of steel around a plate, with a mark for every hour.
+fn dial(d: i32, t: &Theme) -> Surface {
+    let mut s = Surface::new(d, d);
+    let k = d as f32 / 300.;
+    let m = (10. * k) as i32;
+    let ring = Rect::new(m, m, d - 2 * m, d - 2 * m);
+    s.shadow(
+        ring,
+        ring.w as f32 / 2.,
+        9. * k,
+        (3. * k) as i32,
+        if t.dark { 0.5 } else { 0.2 },
+    );
+    steel::lit(&mut s, ring, [ring.w as f32 / 2.; 4], t, k);
+    let w = (13. * k) as i32;
+    let face = Rect::new(m + w, m + w, ring.w - 2 * w, ring.h - 2 * w);
+    steel::groove(&mut s, face, face.w as f32 / 2., t, k);
+    let inner = Rect::new(face.x + 1, face.y + 1, face.w - 2, face.h - 2);
+    steel::plate(&mut s, inner, [inner.w as f32 / 2.; 4], t.plate, t, k);
+    let mid = d as f32 / 2.;
+    for i in 0..12 {
+        let long = if i % 3 == 0 { 0.075 } else { 0.045 };
+        let c = if i % 3 == 0 { t.text } else { t.outline };
+        let far = 0.395 * d as f32;
+        let line = (if i % 3 == 0 { 0.022 } else { 0.014 }) * d as f32;
+        hand(
+            &mut s,
+            (mid, mid),
+            i as f32 / 12.,
+            (far - long * d as f32, far),
+            line,
+            0xff000000 | c,
+        );
+    }
+    s
+}
+/// A line with round ends that points to a part of a turn, from one distance to another.
+fn hand(s: &mut Surface, mid: (f32, f32), turn: f32, along: (f32, f32), thick: f32, c: u32) {
+    let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+    let at = |r: f32| (mid.0 + sin * r, mid.1 - cos * r);
+    let (a, b) = (at(along.0), at(along.1));
+    let (dx, dy, r) = (b.0 - a.0, b.1 - a.1, thick / 2.);
+    let long = (dx * dx + dy * dy).max(1e-3);
+    let area = Rect::new(
+        (a.0.min(b.0) - r) as i32 - 1,
+        (a.1.min(b.1) - r) as i32 - 1,
+        (dx.abs() + thick) as i32 + 4,
+        (dy.abs() + thick) as i32 + 4,
+    )
+    .clip(&s.bounds());
+    for y in area.y..area.y + area.h {
+        for x in area.x..area.x + area.w {
+            let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+            let t = ((px * dx + py * dy) / long).clamp(0., 1.);
+            let d = (px - dx * t).hypot(py - dy * t) - r;
+            let cover = (0.5 - d).clamp(0., 1.);
+            if cover > 0. {
+                let i = (y * s.w + x) as usize;
+                s.px[i] = crate::draw::surface::over(color(c, cover), s.px[i]);
+            }
+        }
     }
 }
 #[test]

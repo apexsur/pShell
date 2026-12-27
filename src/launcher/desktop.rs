@@ -103,6 +103,45 @@ impl Launcher {
     pub fn desk_native(&self) -> bool {
         self.desk.on && (self.window.is_some() || self.lock.menu || self.locked())
     }
+    /// There are no windows to point at, so the mouse acts as a finger.
+    pub fn mouse_taps(&self) -> bool {
+        !self.desk.on || self.desk_native()
+    }
+    /// The right button, where there are no menus for it: back, as on Android.
+    pub fn mouse_back(&mut self) {
+        match self.window.as_ref().map(|w| w.id.starts_with('@')) {
+            _ if self.locked() => {}
+            Some(false) if self.shade.open.x == 0.0 && !self.recents.on => {
+                self.actions.push(Action::Back)
+            }
+            _ => {
+                self.hard_key(1, 1);
+                self.hard_key(1, 0);
+            }
+        }
+    }
+    /// The wheel over something of the shell's own that scrolls. False when it is for another app.
+    pub fn mouse_wheel(&mut self, down: f32) -> bool {
+        if self.locked() || self.shade.open.x > 0.0 || self.recents.on || self.lock.menu {
+            return true;
+        }
+        let by = down * self.px(56.0) as f32;
+        let on = |r: &mut Roll| {
+            let to = r.to.unwrap_or(r.x) + by;
+            (r.v, r.to) = (0.0, Some(to.clamp(0.0, r.max)));
+        };
+        match self.window.as_ref().map(|w| w.id.starts_with('@')) {
+            Some(false) => return !self.settled(),
+            Some(true) => {
+                if let Some(at) = self.host_at() {
+                    on(&mut self.hosts.all[at].roll);
+                }
+            }
+            None if self.opened() => on(&mut self.roll),
+            None => {}
+        }
+        true
+    }
     pub fn desk_cursor(&self) -> (f32, f32) {
         self.desk.cursor
     }
@@ -134,7 +173,12 @@ impl Launcher {
     }
 
     fn frame_of(&self, w: &Win) -> Rect {
-        Rect::new(w.rect.x, w.rect.y - self.bar(), w.rect.w, w.rect.h + self.bar())
+        Rect::new(
+            w.rect.x,
+            w.rect.y - self.bar(),
+            w.rect.w,
+            w.rect.h + self.bar(),
+        )
     }
     fn button_rect(&self, f: Rect, from_right: i32) -> Rect {
         let w = self.px(44.0);
@@ -149,9 +193,10 @@ impl Launcher {
         }
         let (bar, gap) = (self.taskbar(), self.px(4.0));
         let start = self.px(48.0) + gap;
-        let clock = self.px(132.0);
+        let clock = self.px(264.0).min(self.w / 3);
         let n = ids.len() as i32;
-        let each = ((self.w - start - clock - gap * (n + 1)) / n).clamp(self.px(48.0), self.px(190.0));
+        let each =
+            ((self.w - start - clock - gap * (n + 1)) / n).clamp(self.px(48.0), self.px(190.0));
         ids.into_iter()
             .enumerate()
             .map(|(i, t)| {
@@ -166,6 +211,19 @@ impl Launcher {
                 )
             })
             .collect()
+    }
+
+    /// The signs beside the clock are others now.
+    pub(super) fn desk_signs_changed(&mut self) {
+        if self.desk.on {
+            let bar = self.taskbar();
+            self.desk.dirty.push(Rect::new(
+                self.w * 2 / 3,
+                self.h - bar,
+                self.w - self.w * 2 / 3,
+                bar,
+            ));
+        }
     }
 
     fn start_rect(&self) -> Rect {
@@ -264,11 +322,17 @@ impl Launcher {
         let grip = self.px(44.0);
         match p {
             Part::Nothing => Rect::new(0, 0, 0, 0),
-            Part::Content(t) | Part::Title(t) | Part::Close(t) | Part::Max(t) | Part::Min(t)
+            Part::Content(t)
+            | Part::Title(t)
+            | Part::Close(t)
+            | Part::Max(t)
+            | Part::Min(t)
             | Part::Edge(t, _) => win(t).map_or(Rect::new(0, 0, 0, 0), |f| {
                 Rect::new(f.x - grip, f.y - grip, f.w + 2 * grip, f.h + 2 * grip)
             }),
-            Part::Task(_) | Part::Start => Rect::new(0, self.h - self.taskbar(), self.w, self.taskbar()),
+            Part::Task(_) | Part::Start => {
+                Rect::new(0, self.h - self.taskbar(), self.w, self.taskbar())
+            }
             Part::Menu(_) => self.menu_pad(),
         }
     }
@@ -307,7 +371,8 @@ impl Launcher {
                     let Some(w) = self.desk.wins.iter().find(|w| w.task == t) else {
                         return out;
                     };
-                    let nx = (x as i32 - ox).clamp(-w.rect.w + self.px(80.0), area.w - self.px(80.0));
+                    let nx =
+                        (x as i32 - ox).clamp(-w.rect.w + self.px(80.0), area.w - self.px(80.0));
                     let ny = (y as i32 - oy).clamp(self.bar(), area.h - self.bar());
                     out.push(Mouse::Place(t, Rect::new(nx, ny, w.rect.w, w.rect.h)));
                 }
@@ -328,7 +393,10 @@ impl Launcher {
                         b = (b + dy).max(top + min.1).min(area.h);
                     }
                     // What the server wants is the app's own place, below the title bar.
-                    out.push(Mouse::Place(t, Rect::new(l, top + self.bar(), r - l, b - top - self.bar())));
+                    out.push(Mouse::Place(
+                        t,
+                        Rect::new(l, top + self.bar(), r - l, b - top - self.bar()),
+                    ));
                 }
             }
             self.desk.all = true;
@@ -400,7 +468,13 @@ impl Launcher {
             }
             Part::Title(t) => {
                 out.push(Mouse::Raise(t));
-                if let Some(w) = self.desk.wins.iter().find(|w| w.task == t).filter(|w| !w.max) {
+                if let Some(w) = self
+                    .desk
+                    .wins
+                    .iter()
+                    .find(|w| w.task == t)
+                    .filter(|w| !w.max)
+                {
                     self.desk.drag = Some(Drag::Move(t, x as i32 - w.rect.x, y as i32 - w.rect.y));
                 }
             }
@@ -414,7 +488,11 @@ impl Launcher {
             }
             Part::Task(t) => {
                 if let Some(w) = self.desk.wins.iter().find(|w| w.task == t) {
-                    out.push(if w.front && !w.min { Mouse::Min(t) } else { Mouse::Raise(t) });
+                    out.push(if w.front && !w.min {
+                        Mouse::Min(t)
+                    } else {
+                        Mouse::Raise(t)
+                    });
                 }
             }
             Part::Start => {
@@ -527,7 +605,9 @@ impl Launcher {
                 .take(self.menu_rows())
                 .map(|a| a.id.clone())
                 .collect();
-            ids.iter().map(|a| self.face(a).resized(size, size)).collect()
+            ids.iter()
+                .map(|a| self.face(a).resized(size, size))
+                .collect()
         } else {
             vec![]
         };
@@ -551,7 +631,7 @@ impl Launcher {
         let f = self.frame_of(w);
         let mut s = Surface::new(f.w + 2 * m, f.h + 2 * m);
         let local = Rect::new(m, m, f.w, f.h);
-        let round = if w.max { 0.0 } else { self.px(10.0) as f32 };
+        let round = if w.max { 0.0 } else { self.px(14.0) as f32 };
         if !w.max {
             let (blur, alpha) = if w.front { (22.0, 0.42) } else { (12.0, 0.25) };
             s.shadow(local, round, self.px(blur) as f32, self.px(6.0), alpha);
@@ -562,8 +642,11 @@ impl Launcher {
         } else {
             (t.container, t.text_dim)
         };
-        s.round_corners(title, [round, round, 0.0, 0.0], rgb(back));
-        s.fill(Rect::new(title.x, title.y + bar - 1, title.w, 1), color(t.outline, 0.35));
+        steel::plate(&mut s, title, [round, round, 0.0, 0.0], back, &t, k);
+        s.fill(
+            Rect::new(title.x, title.y + bar - 1, title.w, 1),
+            color(t.outline, 0.35),
+        );
         let line = self.text.line(
             &w.title,
             13.0 * k,
@@ -593,7 +676,11 @@ impl Launcher {
                 };
                 s.round_corners(b, r, c);
             }
-            let ink = if lit && kind == "close" { 0xff_ffff } else { ink };
+            let ink = if lit && kind == "close" {
+                0xff_ffff
+            } else {
+                ink
+            };
             let (cx, cy) = b.middle();
             let g = self.px(18.0);
             match kind {
@@ -664,7 +751,13 @@ impl Launcher {
                 Some((k, c)) if k == key => c,
                 _ => self.chrome(w),
             };
-            s.draw(&cached, Rect::new(part.x - near.x, part.y - near.y, part.w, part.h), part.x, part.y, 1.0);
+            s.draw(
+                &cached,
+                Rect::new(part.x - near.x, part.y - near.y, part.w, part.h),
+                part.x,
+                part.y,
+                1.0,
+            );
             self.desk.chrome.insert(w.task, (key, cached));
             // The app's place, in the colour of the surface until it has drawn.
             let inside = w.rect.clip(&d);
@@ -673,7 +766,9 @@ impl Launcher {
                 windows(s, inside, w.task);
             }
         }
-        self.desk.chrome.retain(|task, _| wins.iter().any(|w| w.task == *task));
+        self.desk
+            .chrome
+            .retain(|task, _| wins.iter().any(|w| w.task == *task));
         self.paint_taskbar(s, d, icons);
         if self.desk.menu {
             self.paint_menu(s, d, menu_icons);
@@ -690,57 +785,119 @@ impl Launcher {
             return;
         }
         s.fill(bar, rgb(t.container));
-        s.fill(Rect::new(bar.x, bar.y, bar.w, 1), color(t.outline, 0.5));
+        s.fill(
+            Rect::new(bar.x, bar.y, bar.w, self.px(1.0).max(1)),
+            color(0xffffff, if t.dark { 0.12 } else { 0.9 }),
+        );
         let st = self.start_rect();
         let lit = self.desk.menu || self.desk.hover == Part::Start;
         if lit {
-            s.round(Rect::new(st.x + self.px(6.0), st.y + self.px(6.0), st.w - self.px(12.0), st.h - self.px(12.0)), self.px(12.0) as f32, color(t.on_primary_container, 0.16));
+            s.round(
+                Rect::new(
+                    st.x + self.px(6.0),
+                    st.y + self.px(6.0),
+                    st.w - self.px(12.0),
+                    st.h - self.px(12.0),
+                ),
+                self.px(12.0) as f32,
+                color(t.on_primary_container, 0.16),
+            );
         }
         let g = self.px(26.0);
         let ic = icons::glyph("apps", g, t.primary);
-        s.draw(&ic, ic.bounds(), st.x + (st.w - g) / 2, st.y + (st.h - g) / 2, 1.0);
+        s.draw(
+            &ic,
+            ic.bounds(),
+            st.x + (st.w - g) / 2,
+            st.y + (st.h - g) / 2,
+            1.0,
+        );
         for (task, r) in self.task_buttons() {
             let Some(w) = self.desk.wins.iter().find(|w| w.task == task).cloned() else {
                 continue;
             };
             let on = w.front && !w.min;
             let hover = self.desk.hover == Part::Task(task);
-            let fill = if on {
-                color(t.secondary_container, 1.0)
-            } else if hover {
+            let fill = if hover {
                 color(t.on_primary_container, 0.12)
             } else {
                 0
             };
-            if fill != 0 {
+            if on {
+                steel::plate(s, r, [self.px(12.0) as f32; 4], t.container_highest, &t, k);
+            } else if fill != 0 {
                 s.round(r, self.px(12.0) as f32, fill);
             }
             if let Some((_, f)) = icons.iter().find(|(x, _)| *x == task) {
-                s.draw(f, f.bounds(), r.x + self.px(10.0), r.y + (r.h - f.h) / 2, if w.min { 0.55 } else { 1.0 });
+                s.draw(
+                    f,
+                    f.bounds(),
+                    r.x + self.px(10.0),
+                    r.y + (r.h - f.h) / 2,
+                    if w.min { 0.55 } else { 1.0 },
+                );
             }
             if r.w > self.px(100.0) {
-                let line = self.text.line(&w.title, 13.0 * k, Weight::Regular, (r.w - self.px(52.0)) as f32);
+                let line = self.text.line(
+                    &w.title,
+                    13.0 * k,
+                    Weight::Regular,
+                    (r.w - self.px(52.0)) as f32,
+                );
                 self.text.draw(
                     s,
                     &line,
                     (r.x + self.px(42.0)) as f32,
                     (r.y + r.h / 2) as f32 + 5.0 * k,
-                    rgb(if on { t.on_secondary_container } else { t.text }),
+                    rgb(t.text),
                 );
             }
             if !w.min {
-                let (bw, y) = (if on { self.px(18.0) } else { self.px(8.0) }, r.y + r.h - self.px(3.0));
-                s.round(Rect::new(r.x + (r.w - bw) / 2, y, bw, self.px(3.0)), 2.0, rgb(t.primary));
+                let (bw, y) = (
+                    if on { self.px(18.0) } else { self.px(8.0) },
+                    r.y + r.h - self.px(3.0),
+                );
+                s.round(
+                    Rect::new(r.x + (r.w - bw) / 2, y, bw, self.px(3.0)),
+                    2.0,
+                    rgb(t.primary),
+                );
             }
         }
         // The time and date at the right.
         let now = self.now.clone();
         let date = self.short_date();
-        let a = self.text.line(&now, 14.0 * k, Weight::Medium, self.px(110.0) as f32);
-        let b = self.text.line(&date, 11.5 * k, Weight::Regular, self.px(110.0) as f32);
+        let a = self
+            .text
+            .line(&now, 14.0 * k, Weight::Medium, self.px(110.0) as f32);
+        let b = self
+            .text
+            .line(&date, 11.5 * k, Weight::Regular, self.px(110.0) as f32);
         let right = (self.w - self.px(14.0)) as f32;
-        self.text.draw(s, &a, right - a.width, (bar.y + self.px(21.0)) as f32, rgb(t.text));
-        self.text.draw(s, &b, right - b.width, (bar.y + self.px(38.0)) as f32, rgb(t.text_dim));
+        self.text.draw(
+            s,
+            &a,
+            right - a.width,
+            (bar.y + self.px(21.0)) as f32,
+            rgb(t.text),
+        );
+        self.text.draw(
+            s,
+            &b,
+            right - b.width,
+            (bar.y + self.px(38.0)) as f32,
+            rgb(t.text_dim),
+        );
+        let mut x = (right - a.width.max(b.width)) as i32 - self.px(16.0);
+        let signs = self.signs_now(t.text);
+        for g in signs.into_iter().flatten() {
+            x -= g.w;
+            if x < self.w - self.px(260.0).min(self.w / 3) {
+                break;
+            }
+            s.draw(&g, g.bounds(), x, bar.y + (bar.h - g.h) / 2, 1.0);
+            x -= self.px(9.0);
+        }
     }
 
     fn paint_menu(&mut self, s: &mut Surface, d: Rect, icons: &[Surface]) {
@@ -750,8 +907,21 @@ impl Launcher {
         if m.clip(&d).empty() {
             return;
         }
-        s.shadow(m, self.px(16.0) as f32, self.px(22.0) as f32, self.px(6.0), 0.4);
-        s.round(m, self.px(16.0) as f32, rgb(t.container_high));
+        s.shadow(
+            m,
+            self.px(22.0) as f32,
+            self.px(22.0) as f32,
+            self.px(6.0),
+            0.4,
+        );
+        steel::plate(
+            s,
+            m,
+            [self.px(22.0) as f32; 4],
+            if t.dark { t.container_high } else { t.plate },
+            &t,
+            self.k,
+        );
         let from = self.desk.scroll;
         let names: Vec<String> = self
             .apps
@@ -766,10 +936,27 @@ impl Launcher {
                 s.round(r, self.px(12.0) as f32, color(t.on_primary_container, 0.14));
             }
             if let Some(f) = icons.get(v) {
-                s.draw(f, f.bounds(), r.x + self.px(8.0), r.y + (r.h - f.h) / 2, 1.0);
+                s.draw(
+                    f,
+                    f.bounds(),
+                    r.x + self.px(8.0),
+                    r.y + (r.h - f.h) / 2,
+                    1.0,
+                );
             }
-            let line = self.text.line(name, 15.0 * self.k, Weight::Regular, (r.w - self.px(60.0)) as f32);
-            self.text.draw(s, &line, (r.x + self.px(52.0)) as f32, (r.y + r.h / 2) as f32 + 5.5 * self.k, rgb(t.text));
+            let line = self.text.line(
+                name,
+                15.0 * self.k,
+                Weight::Regular,
+                (r.w - self.px(60.0)) as f32,
+            );
+            self.text.draw(
+                s,
+                &line,
+                (r.x + self.px(52.0)) as f32,
+                (r.y + r.h / 2) as f32 + 5.5 * self.k,
+                rgb(t.text),
+            );
         }
     }
 
@@ -807,7 +994,10 @@ impl Launcher {
                     b'#' => 0xffff_ffff,
                     _ => continue,
                 };
-                s.fill(Rect::new(cx + col as i32 * cell, cy + row as i32 * cell, cell, cell), color);
+                s.fill(
+                    Rect::new(cx + col as i32 * cell, cy + row as i32 * cell, cell, cell),
+                    color,
+                );
             }
         }
     }
@@ -875,8 +1065,14 @@ mod tests {
         let c = l.button_rect(f, 2).middle();
         assert_eq!(l.desk_part(c.0, c.1), Part::Min(2));
         // The right border, and the bottom right corner.
-        assert_eq!(l.desk_part((f.x + f.w) as f32, (f.y + 100) as f32), Part::Edge(2, 2));
-        assert_eq!(l.desk_part((f.x + f.w) as f32, (f.y + f.h) as f32), Part::Edge(2, 10));
+        assert_eq!(
+            l.desk_part((f.x + f.w) as f32, (f.y + 100) as f32),
+            Part::Edge(2, 2)
+        );
+        assert_eq!(
+            l.desk_part((f.x + f.w) as f32, (f.y + f.h) as f32),
+            Part::Edge(2, 10)
+        );
     }
 
     #[test]
@@ -885,7 +1081,10 @@ mod tests {
         l.desk_move(350.0, 200.0 - 18.0);
         assert_eq!(l.desk_button(LEFT, true), vec![Mouse::Raise(2)]);
         let out = l.desk_move(450.0, 260.0);
-        assert_eq!(out, vec![Mouse::Place(2, Rect::new(400, 260 + 18, 400, 300))]);
+        assert_eq!(
+            out,
+            vec![Mouse::Place(2, Rect::new(400, 260 + 18, 400, 300))]
+        );
         assert!(l.desk_button(LEFT, false).is_empty());
         // Letting go ends it.
         assert_eq!(l.desk_move(10.0, 10.0), vec![Mouse::Point(10.0, 10.0)]);

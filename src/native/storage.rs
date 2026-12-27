@@ -131,6 +131,22 @@ pub fn xdg(key: &str, usual: &str) -> PathBuf {
         .map_or_else(|| home().join(usual), PathBuf::from)
 }
 
+/// The shell's own folder in one of the above. It was called pshellmaterial before: what is in there comes along,
+/// and a link stays behind for whatever still looks for the old name. Where that can't be done, the old
+/// folder stays in use, because it has the lock's PIN in it.
+pub fn own(base: PathBuf) -> PathBuf {
+    let (new, old) = (base.join("pshell"), base.join("pshellmaterial"));
+    if new.exists() || !old.is_dir() {
+        return new;
+    }
+    if let Err(e) = std::fs::rename(&old, &new) {
+        eprintln!("{}: {e}", old.display());
+        return old;
+    }
+    let _ = std::os::unix::fs::symlink("pshell", &old);
+    new
+}
+
 fn user_dirs() -> String {
     std::fs::read_to_string(xdg("XDG_CONFIG_HOME", ".config").join("user-dirs.dirs"))
         .unwrap_or_default()
@@ -156,7 +172,6 @@ fn pictures_dir_in(text: &str, home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join("Pictures"))
 }
 
-#[cfg(target_os = "linux")]
 pub fn pictures_dir() -> PathBuf {
     pictures_dir_in(&user_dirs(), &home())
 }
@@ -565,6 +580,43 @@ mod tests {
             (bytes(999), bytes(1500), bytes(123_456_789)),
             ("999 B".into(), "1.5 kB".into(), "123 MB".into())
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod own_tests {
+    use super::own;
+
+    #[test]
+    fn the_old_folder_comes_along_with_the_lock() {
+        let d = std::env::temp_dir().join(format!("pshell-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("pshellmaterial")).unwrap();
+        std::fs::write(d.join("pshellmaterial/lock.json"), "pin").unwrap();
+        for _ in 0..2 {
+            assert_eq!(own(d.clone()), d.join("pshell"));
+        }
+        let pin = |of: &str| std::fs::read_to_string(d.join(of).join("lock.json")).unwrap();
+        assert_eq!(
+            (pin("pshell"), pin("pshellmaterial")),
+            ("pin".into(), "pin".into())
+        );
+        // Somebody new has no old folder, and gets none.
+        let new = d.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        assert_eq!(own(new.clone()), new.join("pshell"));
+        assert!(!new.join("pshellmaterial").exists());
+        // What can't be moved is used where it is: never a shell without its lock.
+        use std::os::unix::fs::PermissionsExt;
+        let shut = d.join("shut");
+        std::fs::create_dir_all(shut.join("pshellmaterial")).unwrap();
+        let mode = |m| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+        let used = own(shut.clone());
+        let moved = shut.join("pshell").exists();
+        mode(0o700).unwrap();
+        assert!(moved || used == shut.join("pshellmaterial")); // root can always
         std::fs::remove_dir_all(d).unwrap();
     }
 }

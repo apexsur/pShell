@@ -12,6 +12,8 @@ pub mod modem;
 pub mod player;
 pub mod sounds;
 #[cfg(target_os = "linux")]
+pub mod status;
+#[cfg(target_os = "linux")]
 pub mod system;
 pub mod tube;
 pub mod wifi;

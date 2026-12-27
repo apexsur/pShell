@@ -117,7 +117,7 @@ def main():
         xml = open(os.path.join(where[package], file), encoding="utf-8").read()
         notice = textwrap.dedent(re.search(r"<copyright>\n(.*?)\s*</copyright>", xml, re.S)[1])
         same.setdefault((lic, notice), []).append(name)
-    out = ["pShellMaterial is free software under the AGPL, version 3 or later. Its program also contains", "the libraries below, each under its own licence. Written by tools/licences.py."]
+    out = ["pShell is free software under the AGPL, version 3 or later. Its program also contains", "the libraries below, each under its own licence. Written by tools/licences.py."]
     for (lic, notice), names in sorted(same.items(), key=lambda s: s[1][0].lower()):
         out += ["", "=" * 80, *names, f"Used under: {lic}", "-" * 80, notice]
     new = "\n".join(out) + "\n"

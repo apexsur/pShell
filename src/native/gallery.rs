@@ -9,6 +9,7 @@ const OPEN: u16 = 1;
 const DO: u16 = 2;
 const WALL: i64 = 0;
 const DELETE: i64 = 1;
+const EDIT: i64 = 4;
 const OK: i64 = 2;
 const CANCEL: i64 = 3;
 const SMALL: u32 = 200;
@@ -102,7 +103,11 @@ impl App for Gallery {
                     ))
                 }
             }
-            v.actions = vec![("palette", (DO, WALL)), ("delete", (DO, DELETE))];
+            v.actions = vec![
+                ("edit", (DO, EDIT)),
+                ("palette", (DO, WALL)),
+                ("delete", (DO, DELETE)),
+            ];
             if self.sure {
                 v.dialog = Some(Dialog {
                     title: "Move this picture to the trash?".into(),
@@ -179,6 +184,13 @@ impl App for Gallery {
                     cx.out.push(Out::Reload);
                 }
             }
+            (DO, EDIT) => {
+                if let Some(p) = self.path().filter(|_| !self.failed) {
+                    self.said.clear();
+                    let p = p.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("edit", p));
+                }
+            }
             (DO, DELETE) => self.sure = true,
             (DO, OK) => {
                 self.sure = false;
@@ -199,6 +211,11 @@ impl App for Gallery {
                 }
             }
             _ => self.sure = false,
+        }
+    }
+    fn files_changed(&mut self, cx: &mut Cx) {
+        if self.only.is_none() {
+            self.find(cx);
         }
     }
     fn swipe(&mut self, by: i32, cx: &mut Cx) {
