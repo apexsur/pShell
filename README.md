@@ -24,7 +24,7 @@ server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 **[Follow the install guide](docs/install.md).** It covers downloading, installing, starting the
 shell at every boot, going back, and fixing common problems.
 
-In short: download `pshellmaterial` and its terminal, `poopterm`, for your system from the
+In short: download `pshellmaterial` and its terminal, `arara`, for your system from the
 [releases](https://github.com/apexsur/pShellMaterial/releases/latest), install both,
 add yourself to the `video` and `input` groups, and start it with greetd. Packages exist for:
 
@@ -45,8 +45,7 @@ settings, notifications, a lock screen with PIN, password and fingerprint, a fir
 several users with their own login screen.
 
 **Apps:** Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar,
-Calculator, Clock, and [Arara](https://github.com/apexsur/arara), the terminal. Its packages are still
-called `poopterm`, its name before.
+Calculator, Clock, and [Arara](https://github.com/apexsur/arara), the terminal.
 Flick is built into the shell. Choose an Invidious or Piped API, or select **Direct YouTube** in
 Flick with `yt-dlp` installed. Direct mode sends search and playback requests to YouTube.
 

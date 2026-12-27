@@ -25,7 +25,7 @@ Find your processor with `uname -m`:
 
 Open the [newest release](https://github.com/apexsur/pShellMaterial/releases/latest)
 and download two files for your system and processor: the shell (`pshellmaterial…`) and the
-terminal (`poopterm…`, what Arara was called before).
+terminal (`arara…`).
 
 On the device itself you can use `wget` with each file's link, copied from that page.
 
@@ -35,10 +35,10 @@ In the folder with the two files:
 
 | System | Command |
 | --- | --- |
-| Debian, Mobian, Ubuntu | `sudo apt install ./pshellmaterial_*.deb ./poopterm_*.deb` |
-| Fedora | `sudo dnf install ./pshellmaterial-*.rpm ./poopterm-*.rpm` |
-| Arch, Arch Linux ARM | `sudo pacman -U pshellmaterial-*.pkg.tar.zst poopterm-*.pkg.tar.zst` |
-| postmarketOS, Alpine | `sudo apk add --allow-untrusted ./pshellmaterial-*.apk ./poopterm-*.apk` |
+| Debian, Mobian, Ubuntu | `sudo apt install ./pshellmaterial_*.deb ./arara_*.deb` |
+| Fedora | `sudo dnf install ./pshellmaterial-*.rpm ./arara-*.rpm` |
+| Arch, Arch Linux ARM | `sudo pacman -U pshellmaterial-*.pkg.tar.zst arara-*.pkg.tar.zst` |
+| postmarketOS, Alpine | `sudo apk add --allow-untrusted ./pshellmaterial-*.apk ./arara-*.apk` |
 | NixOS | add the flake and turn on `nixosModules.default` |
 
 No package for yours? See [building it yourself](#building-it-yourself).
@@ -124,7 +124,7 @@ reboot. To remove the shell too, uninstall `pshellmaterial` with your package ma
 | --- | --- |
 | Black screen, or straight back to the login screen | Check step 3 (both accounts in `video` and `input`) and the account name in step 4. Then restart. On systemd, `journalctl -b -u greetd` shows the error. Without systemd, stop greetd (`sudo rc-service greetd stop`), SSH in, and run `sudo -u GREETD_USER pshellmaterial --greeter --state /tmp/g` to see it. |
 | Apps won't open | The shell makes its own runtime folder when the login doesn't (26.12.4 and later); on older versions add `export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u); mkdir -m700 -p $XDG_RUNTIME_DIR` to `/etc/profile.d/pshell.sh`. |
-| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./poopterm-*.apk` from the release page instead. On other systems, pShellMaterial 26.12.5 and older look for it under its old name: install a newer pShellMaterial. |
+| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./arara-*.apk` from the release page instead. On other systems, pShellMaterial 26.12.5 and older look for it under its old name: install a newer pShellMaterial. |
 | Touch doesn't work | Your account isn't in `input` yet (step 3). |
 | Everything is tiny or huge | Add `PSHELLMATERIAL_SCALE=2` (or `1`, `1.5`, `3`) to `/etc/environment`. |
 | No Wi-Fi or calls | Install NetworkManager, and ModemManager for calls. |

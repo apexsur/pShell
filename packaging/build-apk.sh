@@ -11,9 +11,9 @@ mkdir -p /home/builder/pkg/pshellmaterial /var/cache/distfiles; chmod 777 /var/c
 packaging/source.sh /var/cache/distfiles; chmod 644 /var/cache/distfiles/*
 cp packaging/alpine/APKBUILD /home/builder/pkg/pshellmaterial/
 # The terminal, which comes with it, first.
-mkdir -p /home/builder/pkg/poopterm; cp packaging/alpine/poopterm/APKBUILD /home/builder/pkg/poopterm/; chown -R builder /home/builder
-su builder -c 'cd ~/pkg/poopterm && abuild checksum && abuild -d -P ~/out'
+mkdir -p /home/builder/pkg/arara; cp packaging/alpine/arara/APKBUILD /home/builder/pkg/arara/; chown -R builder /home/builder
+su builder -c 'cd ~/pkg/arara && abuild checksum && abuild -d -P ~/out'
 su builder -c 'cd ~/pkg/pshellmaterial && abuild checksum && abuild -d -P ~/out'
-mkdir -p dist; find /home/builder/out \( -name 'pshellmaterial-[0-9]*.apk' -o -name 'poopterm-[0-9]*.apk' \) -exec cp {} dist/ \;
+mkdir -p dist; find /home/builder/out \( -name 'pshellmaterial-[0-9]*.apk' -o -name 'arara-[0-9]*.apk' \) -exec cp {} dist/ \;
 apk add -q --allow-untrusted dist/*.apk
 packaging/smoke.sh

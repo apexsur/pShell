@@ -222,7 +222,7 @@ pub fn install() -> Result<(), String> {
     if musl() {
         return Err(
             "Arara's downloads are for systems with glibc, and this one has musl (Alpine, postmarketOS). \
-             Install the package from the pShellMaterial release instead: sudo apk add --allow-untrusted ./poopterm-*.apk"
+             Install the package from the pShellMaterial release instead: sudo apk add --allow-untrusted ./arara-*.apk"
                 .into(),
         );
     }
