@@ -31,7 +31,7 @@ fn defaults() -> Map<String, Value> {
         "seed": "#4285f4", "style": "tonal", "dark": false, "wallpaper": "bloom", "wallpaperInk": "",
         "columns": 4, "rows": 4, "drawerColumns": 5, "labels": true, "showSearch": true, "showGlance": true, "clock24": true,
         "home": ["calculator", "clock", "files", "notes", "settings"],
-        "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "poopterm"],
+        "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
         "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": true, "iconSize": 56, "iconShape": "circle", "cropIcons": true,
         "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockLeft": "none", "lockRight": "none", "showWifi": true, "netSpeed": false,
         "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "showNotifIcons": true, "fontScale": 1.0,
@@ -61,6 +61,41 @@ pub fn strong() -> bool {
     kb >= 1_800_000 && vectors
 }
 
+/// The terminal had another name before December 2026. Where that was put, it is the same app.
+fn settle_terminal(all: &mut Map<String, Value>) {
+    use crate::apps::terminal::{ID, OLD, id};
+    let list = |v: &mut Value| {
+        let mut there = false;
+        if let Some(apps) = v.as_array_mut() {
+            apps.retain_mut(|a| {
+                if a.as_str().is_none_or(|a| id(a) != ID) {
+                    return true;
+                }
+                *a = ID.into();
+                !std::mem::replace(&mut there, true)
+            });
+        }
+    };
+    for k in ["home", "dock"] {
+        all.get_mut(k).map(list);
+    }
+    for f in all
+        .get_mut("folders")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|m| m.values_mut())
+    {
+        f.get_mut("apps").map(list);
+    }
+    for k in ["homeAt", "icons"] {
+        if let Some(m) = all.get_mut(k).and_then(Value::as_object_mut)
+            && let Some(v) = m.remove(OLD)
+        {
+            m.entry(ID).or_insert(v);
+        }
+    }
+}
+
 impl Config {
     pub fn load(file: &Path) -> Config {
         let mut all = defaults();
@@ -82,6 +117,7 @@ impl Config {
                 }
             }
         }
+        settle_terminal(&mut all);
         let mut c = Config(Settings {
             file: file.to_owned(),
             all,
@@ -307,6 +343,35 @@ mod tests {
             })
         );
         assert!(c.folder("folder-1").is_none());
+    }
+
+    #[test]
+    fn the_terminal_keeps_its_place_after_its_new_name() {
+        let f = std::env::temp_dir().join(format!("pshell-old-{}.json", std::process::id()));
+        let place = json!({"page": 0, "column": 1, "row": 2});
+        let old = json!({
+            "dock": ["phone", "poopterm", "firefox", "arara"], "home": ["poopterm", "folder-1"],
+            "homeAt": {"poopterm": place}, "icons": {"poopterm": {"glyph": "code"}},
+            "folders": {"folder-1": {"name": "poopterm", "apps": ["notes", "poopterm"]}},
+        });
+        std::fs::write(&f, old.to_string()).unwrap();
+        let c = Config::load(&f);
+        assert_eq!(c.list("dock"), ["phone", "arara", "firefox"]);
+        assert_eq!(c.list("home"), ["arara", "folder-1"]);
+        assert_eq!(c.all["homeAt"], json!({"arara": place}));
+        assert_eq!(c.all["icons"], json!({"arara": {"glyph": "code"}}));
+        let folder = (
+            "poopterm".to_owned(),
+            vec!["notes".to_owned(), "arara".to_owned()],
+        );
+        assert_eq!(c.folder("folder-1"), Some(folder));
+        std::fs::remove_file(f).unwrap();
+        // And there is one in the dock to begin with.
+        assert!(
+            Config::load(Path::new("/nonexistent"))
+                .list("dock")
+                .contains(&"arara".to_owned())
+        );
     }
 
     #[test]
