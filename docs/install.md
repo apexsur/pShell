@@ -109,6 +109,22 @@ every step can be skipped.
 **Just trying it?** Skip this step: log out, and pick **pShell** on your login screen
 instead.
 
+## Updating
+
+Download the two files of the [newest release](https://github.com/apexsur/pShell/releases/latest)
+and run the command from step 2 again, then restart.
+
+Up to 26.12.6 the shell was called pShellMaterial, and up to 26.12.5 its terminal was called Poopterm.
+pShell and Arara take their places, with your settings and your PIN. Two systems need a little help with
+that, once:
+
+| System | What to do |
+| --- | --- |
+| postmarketOS, Alpine | Run `sudo apk del pshellmaterial poopterm` first. A package that is needed stays until the new one is there |
+| Arch, Arch Linux ARM | Answer `y` when pacman asks whether to remove `pshellmaterial` or `poopterm` |
+
+The command `pshellmaterial` still starts the shell, so greetd's settings can stay as they are.
+
 ## Going back
 
 Do step 4 the other way round. On postmarketOS:
@@ -124,7 +140,7 @@ reboot. To remove the shell too, uninstall `pshell` with your package manager.
 | --- | --- |
 | Black screen, or straight back to the login screen | Check step 3 (both accounts in `video` and `input`) and the account name in step 4. Then restart. On systemd, `journalctl -b -u greetd` shows the error. Without systemd, stop greetd (`sudo rc-service greetd stop`), SSH in, and run `sudo -u GREETD_USER pshell --greeter --state /tmp/g` to see it. |
 | Apps won't open | The shell makes its own runtime folder when the login doesn't (26.12.4 and later); on older versions add `export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u); mkdir -m700 -p $XDG_RUNTIME_DIR` to `/etc/profile.d/pshell.sh`. |
-| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./arara-*.apk` from the release page instead. |
+| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./arara-*.apk` from the release page instead. On other systems, versions up to 26.12.5 look for it under its old name: install a newer pShell. |
 | Touch doesn't work | Your account isn't in `input` yet (step 3). |
 | Everything is tiny or huge | Add `PSHELL_SCALE=2` (or `1`, `1.5`, `3`) to `/etc/environment`. |
 | No Wi-Fi or calls | Install NetworkManager, and ModemManager for calls. |

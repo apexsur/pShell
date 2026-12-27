@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Started by the login manager.
 export XDG_CURRENT_DESKTOP=pShell XDG_SESSION_TYPE=wayland
-# Its name until 26.12.5 was pShellMaterial, and so was this variable's.
+# Its name until 26.12.6 was pShellMaterial, and so was this variable's.
 PSHELL_SCALE=${PSHELL_SCALE:-${PSHELLMATERIAL_SCALE:-}}
 [ -z "$PSHELL_SCALE" ] || set -- --scale "$PSHELL_SCALE" "$@"
 exec dbus-run-session @BIN@/pshell "$@"

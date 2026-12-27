@@ -69,6 +69,41 @@ fn vectors() -> bool {
         || std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|c| c.contains("neon"))
 }
 
+/// The terminal had another name before December 2026. Where that was put, it is the same app.
+fn settle_terminal(all: &mut Map<String, Value>) {
+    use crate::apps::terminal::{ID, OLD, id};
+    let list = |v: &mut Value| {
+        let mut there = false;
+        if let Some(apps) = v.as_array_mut() {
+            apps.retain_mut(|a| {
+                if a.as_str().is_none_or(|a| id(a) != ID) {
+                    return true;
+                }
+                *a = ID.into();
+                !std::mem::replace(&mut there, true)
+            });
+        }
+    };
+    for k in ["home", "dock"] {
+        all.get_mut(k).map(list);
+    }
+    for f in all
+        .get_mut("folders")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|m| m.values_mut())
+    {
+        f.get_mut("apps").map(list);
+    }
+    for k in ["homeAt", "icons"] {
+        if let Some(m) = all.get_mut(k).and_then(Value::as_object_mut)
+            && let Some(v) = m.remove(OLD)
+        {
+            m.entry(ID).or_insert(v);
+        }
+    }
+}
+
 impl Config {
     pub fn load(file: &Path) -> Config {
         let mut all = defaults();
@@ -92,7 +127,8 @@ impl Config {
                 }
             }
         }
-        let all = all.into_iter().map(|(k, v)| (k, renamed(v))).collect();
+        settle_terminal(&mut all);
+        let all = all.into_iter().map(|(k, v)| (k, moved(v))).collect();
         let mut c = Config(Settings {
             file: file.to_owned(),
             all,
@@ -271,19 +307,10 @@ impl Config {
     }
 }
 
-/// What was saved under a name that has changed since: the terminal, and where the wallpapers are.
-fn renamed(v: Value) -> Value {
+/// Our wallpapers are in another folder since the shell has its new name.
+fn moved(v: Value) -> Value {
     match v {
-        Value::String(s) => match s.split_once("/share/pshellmaterial/") {
-            Some((a, b)) => format!("{a}/share/pshell/{b}").into(),
-            None => crate::apps::terminal::now(s).into(),
-        },
-        Value::Array(l) => l.into_iter().map(renamed).collect(),
-        Value::Object(m) => m
-            .into_iter()
-            .map(|(k, v)| (crate::apps::terminal::now(k), renamed(v)))
-            .collect::<Map<_, _>>()
-            .into(),
+        Value::String(s) => s.replace("/share/pshellmaterial/", "/share/pshell/").into(),
         v => v,
     }
 }
@@ -345,20 +372,11 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_stays_where_it_was() {
-        let f = std::env::temp_dir().join(format!("pshell-renamed-{}", std::process::id()));
-        let old = r#"{"dock": ["phone", "poopterm"], "homeAt": {"poopterm": [0, 1, 2]},
-            "folders": {"folder-1": {"name": "poopterm", "apps": ["poopterm", "notes"]}},
-            "wallpaper": "file:///usr/share/pshellmaterial/wallpapers/a.jpg"}"#;
+    fn our_wallpapers_are_found_where_they_are_now() {
+        let f = std::env::temp_dir().join(format!("pshell-moved-{}", std::process::id()));
+        let old = r#"{"wallpaper": "file:///usr/share/pshellmaterial/wallpapers/a.jpg"}"#;
         std::fs::write(&f, old).unwrap();
         let c = Config::load(&f);
-        assert_eq!(c.list("dock"), ["phone", "arara"]);
-        assert_eq!(c.all["homeAt"], json!({"arara": [0, 1, 2]}));
-        assert!(
-            c.all["folders"]
-                .to_string()
-                .contains(r#"["arara","notes"]"#)
-        );
         assert_eq!(
             c.str("wallpaper"),
             "file:///usr/share/pshell/wallpapers/a.jpg"
@@ -408,6 +426,35 @@ mod tests {
             })
         );
         assert!(c.folder("folder-1").is_none());
+    }
+
+    #[test]
+    fn the_terminal_keeps_its_place_after_its_new_name() {
+        let f = std::env::temp_dir().join(format!("pshell-old-{}.json", std::process::id()));
+        let place = json!({"page": 0, "column": 1, "row": 2});
+        let old = json!({
+            "dock": ["phone", "poopterm", "firefox", "arara"], "home": ["poopterm", "folder-1"],
+            "homeAt": {"poopterm": place}, "icons": {"poopterm": {"glyph": "code"}},
+            "folders": {"folder-1": {"name": "poopterm", "apps": ["notes", "poopterm"]}},
+        });
+        std::fs::write(&f, old.to_string()).unwrap();
+        let c = Config::load(&f);
+        assert_eq!(c.list("dock"), ["phone", "arara", "firefox"]);
+        assert_eq!(c.list("home"), ["arara", "folder-1"]);
+        assert_eq!(c.all["homeAt"], json!({"arara": place}));
+        assert_eq!(c.all["icons"], json!({"arara": {"glyph": "code"}}));
+        let folder = (
+            "poopterm".to_owned(),
+            vec!["notes".to_owned(), "arara".to_owned()],
+        );
+        assert_eq!(c.folder("folder-1"), Some(folder));
+        std::fs::remove_file(f).unwrap();
+        // And there is one in the dock to begin with.
+        assert!(
+            Config::load(Path::new("/nonexistent"))
+                .list("dock")
+                .contains(&"arara".to_owned())
+        );
     }
 
     #[test]

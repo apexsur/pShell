@@ -1486,10 +1486,11 @@ impl Launcher {
             self.actions.push(Action::NoteOpen(id));
         }
         self.actions.push(Action::NoteGone(id));
+        let from = crate::apps::terminal::id(&n.from);
         let app = self
             .apps
             .iter()
-            .find(|a| a.id == n.from || Some(a.id.as_str()) == n.from.strip_prefix("pshell."));
+            .find(|a| a.id == from || Some(a.id.as_str()) == from.strip_prefix("pshell."));
         match app {
             Some(a) if self.front() != Some(&a.id) => {
                 self.launch_from(&a.id.clone(), self.shade_at());

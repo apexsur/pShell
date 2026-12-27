@@ -9,6 +9,9 @@ url="https://github.com/apexsur/arara"
 arch="x86_64 aarch64 armv7"
 license="AGPL-3.0-or-later"
 depends="libxkbcommon wayland-libs-client"
+# Its name up to 26.12.6.
+provides="poopterm=$pkgver-r$pkgrel"
+replaces="poopterm"
 makedepends="rustup ncurses wayland-dev libxkbcommon-dev libx11-dev"
 options="!check net" # its pinned nightly and its crates come from the network
 source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
@@ -31,4 +34,5 @@ build() {
 package() {
 	DESTDIR="$pkgdir" PREFIX=/usr ARARA_BIN=target/release/ara sh scripts/install.sh --no-build
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 THIRD_PARTY_NOTICES "$pkgdir/usr/share/doc/$pkgname/THIRD_PARTY_NOTICES"
 }

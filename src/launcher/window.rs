@@ -260,11 +260,12 @@ impl Launcher {
             out.push(("LANG", lang.to_owned()));
         }
         if id == crate::apps::terminal::ID {
-            let file = crate::apps::terminal::config(self.cfg.dir());
-            // The second is for versions from when it was Poopterm.
-            for name in ["ARARA_CONFIG", "POOPTERM_CONFIG"] {
-                out.push((name, file.to_string_lossy().into_owned()));
-            }
+            let file = crate::apps::terminal::config(self.cfg.dir())
+                .to_string_lossy()
+                .into_owned();
+            // The second is for versions from before it was called Arara.
+            out.push(("ARARA_CONFIG", file.clone()));
+            out.push(("POOPTERM_CONFIG", file));
         }
         out
     }

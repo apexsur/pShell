@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in Cargo.toml as a new release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,7 +110,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           useradd -m builder
-          # Arara, which comes with it, from the version packaging/alpine/arara names, with its own PKGBUILD.
+          # Its terminal, from the version packaging/alpine/arara names, with its own PKGBUILD.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
           mkdir /home/builder/arara
           curl -fsSL "https://raw.githubusercontent.com/apexsur/arara/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/arara/PKGBUILD
@@ -135,6 +140,9 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     container: nixos/nix:latest
+    env:
+      # Nix asks GitHub for nixpkgs. Without a token, everyone on the same address shares 60 requests an hour.
+      NIX_CONFIG: 'access-tokens = github.com=${{ github.token }}'
     steps:
       - run: git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" /src && cd /src && git fetch --depth 1 origin "$GITHUB_SHA" && git checkout -q "$GITHUB_SHA"
       - run: |
@@ -142,7 +150,8 @@ jobs:
           nix --extra-experimental-features 'nix-command flakes' shell .#default -c sh $SMOKE
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # For a version tag, or for "Run workflow" on main with the box ticked, which makes the tag.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.publish)
     needs: [tests, deb, rpm, arch, alpine, nix]
     runs-on: ubuntu-latest
     permissions:
@@ -152,12 +161,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { path: dist, merge-multiple: true }
       - run: |
-          test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
-          rm -f dist/pshell-*
-          # Arara's own Debian and Fedora packages, of the version that comes with this release.
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          # Without a tag yet, the release makes it, on the commit that was built.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$tag" = "$GITHUB_REF_NAME"; else set -- --target "$GITHUB_SHA"; fi
+          rm -f dist/pshell-amd64 dist/pshell-arm64 dist/pshell-armhf # only the bare programs
+          # The terminal's own Debian and Fedora packages, of the version that comes with this release.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
           gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
           (cd dist && sha256sum -- * > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "pShell ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$tag" dist/* "$@" --title "pShell ${tag#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

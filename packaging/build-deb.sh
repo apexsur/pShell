@@ -11,7 +11,7 @@ root=$(mktemp -d); trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 DESTDIR=$root PREFIX=/usr PAM=common-auth packaging/install.sh
 mkdir "$root/DEBIAN"
-# pshellmaterial was its name until 26.12.5.
+# pshellmaterial was its name until 26.12.6.
 cat >"$root/DEBIAN/control" <<C
 Package: pshell
 Version: $version
@@ -25,7 +25,7 @@ Provides: pshellmaterial (= $version)
 Replaces: pshellmaterial
 Conflicts: pshellmaterial
 Depends: dbus, fonts-inter | fonts-noto-core | fonts-dejavu-core, hicolor-icon-theme
-Recommends: arara, network-manager, modemmanager, greetd, fprintd, qt6ct, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
+Recommends: arara | poopterm, network-manager, modemmanager, greetd, fprintd, qt6ct, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
 Suggests: mpv, waydroid, feedbackd, firefox-esr, firefox-esr-mobile-config
 Description: Android-style Material 3 shell for Linux phones and tablets
  Home screen, app drawer, quick settings, recent apps, lock screen, on-screen

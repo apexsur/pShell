@@ -24,7 +24,7 @@ server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 **[Follow the install guide](docs/install.md).** It covers downloading, installing, starting the
 shell at every boot, going back, and fixing common problems.
 
-In short: download `pshell` and `arara` for your system from the
+In short: download `pshell` and its terminal, `arara`, for your system from the
 [releases](https://github.com/apexsur/pShell/releases/latest), install both,
 add yourself to the `video` and `input` groups, and start it with greetd. Packages exist for:
 
@@ -33,10 +33,10 @@ add yourself to the `video` and `input` groups, and start it with greetd. Packag
 | Debian 13, Mobian | ✓ | ✓ | ✓ |
 | postmarketOS edge, Alpine edge | ✓ | build it | ✓ |
 | Arch, Arch Linux ARM | build it | build it | ✓ |
-| Fedora | ✓ (Arara: build it) | – | ✓ |
+| Fedora | ✓ (terminal: build it) | – | ✓ |
 | NixOS (flake) | ✓ | – | ✓ |
 
-Until 26.12.5 it was called pShellMaterial. Installing `pshell` replaces that and keeps your settings and PIN.
+Until 26.12.6 it was called pShellMaterial. Installing `pshell` replaces that and keeps your settings and PIN.
 
 Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python-shell](https://github.com/apexsur/pShell/tree/python-shell) branch.
 
@@ -162,8 +162,10 @@ Tests against a pretend modem, fingerprint reader and music player, on Linux:
 `vm/start` opens an Arch Linux ARM test machine in QEMU and `vm/sync` puts your build in it;
 `vm/build.sh` makes its disk.
 
-To release, run `packaging/bump.sh 26.12.4` (the next version), commit, and push the tag
-`v26.12.4`. CI builds every package and publishes them.
+To release, run `packaging/bump.sh 26.12.4` (the next version) and get that into `main`. Then, on
+GitHub, open **Actions > Packages > Run workflow**, tick **Publish the version in Cargo.toml as a new
+release** and run it. CI builds every package, makes the tag `v26.12.4` and publishes them. Pushing
+that tag yourself does the same.
 
 | Folder | Holds |
 | --- | --- |
