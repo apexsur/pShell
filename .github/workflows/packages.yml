@@ -105,10 +105,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           useradd -m builder
-          # Poopterm, which comes with it, from the version packaging/alpine/poopterm names, with its own PKGBUILD.
+          # Its terminal, from the version packaging/alpine/poopterm names, with its own PKGBUILD.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/poopterm/APKBUILD)
           mkdir /home/builder/poopterm
-          curl -fsSL "https://raw.githubusercontent.com/poopware-laboratories/poopterm/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/poopterm/PKGBUILD
+          curl -fsSL "https://raw.githubusercontent.com/apexsur/arara/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/poopterm/PKGBUILD
           chown -R builder /home/builder && su builder -c 'rustup -q default stable && cd ~/poopterm && makepkg -d'
           packaging/source.sh /home/builder
           cp packaging/arch/PKGBUILD /home/builder/ && chown -R builder /home/builder
@@ -154,9 +154,9 @@ jobs:
       - run: |
           test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
           rm -f dist/pshell-*
-          # Poopterm's own Debian and Fedora packages, of the version that comes with this release.
+          # The terminal's own Debian and Fedora packages, of the version that comes with this release.
           v=$(sed -n 's/^pkgver=//p' packaging/alpine/poopterm/APKBUILD)
-          gh release download "v$v" --repo poopware-laboratories/poopterm --dir dist --pattern 'poopterm_*.deb' --pattern 'poopterm-*.rpm'
+          gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'poopterm_*.deb' --pattern 'poopterm-*.rpm'
           (cd dist && sha256sum -- * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --title "pShellMaterial ${GITHUB_REF_NAME#v}" --generate-notes
         env:

@@ -1220,7 +1220,7 @@ impl Prefs {
             }
         }
         body.push(Item::Head("Software licences".into()));
-        body.push(Item::text("pShellMaterial © 2026 Poopware Laboratories. Free software under the GNU AGPL version 3 or later, without warranty."));
+        body.push(Item::text("pShellMaterial © 2026 apexsur. Free software under the GNU AGPL version 3 or later, without warranty."));
         body.push(Item::text("Licence texts, credits and third-party notices are in /usr/share/doc/pshellmaterial or /usr/share/licenses/pshellmaterial."));
         body.push(Item::Head("Start over".into()));
         body.push(Item::row(

@@ -10,7 +10,7 @@ find /home/builder /root -name '*.rsa.pub' -exec install -m644 {} /etc/apk/keys/
 mkdir -p /home/builder/pkg/pshellmaterial /var/cache/distfiles; chmod 777 /var/cache/distfiles
 packaging/source.sh /var/cache/distfiles; chmod 644 /var/cache/distfiles/*
 cp packaging/alpine/APKBUILD /home/builder/pkg/pshellmaterial/
-# Poopterm, which comes with it, first.
+# The terminal, which comes with it, first.
 mkdir -p /home/builder/pkg/poopterm; cp packaging/alpine/poopterm/APKBUILD /home/builder/pkg/poopterm/; chown -R builder /home/builder
 su builder -c 'cd ~/pkg/poopterm && abuild checksum && abuild -d -P ~/out'
 su builder -c 'cd ~/pkg/pshellmaterial && abuild checksum && abuild -d -P ~/out'

@@ -961,12 +961,12 @@ mod tests {
         l.apps.insert(
             0,
             crate::apps::App {
-                id: "poopterm".into(),
+                id: crate::apps::terminal::ID.into(),
                 name: "Terminal".into(),
                 icon: String::new(),
                 glyph: String::new(),
                 color: None,
-                argv: vec!["poopterm".into()],
+                argv: vec!["ara".into()],
                 env: vec![],
             },
         );
@@ -980,7 +980,10 @@ mod tests {
         let Some(Action::Launch(a)) = l.actions.last() else {
             panic!("nothing was started");
         };
-        assert!(a.env.iter().any(|(k, _)| *k == "POOPTERM_CONFIG"));
+        // Either version finds its settings.
+        for key in ["ARARA_CONFIG", "POOPTERM_CONFIG"] {
+            assert!(a.env.iter().any(|(k, _)| *k == key), "{key}");
+        }
     }
 
     #[test]

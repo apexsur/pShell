@@ -161,6 +161,37 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>, deep: u8) {
     }
 }
 
+/// The apps in the folders for them, the first folder first.
+fn installed_in(roots: &[String], lang: &str, out: &mut Vec<App>) {
+    // An entry hides the ones with its name further down, also when it isn't shown itself.
+    let mut seen: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
+    for r in roots {
+        let mut found = Vec::new();
+        files(&Path::new(r).join("applications"), &mut found, 3);
+        for f in found {
+            let id = f
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if seen.insert(id.clone())
+                && let Some(mut a) = std::fs::read_to_string(&f)
+                    .ok()
+                    .and_then(|t| parse(&id, &t, lang))
+            {
+                if terminal::id(&id) == terminal::ID {
+                    if out.iter().any(|a| a.id == terminal::ID) {
+                        continue; // it is there under its other name
+                    }
+                    a.id = terminal::ID.into();
+                    (a.name, a.icon, a.color) = ("Terminal".into(), String::new(), Some(0x37474f));
+                }
+                out.push(a);
+            }
+        }
+    }
+}
+
 /// Every app, sorted by name.
 pub fn all(installed: bool) -> Vec<App> {
     let mut out: Vec<App> = BUNDLED
@@ -188,30 +219,7 @@ pub fn all(installed: bool) -> Vec<App> {
         ]);
         let lang = var("LC_MESSAGES", var("LANG", String::new()));
         let lang = lang.split('.').next().unwrap_or("");
-        // An entry hides the ones with its name further down, also when it isn't shown itself.
-        let mut seen: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
-        for r in roots {
-            let mut found = Vec::new();
-            files(&Path::new(&r).join("applications"), &mut found, 3);
-            for f in found {
-                let id = f
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                if seen.insert(id.clone())
-                    && let Some(mut a) = std::fs::read_to_string(&f)
-                        .ok()
-                        .and_then(|t| parse(&id, &t, lang))
-                {
-                    if id == "poopterm" {
-                        (a.name, a.icon, a.color) =
-                            ("Terminal".into(), String::new(), Some(0x37474f));
-                    }
-                    out.push(a);
-                }
-            }
-        }
+        installed_in(&roots, lang, &mut out);
     }
     out.sort_by_key(|a| a.name.to_lowercase());
     out
@@ -228,6 +236,37 @@ mod tests {
             ["sh", "-c", "a b", "50%", ""]
         );
         assert_eq!(command(r#"x "open"#), None);
+    }
+
+    #[test]
+    fn the_terminal_is_one_app_under_either_name() {
+        let top = std::env::temp_dir().join(format!("pshell-apps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let roots = ["user", "system"].map(|r| top.join(r).to_string_lossy().into_owned());
+        let put = |root: usize, name: &str, exec: &str| {
+            let dir = Path::new(&roots[root]).join("applications");
+            std::fs::create_dir_all(&dir).unwrap();
+            let text =
+                format!("[Desktop Entry]\nType=Application\nName=X\nTryExec={exec}\nExec={exec}");
+            std::fs::write(dir.join(format!("{name}.desktop")), text).unwrap();
+        };
+        let found = || {
+            let mut out = vec![];
+            installed_in(&roots, "", &mut out);
+            out.sort_by(|a: &App, b| a.id.cmp(&b.id));
+            out.into_iter()
+                .map(|a| format!("{} {} {}", a.id, a.name, a.argv[0]))
+                .collect::<Vec<_>>()
+        };
+        put(1, "poopterm", "/bin/true");
+        put(1, "web", "/bin/true");
+        assert_eq!(found(), ["arara Terminal /bin/true", "web X /bin/true"]);
+        put(1, "arara", "/bin/sh");
+        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/true"]);
+        // What an old version left behind doesn't hide the new one.
+        put(0, "poopterm", "/nonexistent");
+        assert_eq!(found(), ["arara Terminal /bin/sh", "web X /bin/true"]);
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]

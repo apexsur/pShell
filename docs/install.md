@@ -23,9 +23,9 @@ Find your processor with `uname -m`:
 
 ## 1. Download
 
-Open the [newest release](https://github.com/poopware-laboratories/pShellMaterial/releases/latest)
+Open the [newest release](https://github.com/apexsur/pShellMaterial/releases/latest)
 and download two files for your system and processor: the shell (`pshellmaterial…`) and the
-terminal (`poopterm…`).
+terminal (`poopterm…`, what Arara was called before).
 
 On the device itself you can use `wget` with each file's link, copied from that page.
 
@@ -124,7 +124,7 @@ reboot. To remove the shell too, uninstall `pshellmaterial` with your package ma
 | --- | --- |
 | Black screen, or straight back to the login screen | Check step 3 (both accounts in `video` and `input`) and the account name in step 4. Then restart. On systemd, `journalctl -b -u greetd` shows the error. Without systemd, stop greetd (`sudo rc-service greetd stop`), SSH in, and run `sudo -u GREETD_USER pshellmaterial --greeter --state /tmp/g` to see it. |
 | Apps won't open | The shell makes its own runtime folder when the login doesn't (26.12.4 and later); on older versions add `export XDG_RUNTIME_DIR=/tmp/runtime-$(id -u); mkdir -m700 -p $XDG_RUNTIME_DIR` to `/etc/profile.d/pshell.sh`. |
-| Settings > Terminal can't install Poopterm | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./poopterm-*.apk` from the release page instead. |
+| Settings > Terminal can't install Arara | Systems with musl (postmarketOS, Alpine) can't run its downloads: `sudo apk add --allow-untrusted ./poopterm-*.apk` from the release page instead. On other systems, pShellMaterial 26.12.5 and older look for it under its old name: install a newer pShellMaterial. |
 | Touch doesn't work | Your account isn't in `input` yet (step 3). |
 | Everything is tiny or huge | Add `PSHELLMATERIAL_SCALE=2` (or `1`, `1.5`, `3`) to `/etc/environment`. |
 | No Wi-Fi or calls | Install NetworkManager, and ModemManager for calls. |
@@ -158,10 +158,10 @@ pShellMaterial is early. Before you put it on the only phone you have:
 
 With [Rust](https://rustup.rs) installed:
 
-    git clone https://github.com/poopware-laboratories/pShellMaterial
+    git clone https://github.com/apexsur/pShellMaterial
     cd pShellMaterial
     cargo build --release --locked
     sudo PREFIX=/usr packaging/install.sh
 
-Build Poopterm the same way from [its repository](https://github.com/poopware-laboratories/poopterm),
+Build Arara the same way from [its repository](https://github.com/apexsur/arara),
 then carry on from step 3.
