@@ -1008,7 +1008,7 @@ dependencies = [
 [[package]]
 name = "pshell-kit"
 version = "0.3.0"
-source = "git+https://github.com/apexsur/pshell-kit?rev=d6b4f3ccc06cebb4e5e2556a17e70ea001a585db#d6b4f3ccc06cebb4e5e2556a17e70ea001a585db"
+source = "git+https://github.com/apexsur/pshell-kit?tag=v0.3.0#f8b5290639b1a3eea9e6e39647d055ac6171b21b"
 dependencies = [
  "image",
  "resvg",
