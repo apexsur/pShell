@@ -25,7 +25,7 @@ Files: data/icons/music.svg data/icons/flick.svg
 Copyright: pShell contributors
 License: AGPL-3.0-or-later
 
-Files: data/icons/*/*.webp
+Files: data/icons/*.webp
 Copyright: 2026 apexsur
 License: AGPL-3.0-or-later
 Comment: Rendered for pShell, with AI help. Built into the program.
@@ -35,6 +35,12 @@ Copyright: Fossify
 License: GPL-3.0-only
 Comment: The symbol of Fossify Notes, on a plain background. Section 13 of the GPL and of
  the AGPL allow the two in one program.
+
+Files: data/wallpapers/*-tall.jpg
+ data/wallpapers/*-wide.jpg
+Copyright: 2026 apexsur
+License: AGPL-3.0-or-later
+Comment: Rendered for pShell with tools/render, with AI help.
 
 Files: data/wallpapers/architecture.jpg
  data/wallpapers/canyon.jpg

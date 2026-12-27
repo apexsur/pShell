@@ -32,7 +32,7 @@ fn defaults() -> Map<String, Value> {
         "columns": 4, "rows": 4, "drawerColumns": 5, "labels": true, "showSearch": true, "showGlance": true, "clock24": true,
         "home": ["calculator", "clock", "files", "notes", "settings"],
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
-        "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconSet": "own", "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
+        "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
         "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false,
         "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
     });

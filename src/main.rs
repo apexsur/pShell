@@ -228,6 +228,9 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
     shot(l, "-menu.png", 1.0, &mut t)?;
     l.touch(Touch::Up, w * 0.6, h * 0.4, t);
     l.home();
+    l.open_dress();
+    shot(l, "-icons.png", 1.0, &mut t)?;
+    l.home();
     l.touch(Touch::Down, w * 0.5, h * 0.9, t);
     for i in 0..20 {
         l.touch(
@@ -472,6 +475,10 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 opens: true,
                 urgent: false,
             }),
+            ("icons", _) => {
+                l.open_dress();
+                wait(l, 1.0);
+            }
             ("clock", _) => l.set_time("14:35", "Monday", "14 December"),
             ("lock", _) => l.lock_now(),
             ("recents", _) => l.open_recents(),

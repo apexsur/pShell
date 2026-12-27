@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The icons of installed apps and the device's logo; glyphs and plates come from pshell-kit.
+//! The icons of installed apps and the shell's logo; glyphs and plates come from pshell-kit.
 
 use crate::apps::App;
+use crate::draw::art::{self, Wear};
 use crate::draw::surface::Surface;
 use crate::draw::theme::Theme;
 use std::path::{Path, PathBuf};
@@ -24,58 +25,18 @@ const OWN: &[(&str, &str)] = own!(
     "settings"
 );
 
-/// The same apps as pictures: `own` gives each app a colour, the others keep to one.
-macro_rules! sets {
-    ($($set:literal),*) => { &[$(($set, sets!(@ $set, "calculator" "calendar" "clock" "files" "flick" "gallery"
-        "messages" "music" "notes" "phone" "settings" "terminal"))),*] };
-    (@ $set:literal, $($n:literal)*) => { &[$(($n, [
-        include_bytes!(concat!("../../data/icons/", $set, "/small/", $n, ".webp")),
-        include_bytes!(concat!("../../data/icons/", $set, "/", $n, ".webp")),
-    ])),*] };
-}
-/// Every picture is there twice: 96 pixels wide, which a slow device unpacks in a third of the time, and 256.
-type Set = [(&'static str, [&'static [u8]; 2])];
-const SETS: &[(&str, &Set)] = sets!("own", "steel", "amber", "blue", "red", "green");
-
-/// An app's picture from one of the sets, with the shape it was drawn in. Kept in the size it was asked for,
-/// because unpacking one takes far longer than drawing it, and a new theme asks for all of them again.
-fn from_set(set: &str, id: &str, px: i32) -> Option<Surface> {
-    use std::sync::Mutex;
-    type Made = (&'static str, &'static str, i32, Surface);
-    static MADE: Mutex<Vec<Made>> = Mutex::new(vec![]);
-    let id = if id == crate::apps::terminal::ID {
-        "terminal"
-    } else {
-        id
-    };
-    let (set, all) = SETS.iter().find(|s| s.0 == set)?;
-    let (id, art) = all.iter().find(|a| a.0 == id)?;
-    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = made.iter().find(|m| (m.0, m.1, m.2) == (*set, *id, px)) {
-        return Some(m.3.clone());
-    }
-    let i = image::load_from_memory_with_format(art[(px > 96) as usize], image::ImageFormat::WebP)
-        .ok()?
-        .into_rgba8();
-    let s = Surface::from_rgba(i.width() as i32, i.height() as i32, &i, false).resized(px, px);
-    // Home and the settings each have their size. Older ones, and other sets, are not worth the memory.
-    made.retain(|m| m.0 == *set);
-    if made.len() >= 2 * all.len() {
-        made.remove(0);
-    }
-    made.push((set, id, px, s.clone()));
-    Some(s)
-}
-
-/// The project's logo for a kind of device: phone, tablet, laptop or desktop.
-pub fn logo(form: &str, px: i32) -> Surface {
-    let text = match form {
-        "tablet" => include_str!("../../data/logos/tablet.svg"),
-        "laptop" => include_str!("../../data/logos/laptop.svg"),
-        "desktop" => include_str!("../../data/logos/desktop.svg"),
-        _ => include_str!("../../data/logos/phone.svg"),
-    };
-    svg(text.as_bytes(), px).unwrap_or_else(|| Surface::new(px, px))
+/// pShell's logo: a harpy eagle. Every kind of device has the same. The toolkit asks for it in the size of a sign
+/// on a bright tile; this one has a tile of its own, which covers that.
+pub fn logo(_form: &str, px: i32) -> Surface {
+    let px = px * 148 / 100;
+    let art = include_bytes!("../../data/logos/pshell.webp");
+    image::load_from_memory_with_format(art, image::ImageFormat::WebP).map_or_else(
+        |_| Surface::new(px, px),
+        |i| {
+            let i = i.into_rgba8();
+            Surface::from_rgba(i.width() as i32, i.height() as i32, &i, false).resized(px, px)
+        },
+    )
 }
 
 fn middle(on: &mut Surface, s: &Surface) {
@@ -169,7 +130,18 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         }
         out
     };
-    if let Some(s) = picked("file").and_then(|f| file(Path::new(f), px, crop)) {
+    let wear = Wear::of(cfg);
+    // A plate in one colour, and with glass in hardly any.
+    let plated = |own: u32, sign: u32| {
+        let (a, back, sign) = art::plate(wear, own, sign);
+        let mut s = plate(shape, px, back);
+        for p in s.px.iter_mut() {
+            *p = crate::draw::surface::scale(*p, (a * 256.0) as u32);
+        }
+        (s, sign)
+    };
+    if let Some(mut s) = picked("file").and_then(|f| file(Path::new(f), px, crop)) {
+        art::worn(&mut s, wear);
         return if crop { clipped(s) } else { s };
     }
     if cfg.on("themedIcons") {
@@ -186,7 +158,7 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         return s;
     }
     if pick.is_none()
-        && let Some(s) = from_set(cfg.str("iconSet"), &app.id, px)
+        && let Some(s) = art::draw(cfg.str("iconForm"), &app.id, wear, px)
     {
         // Already a squircle: only a rounder shape has something to cut off.
         return if crop && matches!(shape, "circle" | "cookie") {
@@ -196,34 +168,36 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         };
     }
     if pick.is_none()
-        && let Some(s) = OWN
+        && let Some(mut s) = OWN
             .iter()
             .find(|o| o.0 == app.id)
             .and_then(|o| svg(o.1.as_bytes(), px))
     {
+        art::worn(&mut s, wear);
         return if crop { clipped(s) } else { s };
     }
     let color = picked("color")
         .and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok())
         .or(app.color);
     if let Some(c) = color {
-        let mut s = plate(shape, px, c);
+        let (mut s, ink) = plated(c, 0xffffff);
         middle(
             &mut s,
-            &glyph(picked("glyph").unwrap_or(&app.glyph), px / 2, 0xffffff),
+            &glyph(picked("glyph").unwrap_or(&app.glyph), px / 2, ink),
         );
         return s;
     }
     let inner = if crop { px * 68 / 100 } else { px };
-    let own = themed(&app.icon, cfg.str("iconTheme"))
+    let mut own = themed(&app.icon, cfg.str("iconTheme"))
         .and_then(|p| file(&p, inner, false))
         .unwrap_or_else(|| glyph(&app.glyph, inner, th.primary));
+    art::worn(&mut own, wear);
     if !crop {
         let mut s = Surface::new(px, px);
         middle(&mut s, &own);
         return s;
     }
-    let mut s = plate(shape, px, 0xffffff);
+    let (mut s, _) = plated(0xffffff, 0);
     middle(&mut s, &own);
     s
 }
@@ -269,75 +243,61 @@ mod tests {
     }
 
     #[test]
-    fn every_set_has_every_app() {
-        for (set, _) in SETS {
-            let mut seen = vec![];
-            for id in OWN.iter().map(|o| o.0).chain([crate::apps::terminal::ID]) {
-                let large = from_set(set, id, 192)
-                    .unwrap_or_else(|| panic!("{set}: {id}"))
-                    .resized(48, 48);
-                let s = from_set(set, id, 48).unwrap_or_else(|| panic!("{set}: {id}, small"));
-                assert_eq!((s.w, s.h), (48, 48));
-                // Both sizes show the same app.
-                let far = |a: u32, b: u32| {
-                    [0, 8, 16, 24]
-                        .iter()
-                        .map(|c| (a >> c & 255).abs_diff(b >> c & 255))
-                        .sum::<u32>()
-                };
-                let apart = s.px.iter().zip(&large.px).map(|(a, b)| far(*a, *b));
-                assert!(
-                    apart.sum::<u32>() / (48 * 48) < 12,
-                    "{set}: {id} differs in small"
-                );
-                // A corner is clear and the middle is not.
-                assert_eq!(
-                    (s.at(0, 0) >> 24, s.at(24, 24) >> 24),
-                    (0, 255),
-                    "{set}: {id}"
-                );
-                assert!(!seen.contains(&s.px), "{set}: {id} looks like another app");
-                seen.push(s.px);
-            }
-        }
-        assert!(from_set("classic", "clock", 48).is_none());
-        assert!(from_set("own", "firefox", 48).is_none());
-    }
-
-    #[test]
-    fn apps_wear_the_chosen_set() {
+    fn apps_wear_what_was_chosen() {
         let mut c = crate::config::Config::load(Path::new("/nonexistent"));
         let th = Theme::new(c.seed(), false, "tonal");
-        let app = App {
+        let clock = App {
             id: "clock".into(),
             glyph: "schedule".into(),
             color: Some(0x3f51b5),
             ..Default::default()
         };
-        let own = face(&app, &c, &th, 96).px;
+        // One with only a symbol, and one with nothing at all.
+        let sign = App {
+            id: "x".into(),
+            ..clock.clone()
+        };
+        let bare = App {
+            color: None,
+            ..sign.clone()
+        };
         assert_eq!(
-            own,
-            from_set("own", "clock", 96).unwrap().px,
+            face(&clock, &c, &th, 96).px,
+            art::draw("carved", "clock", Wear::Own, 96).unwrap().px,
             "from the start"
         );
-        let mut looks = vec![own];
-        for set in ["steel", "classic"] {
-            c.all.insert("iconSet".into(), set.into());
-            looks.push(face(&app, &c, &th, 96).px);
+        let mut looks = vec![];
+        let mut look = |c: &crate::config::Config, apps: &[&App]| {
+            for app in apps {
+                let px = face(app, c, &th, 96).px;
+                assert!(!looks.contains(&px), "{} {}", looks.len(), app.id);
+                looks.push(px);
+            }
+        };
+        for form in ["carved", "glass", "line", "classic"] {
+            c.all.insert("iconForm".into(), form.into());
+            for wear in ["own", "clear", "tint"] {
+                c.all.insert("iconWear".into(), wear.into());
+                look(&c, &[&clock]);
+            }
+        }
+        for wear in ["own", "dark", "clear", "tint"] {
+            c.all.insert("iconWear".into(), wear.into());
+            look(&c, &[&sign]);
+            // A dark plate behind its picture, or a clear one, or one with the tint.
+            look(&c, &[&bare]);
         }
         // A circle cuts the corners off, and someone's own choice for an app comes first.
-        c.all.insert("iconSet".into(), "own".into());
+        c.all.insert("iconForm".into(), "carved".into());
+        c.all.insert("iconWear".into(), "own".into());
         c.all.insert("iconShape".into(), "circle".into());
-        looks.push(face(&app, &c, &th, 96).px);
+        look(&c, &[&clock]);
         c.all.insert(
             "icons".into(),
             serde_json::json!({"clock": {"color": "#ff0000"}}),
         );
-        looks.push(face(&app, &c, &th, 96).px);
+        look(&c, &[&clock]);
         c.all.insert("themedIcons".into(), true.into());
-        looks.push(face(&app, &c, &th, 96).px);
-        for (i, l) in looks.iter().enumerate() {
-            assert!(!looks[..i].contains(l), "{i}");
-        }
+        look(&c, &[&clock]);
     }
 }

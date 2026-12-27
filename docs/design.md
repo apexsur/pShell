@@ -30,6 +30,16 @@ its lower 66 dp are drawn for each frame, from the layers below. The PIN pad and
 layer, line by line from two pictures. `glass_speed`, an ignored test, says what a frame of each costs. Without
 NEON, or with **Glass** off, the lock screen only slides.
 
+## Icons
+
+Our own icons are files without colours: `tools/render` traces the light on them once and keeps apart which part
+of the icon each point belongs to. `src/draw/art.rs` puts colours on, which takes well under a millisecond, so a
+tint can follow a finger. The panel (`src/launcher/dress.rs`) draws the home screen again at most eight times a
+second while a slider is held.
+
+`tools/render/icons.sh` and `tools/render/walls.sh` make the pictures again, on a Mac. They need only Xcode's
+command line tools and ImageMagick.
+
 ## Parts
 
 | Source directory | Responsibility |
@@ -85,5 +95,5 @@ in an unlocked session outside setup.
 
     pshell --size 1440x3040 --app-picture files out.png --hand "tap 300,900; wait 1"
 
-`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `recents`, `lock`, `button`, `ring`,
+`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `recents`, `lock`, `button`, `ring`,
 `sms`, `note`, `music`, `wait`.

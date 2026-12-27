@@ -24,6 +24,7 @@ mod calculator;
 mod charge;
 pub mod cutout;
 mod desktop;
+mod dress;
 mod editor;
 mod glass;
 mod host;
@@ -195,6 +196,7 @@ enum Mode {
 #[derive(Clone, Debug, PartialEq)]
 enum Do {
     Settings(&'static str),
+    Dress,
     AllApps,
     Recent,
     WidgetPicker,
@@ -215,6 +217,7 @@ enum Over {
     Menu(Vec<(Rect, Do)>),
     Folder(String, Vec<(Rect, String)>),
     Icon,
+    Dress,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -322,6 +325,7 @@ pub struct Launcher {
     flat_left: u8,
     caught: bool, // a finger went down on a page that was still moving
     over: Over,
+    dress: dress::Dress,
     over_at: Rect,
     over_from: (f32, f32),
     zoom: Spring,
@@ -384,6 +388,21 @@ pub fn wallpaper_folders() -> Vec<std::path::PathBuf> {
         .chain(["/usr/share/pshell/wallpapers".into()])
         .collect()
 }
+/// A wallpaper by its name. Our own are there twice, for screens that are taller and for those that are wider.
+fn wallpaper_file(d: &std::path::Path, name: &str, tall: bool) -> Option<std::path::PathBuf> {
+    let way = if tall { "tall" } else { "wide" };
+    [format!("{name}.jpg"), format!("{name}-{way}.jpg")]
+        .into_iter()
+        .map(|f| d.join(f))
+        .find(|f| f.is_file())
+}
+/// Ours first, and only the tall one of two.
+fn each_once(mut all: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let ends = |p: &std::path::PathBuf, with: &str| p.to_string_lossy().ends_with(with);
+    all.retain(|p| !ends(p, "-wide.jpg"));
+    all.sort_by_key(|p| !ends(p, "-tall.jpg"));
+    all
+}
 /// Those, and pictures of the user's own.
 pub fn wallpapers() -> Vec<std::path::PathBuf> {
     use crate::native::storage::{Kind, kind, xdg};
@@ -398,7 +417,7 @@ pub fn wallpapers() -> Vec<std::path::PathBuf> {
         l.sort();
         l
     };
-    let mut all: Vec<_> = wallpaper_folders().into_iter().flat_map(list).collect();
+    let mut all: Vec<_> = each_once(wallpaper_folders().into_iter().flat_map(list).collect());
     let mine = xdg("XDG_PICTURES_DIR", "Pictures");
     all.extend(
         list(mine.join("Wallpapers"))
@@ -444,6 +463,19 @@ fn clock_face(now: &str) -> String {
     t.splitn(3, ':').take(2).collect::<Vec<_>>().join(":")
 }
 
+const DARK_INK: u32 = 0xff1c_1b1f;
+/// Whether white text would be lost on this part of a picture.
+fn bright(s: &Surface, r: Rect) -> bool {
+    const N: i32 = 24;
+    let mut sum = 0.0;
+    for i in 0..N * N {
+        let (x, y) = (i % N * 2 + 1, i / N * 2 + 1);
+        let p = s.at(r.x + x * r.w / (2 * N), r.y + y * r.h / (2 * N));
+        let part = |c: u32| ((p >> c & 255) as f32 / 255.0).powf(2.2);
+        sum += 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0);
+    }
+    sum / (N * N) as f32 > 0.42
+}
 /// The metal the tall numerals are of, and how dark their shadow is. On a picture they are always bright.
 fn metal_ink(t: &Theme, picture: bool) -> ([u32; 3], f32) {
     if picture {
@@ -508,6 +540,7 @@ impl Launcher {
             flat_left: 0,
             caught: false,
             over: Over::None,
+            dress: Default::default(),
             over_at: Rect::default(),
             over_from: (0.0, 0.0),
             zoom: Spring::new(1.0, 24.0, 0.004).bouncy(0.76),
@@ -822,8 +855,7 @@ impl Launcher {
         let file = if let Some(n) = name.strip_prefix("picture:") {
             wallpaper_folders()
                 .into_iter()
-                .map(|d| d.join(format!("{n}.jpg")))
-                .find(|f| f.is_file())
+                .find_map(|d| wallpaper_file(&d, n, h > w))
         } else {
             name.strip_prefix("file://")
                 .map(|f| f.replace("%20", " ").into())
@@ -877,11 +909,25 @@ impl Launcher {
         s
     }
 
+    /// The steel of large digits on the wallpaper.
+    fn wall_metal(&self) -> ([u32; 3], f32) {
+        let (ink, shade) = self.ink();
+        if ink == DARK_INK && self.theme.dark {
+            // The theme's own would be light.
+            return ([0x3a434c, 0x242b32, 0x12161a], 0.16);
+        }
+        metal_ink(&self.theme, shade)
+    }
+
     /// Text on the wallpaper, and whether it needs a shadow.
     fn ink(&self) -> (u32, bool) {
         let picture = self.cfg.str("wallpaper").contains(':');
+        // The lowest part doesn't count: there is only the dock.
+        let most = Rect::new(0, 0, self.wall.w, self.wall.h * 3 / 4);
         match self.cfg.str("wallpaperInk") {
-            "dark" if picture => (0xff1c_1b1f, false),
+            "dark" if picture => (DARK_INK, false),
+            "light" if picture => (0xffff_ffff, true),
+            _ if picture && bright(&self.wall, most) => (DARK_INK, false),
             _ if picture => (0xffff_ffff, true),
             _ => (0xff00_0000 | self.theme.text, false),
         }
@@ -955,8 +1001,17 @@ impl Launcher {
             (12.0 * self.k, top + icon + self.px(19.0))
         };
         let name = self.label(id);
+        let x = cx - icon / 2;
+        let glass = match on {
+            Id::Pages => self.icon_glass(&f, (x.rem_euclid(self.w), top + self.d.pages.y), false),
+            Id::Base => self.icon_glass(&f, (x, top), top >= self.d.dock.y),
+            _ => None,
+        };
         let s = &mut self.layers[on as usize].s;
-        s.draw(&f, f.bounds(), cx - icon / 2, top, 1.0);
+        if let Some(g) = glass {
+            s.draw(&g, g.bounds(), x, top, 1.0);
+        }
+        s.draw(&f, f.bounds(), x, top, 1.0);
         if let Some((c, shade)) = ink {
             let l = self.text.line(&name, size, Weight::Medium, (w - 8) as f32);
             self.text
@@ -1256,7 +1311,7 @@ impl Launcher {
             } as f32;
             let y = self.d.status as f32 + if big { 34.0 } else { 20.0 } * self.k;
             let time = clock_face(&self.now);
-            let (c, drop) = metal_ink(&self.theme, shade);
+            let (c, drop) = self.wall_metal();
             let max = self.w as f32 - x - 24.0 * self.k;
             let s = &mut self.layers[0].s;
             steel::digits(s, &time, (x, y), wide, high, c, drop);
@@ -1270,6 +1325,8 @@ impl Launcher {
                 .line(&self.date.1, 15.5 * more, Weight::Medium, room);
             let dim = if shade {
                 ink
+            } else if ink == DARK_INK {
+                0xff3d_444b
             } else {
                 0xff00_0000 | self.theme.text_dim
             };
@@ -1985,9 +2042,12 @@ impl Launcher {
 
     fn close_over(&mut self) {
         self.landed();
+        if self.over == Over::Dress {
+            self.dress_done();
+        }
         if matches!(
             std::mem::replace(&mut self.over, Over::None),
-            Over::Menu(_) | Over::Folder(..)
+            Over::Menu(_) | Over::Folder(..) | Over::Dress
         ) {
             // Back into what it came from.
             self.zoom = Spring::new(self.zoom.x.min(1.0), 26.0, 0.004);
@@ -2003,6 +2063,7 @@ impl Launcher {
         match what {
             // Which page it should open on isn't passed on yet: the app can't be told.
             Do::Settings(page) => self.settings_shortcut(page),
+            Do::Dress => self.open_dress(),
             Do::AllApps => self.sheet.go(self.h as f32, 0.0),
             Do::Recent => self.open_recents(),
             Do::WidgetPicker => self.widget_picker(),
@@ -2435,6 +2496,9 @@ impl Launcher {
         if self.widgets.edit.is_some() {
             return self.touch_widget_edit(what, x, y);
         }
+        if self.over == Over::Dress {
+            return self.dress_touch(what, x, y);
+        }
         if what == Touch::Move
             && self.grip == Grip::Held
             && let Hit::Widget(index) = self.hit
@@ -2777,6 +2841,7 @@ impl Launcher {
                 self.menu(
                     vec![
                         ("Wallpaper and style", "palette", Do::Settings("Colour")),
+                        ("Icons", "star", Do::Dress),
                         ("Home settings", "settings", Do::Settings("Home")),
                         ("Widgets", "grid_view", Do::WidgetPicker),
                         ("All apps", "apps", Do::AllApps),
@@ -2942,6 +3007,7 @@ impl Launcher {
             | self.recents_tick(dt)
             | self.level_tick()
             | self.nav_tick()
+            | self.dress_tick()
             | others;
         let above = self.above_home();
         let flat = above && !self.page.moving() && self.grip != Grip::Pages && !self.opened();
@@ -3360,8 +3426,9 @@ impl Launcher {
                 at(o.x, o.w, self.over_from.0),
                 at(o.y, o.h, self.over_from.1),
             );
-            let to = if z == 1.0 {
-                o
+            // Less than a pixel wider or narrower counts as there: a tall one would still be a pixel too high.
+            let to = if w0 as i32 == o.w {
+                Rect::new(x as i32, y as i32, o.w, o.h)
             } else {
                 Rect::new(x as i32, y as i32, w0 as i32, h0 as i32)
             };

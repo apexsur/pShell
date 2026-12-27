@@ -12,7 +12,7 @@ const WIFI: usize = 2;
 const STEPS: [(&str, &str, &str, &str); 7] = [
     (
         "",
-        "blades",
+        "logo",
         "Welcome",
         "Let's set up your device. It takes about a minute.",
     ),

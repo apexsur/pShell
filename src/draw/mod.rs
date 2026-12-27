@@ -2,6 +2,7 @@
 //! Pixels, text, icons, colours and movement: pshell-kit's, and the icons of apps, which are the
 //! shell's own.
 
+pub mod art;
 pub mod icons;
 pub mod marks;
 pub mod signs;

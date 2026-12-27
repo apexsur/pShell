@@ -3349,3 +3349,141 @@ fn glass_speed() {
         }
     }
 }
+
+#[test]
+fn the_icon_panel_dresses_the_home_screen() {
+    for blur in [false, true] {
+        let mut a = launcher(390, 844, 0, &[("blur", blur.into())]);
+        a.wait(0.2);
+        let plain = picture(&mut a);
+        a.down(200.0, 300.0);
+        a.wait(0.6);
+        a.up(200.0, 300.0);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu")
+        };
+        let (r, _) = rows.iter().find(|r| r.1 == Do::Dress).unwrap();
+        let (x, y) = r.middle();
+        let at = a.l.over_at;
+        a.tap(x + at.x as f32, y + at.y as f32);
+        a.wait(0.8);
+        assert!(a.l.over == Over::Dress);
+        let open = picture(&mut a);
+        let icon = Rect::new(0, 0, 390, a.l.over_at.y - 8);
+        let above = |s: &Surface| s.px[..(icon.w * icon.h) as usize].to_vec();
+        // On one layer or on two, what is blended may differ by a hair.
+        let same = |a: &[u32], b: &[u32]| {
+            let far = |a: u32, b: u32, c: u32| (a >> c & 255).abs_diff(b >> c & 255);
+            a.iter()
+                .zip(b)
+                .all(|(a, b)| [0, 8, 16].iter().all(|c| far(*a, *b, *c) <= 3))
+        };
+        assert!(same(&above(&open), &above(&plain)), "it only opens");
+
+        // Every style and every wear shows on the icons above.
+        let mut seen = vec![above(&open)];
+        let at = a.l.over_at;
+        let (w, left) = ((at.w - 64) as f32, (at.x + 32) as f32);
+        let spot = |i: f32, n: f32| left + w * (i + 0.5) / n;
+        let forms = at.y as f32 + 95.0;
+        let wears = at.y as f32 + 166.0;
+        for i in 1..5 {
+            a.tap(spot(i as f32, 5.0), forms);
+            a.wait(0.3);
+            assert!(!seen.contains(&above(&picture(&mut a))), "style {i}");
+            seen.push(above(&picture(&mut a)));
+        }
+        assert!(a.l.cfg.on("themedIcons"));
+        // Material icons have one look only.
+        a.tap(spot(2.0, 4.0), wears);
+        assert_eq!(a.l.cfg.str("iconWear"), "own");
+        a.tap(spot(0.0, 5.0), forms);
+        for (i, wear) in [(1, "dark"), (2, "clear"), (3, "tint")] {
+            a.tap(spot(i as f32, 4.0), wears);
+            a.wait(0.3);
+            assert_eq!(a.l.cfg.str("iconWear"), wear);
+            assert!(!seen.contains(&above(&picture(&mut a))), "{wear}");
+            seen.push(above(&picture(&mut a)));
+        }
+
+        // A slider follows the finger, also off its bar, and what it says is what one sees.
+        let hue = at.y as f32 + 212.0;
+        a.down(left + 20.0, hue);
+        a.to((left + 20.0, hue), (left + w * 0.6, hue - 200.0), 0.4);
+        a.up(left + w * 0.6, hue - 200.0);
+        let v = a.l.cfg.int("iconHue", 0, 400);
+        assert!((220..260).contains(&v), "{v}");
+        a.wait(0.3);
+        assert!(!seen.contains(&above(&picture(&mut a))));
+        let there = a.l.redraws;
+        a.wait(0.5);
+        assert_eq!(a.l.redraws, there, "it rests");
+
+        // Beside it, it closes, and only then is it saved, once.
+        a.l.actions.clear();
+        a.tap(200.0, 200.0);
+        a.wait(0.8);
+        assert!(a.l.over == Over::None && !a.l.opened());
+        let saved = |a: &Action| matches!(a, Action::Save(k) if k.contains(&"iconHue"));
+        assert_eq!(a.l.actions.iter().filter(|a| saved(a)).count(), 1);
+        let now = above(&picture(&mut a));
+        a.l.reload();
+        a.wait(0.2);
+        assert!(same(&now, &above(&picture(&mut a))), "as after a new start");
+    }
+}
+
+#[test]
+fn a_wallpaper_for_each_way_round() {
+    let dir = crate::native::storage::home().join("walls");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["alps", "sol-tall", "sol-wide"] {
+        std::fs::write(dir.join(format!("{f}.jpg")), "").unwrap();
+    }
+    let of = |name: &str, tall| {
+        wallpaper_file(&dir, name, tall)
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+    };
+    assert_eq!(of("sol", true).unwrap(), "sol-tall.jpg");
+    assert_eq!(of("sol", false).unwrap(), "sol-wide.jpg");
+    assert_eq!(of("alps", false).unwrap(), "alps.jpg");
+    assert_eq!(of("none", true), None);
+    let all = ["alps", "sol-tall", "sol-wide"].map(|f| dir.join(format!("{f}.jpg")));
+    assert_eq!(each_once(all.to_vec()), [all[1].clone(), all[0].clone()]);
+}
+
+#[test]
+fn text_can_be_read_on_any_wallpaper() {
+    let dir = crate::native::storage::home().join("inks");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, c, dark) in [
+        ("snow", 0xffe6_ebf0, true),
+        ("sand", 0xffdc_c8ae, true),
+        ("sea", 0xff2a_78b8, false),
+        ("night", 0xff10_1418, false),
+    ] {
+        let mut s = Surface::new(64, 64);
+        s.clear(s.bounds(), c);
+        let file = dir.join(format!("{name}.png"));
+        s.save(&file.to_string_lossy()).unwrap();
+        let wall = format!("file://{}", file.to_string_lossy().replace(' ', "%20"));
+        for theme in [true, false] {
+            let a = launcher(
+                390,
+                844,
+                0,
+                &[("wallpaper", wall.clone().into()), ("dark", theme.into())],
+            );
+            assert_eq!(a.l.ink().0 == DARK_INK, dark, "{name}");
+            // The clock is steel of the same kind.
+            let steel = a.l.wall_metal().0[1] & 255;
+            assert_eq!(steel < 128, dark, "{name}: {steel}");
+            // Whoever chose has the last word.
+            let set = [
+                ("wallpaper", wall.clone().into()),
+                ("wallpaperInk", "light".into()),
+            ];
+            assert_ne!(launcher(390, 844, 0, &set).l.ink().0, DARK_INK);
+        }
+    }
+}

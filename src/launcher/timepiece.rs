@@ -293,7 +293,9 @@ impl Launcher {
                 s.draw(&watch.face, watch.face.bounds(), (self.w - d) / 2, r.y, 1.);
                 let n = chrono::Local::now();
                 let (hour, minute) = if std::env::var_os("PSHELL_STILL").is_some() {
-                    (12, 0)
+                    // In a picture, the time that the rest of it shows.
+                    let (h, m) = self.now.split_once(':').unwrap_or(("12", "0"));
+                    (h.parse().unwrap_or(12), m.parse().unwrap_or(0))
                 } else {
                     (n.hour(), n.minute())
                 };

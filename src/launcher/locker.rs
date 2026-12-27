@@ -384,11 +384,11 @@ impl Launcher {
             } else {
                 foot - list as i32 * (card + gap) - if list > 0 { px(6.0) } else { 0 }
             };
-            let ink = metal_ink(&self.theme, shade);
+            let ink = self.wall_metal();
             glass::Clock::new(&time, d, ink, (w, h), before.then_some(ridge), floor, k)
         });
         let s = self.lock_back(asking, ridge, shade);
-        let (ink, shade) = if asking || !shade {
+        let (ink, shade) = if asking {
             (0xff00_0000 | self.theme.text, false)
         } else {
             self.ink()
@@ -507,6 +507,14 @@ impl Launcher {
             );
             self.draw_corners(&mut s);
             let y = (h - px(34.0)) as f32;
+            // A picture may be bright above and dark down here.
+            let (ink, shade) = if ink == super::DARK_INK
+                && !bright(&s, Rect::new(w / 4, h - px(56.0), w / 2, px(32.0)))
+            {
+                (0xffff_ffff, true)
+            } else {
+                (ink, shade)
+            };
             let g = icons::glyph("lock", px(16.0), ink & 0xff_ffff);
             let x = (w as f32 - l.width) / 2.0;
             self.text.draw_shaded(&mut s, &l, x, y, ink, shade);

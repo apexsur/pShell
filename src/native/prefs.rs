@@ -421,18 +421,27 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "One style in your colours. Off shows the icons apps come with.",
                 ),
                 Pick(
-                    "iconSet",
-                    "Colour of our apps",
+                    "iconForm",
+                    "Style of our apps",
                     &[
-                        ("own", "One each"),
-                        ("steel", "Steel"),
-                        ("amber", "Amber"),
-                        ("blue", "Blue"),
-                        ("red", "Red"),
-                        ("green", "Green"),
+                        ("carved", "Carved"),
+                        ("glass", "Glass"),
+                        ("line", "Line"),
                         ("classic", "Classic"),
                     ],
                 ),
+                Pick(
+                    "iconWear",
+                    "Colours",
+                    &[
+                        ("own", "Original"),
+                        ("dark", "Dark"),
+                        ("clear", "Clear"),
+                        ("tint", "Tinted"),
+                    ],
+                ),
+                Range("iconHue", "Tint", 0.0, 390.0, 5.0, Plain),
+                Range("iconDeep", "Depth of the tint", 0.0, 100.0, 5.0, Plain),
                 Pick(
                     "iconShape",
                     "Shape",
@@ -1052,7 +1061,8 @@ impl Prefs {
                     (_, _, Kind::Open) => "Open: others can read what is sent",
                     _ => "",
                 };
-                let bars = ["▂", "▂▄", "▂▄▆", "▂▄▆█"][n.bars() as usize - 1];
+                // In words: not every font has signs for it.
+                let bars = ["Weak", "Fair", "Good", "Strong"][n.bars() as usize - 1];
                 let end = if n.known {
                     End::Buttons(vec![("delete", (FORGET, i as i64))])
                 } else {
@@ -1479,7 +1489,10 @@ fn paper(p: &std::path::Path) -> String {
     {
         format!(
             "picture:{}",
-            p.file_stem().unwrap_or_default().to_string_lossy()
+            p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim_end_matches("-tall")
         )
     } else {
         format!("file://{}", p.to_string_lossy().replace(' ', "%20"))
