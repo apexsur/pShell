@@ -104,7 +104,7 @@ pub fn cache() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")))
         .unwrap_or_else(|| "/tmp".into());
-    base.join("pshellmaterial/music")
+    crate::native::storage::own(base).join("music")
 }
 
 fn set(s: &Mutex<State>, f: impl FnOnce(&mut State)) {

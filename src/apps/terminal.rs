@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Terminal app's engine, Poopterm: installing and updating it without root.
+//! The Terminal app's engine, Arara, which was Poopterm before: installing and updating it without root.
 //!
 //! Every version gets its own folder and `current` points at one of them. So an update only takes effect once
 //! the new build has started, and can be undone. Downloads go through `curl`, which every distribution has.
@@ -9,7 +9,23 @@ use crate::services::about::run;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const REPO: &str = "poopware-laboratories/poopterm";
+const REPO: &str = "apexsur/arara";
+/// What its desktop entry is called, and the app on the home screen.
+pub const ID: &str = "arara";
+/// The program and that name: now, and before.
+const NAMES: [(&str, &str); 2] = [("ara", ID), ("poopterm", "poopterm")];
+
+/// The name an app has now.
+pub fn now(id: String) -> String {
+    if id == NAMES[1].1 { ID.into() } else { id }
+}
+/// The program in a folder, and what its files are called.
+fn program(usr: &Path) -> Option<(PathBuf, &'static str)> {
+    NAMES
+        .iter()
+        .map(|n| (usr.join("bin").join(n.0), n.1))
+        .find(|p| p.0.exists())
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct State {
@@ -21,7 +37,16 @@ pub struct State {
 }
 
 fn root() -> PathBuf {
-    storage::xdg("XDG_DATA_HOME", ".local/share").join("pshellmaterial/poopterm")
+    let ours = storage::own(storage::xdg("XDG_DATA_HOME", ".local/share"));
+    let (new, old) = (ours.join(ID), ours.join("poopterm"));
+    if !new.exists() && old.is_dir() {
+        // The link is for the desktop entry, which names the old place until the next version comes.
+        if std::fs::rename(&old, &new).is_err() {
+            return old;
+        }
+        let _ = std::os::unix::fs::symlink(ID, &old);
+    }
+    new
 }
 fn parts(v: &str) -> Vec<u32> {
     v.trim_start_matches('v')
@@ -47,7 +72,7 @@ fn versions() -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().join("bin/poopterm").exists())
+        .filter(|e| program(&e.path()).is_some())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| is_version(n))
         .collect();
@@ -56,7 +81,7 @@ fn versions() -> Vec<String> {
 }
 
 pub fn state() -> State {
-    if root().join("current/bin/poopterm").exists() {
+    if program(&root().join("current")).is_some() {
         let now = std::fs::read_link(root().join("current"))
             .map(|l| l.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -72,14 +97,18 @@ pub fn state() -> State {
         };
     }
     State {
-        version: version(Path::new("poopterm")),
+        version: NAMES
+            .iter()
+            .map(|n| version(Path::new(n.0)))
+            .find(|v| !v.is_empty())
+            .unwrap_or_default(),
         ..State::default()
     }
 }
 
 impl State {
     pub fn view(&self, body: &mut Vec<Item>, kind: u16, busy: bool) {
-        body.push(Item::Head("Poopterm".into()));
+        body.push(Item::Head("Arara".into()));
         let sub = match (self.version.as_str(), self.ours) {
             ("", _) => "Not installed".to_owned(),
             (v, true) => format!("Version {v}"),
@@ -147,8 +176,8 @@ fn musl() -> bool {
 pub fn install() -> Result<(), String> {
     if musl() {
         return Err(
-            "Poopterm's downloads are for systems with glibc, and this one has musl (Alpine, postmarketOS). \
-             Install the package from the pShellMaterial release instead: sudo apk add --allow-untrusted ./poopterm-*.apk"
+            "Arara's downloads are for systems with glibc, and this one has musl (Alpine, postmarketOS). \
+             Install the package from the pShell release instead: sudo apk add --allow-untrusted ./arara-*.apk"
                 .into(),
         );
     }
@@ -186,7 +215,7 @@ pub fn install() -> Result<(), String> {
         }
     }
     let (new, asset) = found.ok_or(format!(
-        "Poopterm has no release for this processor ({arch}) yet. A package from your system works too"
+        "Arara has no release for this processor ({arch}) yet. A package from your system works too"
     ))?;
     let new = new.as_str();
     let now = state();
@@ -206,13 +235,13 @@ pub fn install() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let done = (|| {
-        let deb = tmp.join("poopterm.deb").to_string_lossy().into_owned();
+        let deb = tmp.join("arara.deb").to_string_lossy().into_owned();
         curl(&["-o", &deb, url])?;
         if run(&["sha256sum", &deb]).split_whitespace().next() != Some(want) {
             return Err("The download does not match its checksum".into());
         }
         unpack(Path::new(&deb), &tmp.join("deb"))?;
-        let got = version(&tmp.join("deb/usr/bin/poopterm"));
+        let got = program(&tmp.join("deb/usr")).map_or_else(String::new, |p| version(&p.0));
         if got != new {
             return Err(format!(
                 "The new version did not start: it said {}",
@@ -292,30 +321,34 @@ fn switch(v: &str) -> std::io::Result<()> {
         }
     }
     let here = root.join("current");
-    let text = std::fs::read_to_string(here.join("share/applications/poopterm.desktop"))?;
+    let (bin, name) = program(&here).ok_or(std::io::ErrorKind::NotFound)?;
+    let text = std::fs::read_to_string(here.join(format!("share/applications/{name}.desktop")))?;
     let line = |l: &str| match l.split_once('=') {
         Some((k @ ("Exec" | "TryExec"), c)) => {
             let rest = c
                 .split_once(' ')
                 .map(|r| format!(" {}", r.1))
                 .unwrap_or_default();
-            format!("{k}={}{rest}", here.join("bin/poopterm").display())
+            format!("{k}={}{rest}", bin.display())
         }
         Some(("Icon", _)) => format!(
             "Icon={}",
-            here.join("share/icons/hicolor/512x512/apps/poopterm.png")
+            here.join(format!("share/icons/hicolor/512x512/apps/{name}.png"))
                 .display()
         ),
         _ => l.to_owned(),
     };
-    let to = storage::xdg("XDG_DATA_HOME", ".local/share").join("applications/poopterm.desktop");
+    // One entry, by the name it has now, whichever version it starts.
+    let entries = storage::xdg("XDG_DATA_HOME", ".local/share").join("applications");
+    let _ = std::fs::remove_file(entries.join("poopterm.desktop"));
+    let to = entries.join(format!("{ID}.desktop"));
     crate::native::write(
         &to,
         (text.lines().map(line).collect::<Vec<_>>().join("\n") + "\n").as_bytes(),
     )
 }
 
-/// The settings the Terminal app runs with. The user's own Poopterm settings are left alone.
+/// The settings the Terminal app runs with. The user's own Arara settings are left alone.
 pub fn config(state: &Path) -> PathBuf {
     state.join("terminal.toml")
 }
@@ -428,7 +461,7 @@ fn packages_open_without_dpkg() {
     let dir = std::env::temp_dir().join(format!("pshell-deb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("tree/usr/bin")).unwrap();
-    std::fs::write(dir.join("tree/usr/bin/poopterm"), "hi").unwrap();
+    std::fs::write(dir.join("tree/usr/bin/ara"), "hi").unwrap();
     let tar = dir.join("data.tar");
     assert!(
         Command::new("tar")
@@ -466,8 +499,24 @@ fn packages_open_without_dpkg() {
     std::fs::write(dir.join("p.deb"), deb).unwrap();
     unpack(&dir.join("p.deb"), &dir.join("out")).unwrap();
     assert_eq!(
-        std::fs::read_to_string(dir.join("out/usr/bin/poopterm")).unwrap(),
+        std::fs::read_to_string(dir.join("out/usr/bin/ara")).unwrap(),
         "hi"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(test)]
+#[test]
+fn both_names_of_the_program_are_known() {
+    let dir = std::env::temp_dir().join(format!("pshell-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    assert!(program(&dir).is_none());
+    std::fs::write(dir.join("bin/poopterm"), "").unwrap();
+    assert_eq!(program(&dir).unwrap().1, "poopterm");
+    std::fs::write(dir.join("bin/ara"), "").unwrap();
+    assert_eq!(program(&dir).unwrap().1, "arara");
+    assert_eq!(now("poopterm".into()), ID);
+    assert_eq!(now("files".into()), "files");
+    std::fs::remove_dir_all(dir).unwrap();
 }

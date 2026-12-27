@@ -47,9 +47,9 @@ impl Launcher {
     pub fn theme(&self) -> &Theme {
         &self.theme
     }
-    /// The strip with the pill, where a swipe up goes home.
+    /// The strip at the bottom: with the pill, where a swipe up goes home, with buttons, or without height.
     pub(super) fn nav(&self) -> i32 {
-        self.px(24.0)
+        self.px(nav::strip(&self.cfg))
     }
 
     /// Where apps are, which is less while the keyboard is up.
@@ -113,6 +113,10 @@ impl Launcher {
             (id, what)
         };
         let native = self.w >= self.px(280.) && self.h >= self.px(310.);
+        let was = self.front().unwrap_or_default().to_owned();
+        if self.settled() && was.trim_start_matches('@') != id {
+            self.keep_page();
+        }
         self.open_window(
             id,
             from,
@@ -121,6 +125,8 @@ impl Launcher {
         if native && self.window.is_some() && !self.native_front() {
             self.own_window(id, what);
         }
+        let back = self.moves.leaving || was == "@prefs" && self.front() == Some(settings::PANEL);
+        self.turn_page(back);
     }
 
     /// Turns a window that was just opened into one of our own apps, if there is one for it.
@@ -156,6 +162,7 @@ impl Launcher {
         let Some(mut a) = self.app(id).cloned().or_else(made) else {
             return;
         };
+        self.edit_gone();
         self.hide_keys(true);
         if self.settled() {
             self.remember();
@@ -252,13 +259,12 @@ impl Launcher {
         if !lang.is_empty() {
             out.push(("LANG", lang.to_owned()));
         }
-        if id == "poopterm" {
-            out.push((
-                "POOPTERM_CONFIG",
-                crate::apps::terminal::config(self.cfg.dir())
-                    .to_string_lossy()
-                    .into_owned(),
-            ));
+        if id == crate::apps::terminal::ID {
+            let file = crate::apps::terminal::config(self.cfg.dir());
+            // The second is for versions from when it was Poopterm.
+            for name in ["ARARA_CONFIG", "POOPTERM_CONFIG"] {
+                out.push((name, file.to_string_lossy().into_owned()));
+            }
         }
         out
     }
@@ -266,7 +272,6 @@ impl Launcher {
     /// What is shown while an app starts: its icon on its background.
     fn splash(&mut self, id: &str, card: Option<Surface>) {
         let (w, h) = (self.w, self.h);
-        let back = 0xff00_0000 | self.theme.surface;
         if (
             self.layers[Id::App as usize].s.w,
             self.layers[Id::App as usize].s.h,
@@ -275,6 +280,7 @@ impl Launcher {
             self.layers[Id::App as usize].s = Surface::new(w, h);
         }
         if let Some(c) = card {
+            self.head_fade = 0;
             let s = &mut self.layers[Id::App as usize].s;
             s.stretch(&c, c.bounds(), Rect::new(0, 0, w, h));
             self.draw_frame();
@@ -283,7 +289,8 @@ impl Launcher {
         let f = self.face(id);
         let big = f.resized(f.w * 3 / 2, f.h * 3 / 2);
         let s = &mut self.layers[Id::App as usize].s;
-        s.clear(Rect::new(0, 0, w, h), back);
+        self.head_fade = h / 2;
+        steel::page(s, Rect::new(0, 0, w, h), h / 2, &self.theme);
         s.draw(&big, big.bounds(), (w - big.w) / 2, (h - big.h) / 2, 1.0);
         self.draw_frame();
         self.drew(Id::App, Rect::new(0, 0, w, h));
@@ -304,14 +311,23 @@ impl Launcher {
             return;
         }
         let (w, h, nav, st) = (self.w, self.h, self.nav(), self.d.status);
-        let (back, ink) = (
-            0xff00_0000 | self.theme.surface,
-            0xff00_0000 | self.theme.text,
-        );
+        let (back, ink) = if self.head_fade < 0 {
+            (0xff00_0000, 0xffff_ffff)
+        } else {
+            (
+                0xff00_0000 | self.theme.surface,
+                0xff00_0000 | self.theme.text,
+            )
+        };
         let g = icons::glyph("keyboard", self.px(18.0), self.theme.text_dim);
         let native = self.native_front();
         let s = &mut self.layers[Id::App as usize].s;
-        s.clear(Rect::new(0, 0, w, st), back);
+        let strip = Rect::new(0, 0, w, st);
+        if self.head_fade > 0 {
+            steel::page(s, strip, self.head_fade, &self.theme);
+        } else {
+            s.clear(strip, back);
+        }
         s.clear(Rect::new(0, h - nav, w, nav), back);
         if !native {
             s.draw(
@@ -322,8 +338,13 @@ impl Launcher {
                 0.8,
             );
         }
-        self.draw_pill(Id::App, h - nav, ink);
+        self.draw_strip(Id::App, h - nav, ink);
         self.status_on(Id::App, 0, ink, false);
+        if native && self.host_asks() {
+            let s = &mut self.layers[Id::App as usize].s;
+            s.fill(strip, host::VEIL);
+            s.fill(Rect::new(0, h - nav, w, nav), host::VEIL);
+        }
         self.drew(Id::App, Rect::new(0, 0, w, st));
         self.drew(Id::App, Rect::new(0, h - nav, w, nav));
     }
@@ -353,6 +374,11 @@ impl Launcher {
     pub fn window_ready(&mut self, id: &str) {
         if let Some(w) = self.window.as_mut().filter(|w| w.id == id) {
             w.ready = true;
+        }
+        if self.head_fade > 0 && !self.native_front() && self.front() == Some(id) {
+            // Its own picture is there now, and starts plain.
+            self.head_fade = 0;
+            self.draw_frame();
         }
     }
     /// The app ended by itself.
@@ -465,6 +491,11 @@ impl Launcher {
     pub(super) fn window_touch(&mut self, what: Touch, x: f32, y: f32, t: f64) {
         let (h, nav, edge) = (self.h as f32, self.nav() as f32, self.edge_width());
         let (w, slop) = (self.w as f32, 10.0 * self.k);
+        let (swipes, pulls) = (self.swipes(), self.pulls_keys(y));
+        if what == Touch::Down {
+            self.page_there();
+            self.dialog_there();
+        }
         if what == Touch::Down && y >= h - nav - 4.0 * self.k {
             self.stamp_list();
             self.stamp_host();
@@ -477,7 +508,9 @@ impl Launcher {
                 (self.down, self.last) = ((x, y), (x, y));
                 self.speed.start(t, x, y);
                 win.since = t;
-                win.zone = if y >= h - nav - 4.0 * self.k || win.z.x < 1.0 {
+                win.zone = if swipes && (y >= h - nav - 4.0 * self.k || win.z.x < 1.0)
+                    || !swipes && win.z.x == 1.0 && (y >= h - nav || pulls)
+                {
                     Zone::Bottom
                 } else if x < edge || x >= w - edge {
                     Zone::Edge
@@ -489,7 +522,8 @@ impl Launcher {
                 self.speed.add(t, x, y);
                 self.last = (x, y);
                 let (dx, up) = (x - self.down.0, self.down.1 - y);
-                if win.zone == Zone::Bottom && (up.max(dx.abs()) > slop || win.z.x < 1.0) {
+                if swipes && win.zone == Zone::Bottom && (up.max(dx.abs()) > slop || win.z.x < 1.0)
+                {
                     let up = (up - slop).max(0.0);
                     // Smaller the further it goes, and always under the finger.
                     win.z.jump(
@@ -512,7 +546,7 @@ impl Launcher {
                 let (dx, up) = (x - self.down.0, self.down.1 - y);
                 let fast = 450.0 * self.k;
                 match std::mem::replace(&mut win.zone, Zone::Nothing) {
-                    Zone::Bottom if win.z.x < 1.0 => {
+                    Zone::Bottom if swipes && win.z.x < 1.0 => {
                         let (sx, sy) = (vx * 0.85, vy * 0.45);
                         if what == Touch::Cancel || vy > fast {
                             self.stay(sx, sy);
@@ -529,6 +563,12 @@ impl Launcher {
                             self.stay(sx, sy);
                         }
                     }
+                    // Without a strip at the bottom, the keyboard is pulled up from there.
+                    Zone::Bottom if nav == 0.0 => {
+                        if what == Touch::Up && up > 36.0 * self.k {
+                            self.show_keys(Typing::App)
+                        }
+                    }
                     Zone::Bottom
                         if !win.id.starts_with('@')
                             && what == Touch::Up
@@ -540,21 +580,14 @@ impl Launcher {
                             self.show_keys(Typing::App)
                         }
                     }
-                    Zone::Bottom if what == Touch::Up && (x - w / 2.0).abs() < 80.0 * self.k => {
+                    Zone::Bottom
+                        if swipes && what == Touch::Up && (x - w / 2.0).abs() < 80.0 * self.k =>
+                    {
                         self.teach()
                     }
                     Zone::Edge if dx.abs() > 40.0 * self.k => {
-                        if win.id == settings::PANEL {
-                            self.settings_back();
-                        } else if win.id == calculator::ID || win.id == timepiece::ID {
-                            self.leave_window()
-                        } else if win.id.starts_with('@') {
-                            self.host_back()
-                        } else if self.keys.to == Typing::App {
-                            self.hide_keys(false)
-                        } else {
-                            self.actions.push(Action::Back)
-                        }
+                        let id = win.id.clone();
+                        self.app_back(&id);
                     }
                     _ => {}
                 }
@@ -564,9 +597,10 @@ impl Launcher {
 
     /// A finger rests on the pill.
     pub(super) fn pill_held(&self) -> bool {
-        self.window
-            .as_ref()
-            .is_some_and(|w| w.zone == Zone::Bottom && w.z.x == 1.0 && self.clock - w.since > HOLD)
+        self.swipes()
+            && self.window.as_ref().is_some_and(|w| {
+                w.zone == Zone::Bottom && w.z.x == 1.0 && self.clock - w.since > HOLD
+            })
             && (self.down.0 - self.w as f32 / 2.0).abs() < 80.0 * self.k
     }
 
@@ -634,6 +668,8 @@ impl Launcher {
         self.remember();
         self.hide_keys(true);
         self.host_left();
+        self.page_there();
+        self.dialog_there();
         self.window = None;
         self.card.quarter = None;
         self.actions.push(Action::Home);
@@ -641,6 +677,8 @@ impl Launcher {
 
     /// Up and away, as if a finger had done it.
     pub(super) fn leave_window(&mut self) {
+        self.page_there();
+        self.dialog_there();
         self.stamp_list();
         self.stamp_host();
         self.leave_with(0.0, 0.0);
@@ -699,6 +737,7 @@ impl Launcher {
             self.draw_frame();
             if !self.cfg.on("knowsRecents")
                 && !self.taught
+                && self.swipes()
                 && self.cfg.on("setupDone")
                 && self.front() != Some("@setup")
             {

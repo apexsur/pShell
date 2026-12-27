@@ -1,11 +1,11 @@
 { lib, rustPlatform, dbus, inter, noto-fonts-color-emoji, makeWrapper }:
 rustPlatform.buildRustPackage {
-  pname = "pshellmaterial";
+  pname = "pshell";
   version = "26.12.5";
   src = lib.cleanSource ../..;
   cargoLock = {
     lockFile = ../../Cargo.lock;
-    # pshell-kit and the apps come from git, at the tags Cargo.lock names.
+    # pshell-kit and the apps come from git, at the commits Cargo.lock names.
     allowBuiltinFetchGit = true;
   };
   nativeBuildInputs = [ makeWrapper ];
@@ -17,17 +17,17 @@ rustPlatform.buildRustPackage {
     runHook postInstall
   '';
   postFixup = ''
-    wrapProgram $out/bin/pshellmaterial --prefix PATH : ${lib.makeBinPath [ dbus ]} \
-      --set-default PSHELL_FONTS ${inter}/share/fonts --set-default PSHELL_WALLPAPERS $out/share/pshellmaterial/wallpapers \
+    wrapProgram $out/bin/pshell --prefix PATH : ${lib.makeBinPath [ dbus ]} \
+      --set-default PSHELL_FONTS ${inter}/share/fonts --set-default PSHELL_WALLPAPERS $out/share/pshell/wallpapers \
       --set-default PSHELL_EMOJI ${noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf
-    wrapProgram $out/bin/pshellmaterial-session --prefix PATH : ${lib.makeBinPath [ dbus ]}
+    wrapProgram $out/bin/pshell-session --prefix PATH : ${lib.makeBinPath [ dbus ]}
   '';
-  passthru.providedSessions = [ "pshellmaterial" ];
+  passthru.providedSessions = [ "pshell" ];
   meta = {
     description = "Android-style Material 3 shell for Linux phones and tablets";
-    homepage = "https://github.com/poopware-laboratories/pShellMaterial";
+    homepage = "https://github.com/apexsur/pShell";
     license = with lib.licenses; [ agpl3Plus gpl3Only asl20 cc0 mit bsd2 bsd3 zlib unicode-30 hpndSellVariant ];
     platforms = lib.platforms.linux;
-    mainProgram = "pshellmaterial";
+    mainProgram = "pshell";
   };
 }

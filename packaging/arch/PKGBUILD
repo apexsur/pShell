@@ -1,13 +1,17 @@
-# Maintainer: Poopware Laboratories <poopware-laboratories@users.noreply.github.com>
+# Maintainer: apexsur <apexsur@users.noreply.github.com>
 # Build and install: makepkg -si
-pkgname=pshellmaterial
+pkgname=pshell
 pkgver=26.12.5
 pkgrel=1
 pkgdesc='Android-style Material 3 shell for Linux phones and tablets'
 arch=('x86_64' 'aarch64' 'armv7h')
-url='https://github.com/poopware-laboratories/pShellMaterial'
+url='https://github.com/apexsur/pShell'
 license=('AGPL-3.0-or-later' 'GPL-3.0-only' 'Apache-2.0' 'CC0-1.0' 'MIT' 'BSD-2-Clause' 'BSD-3-Clause' 'Zlib' 'Unicode-3.0' 'MPL-2.0' 'HPND-sell-variant')
-depends=('dbus' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'ttf-font' 'poopterm')
+depends=('dbus' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'ttf-font' 'arara')
+# Its name until 26.12.5.
+provides=("pshellmaterial=$pkgver")
+conflicts=('pshellmaterial')
+replaces=('pshellmaterial')
 makedepends=('cargo')
 options=('!lto')
 optdepends=('networkmanager: Wi-Fi'
@@ -21,16 +25,16 @@ optdepends=('networkmanager: Wi-Fi'
 	'mpv: watching videos'
 	'pipewire-pulse: sound in Android apps'
 	'waydroid: Android apps')
-backup=('etc/pam.d/pshellmaterial')
+backup=('etc/pam.d/pshell')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-	cd "pShellMaterial-$pkgver"
+	cd "pShell-$pkgver"
 	CARGO_TARGET_DIR=target cargo build --release --locked
 }
 
 package() {
-	cd "pShellMaterial-$pkgver"
+	cd "pShell-$pkgver"
 	BIN=target/release/pshell DESTDIR="$pkgdir" PREFIX=/usr PAM=system-auth LICENCES=share/licenses/$pkgname packaging/install.sh
 }

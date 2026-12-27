@@ -1,16 +1,16 @@
 <p align="center"><img src="data/logos/phone.svg" width="150" alt=""></p>
-<h1 align="center">pShellMaterial</h1>
-<p align="center">An Android-style Material 3 shell for Linux phones and tablets.</p>
+<h1 align="center">pShell</h1>
+<p align="center">A quiet, solid home for Linux phones and tablets.</p>
 <p align="center">
   <a href="docs/install.md"><b>Install guide</b></a> ·
-  <a href="https://github.com/poopware-laboratories/pShellMaterial/releases/latest">Download</a> ·
+  <a href="https://github.com/apexsur/pShell/releases/latest">Download</a> ·
   <a href="docs/install.md#what-it-cant-do-yet">Limitations</a> ·
   <a href="docs/design.md">How it works</a>
 </p>
 
-![Home screen, app drawer, quick settings, search with the keyboard, and recent apps](docs/phone.png)
+![Lock screen, home screen, app list, quick settings and recent apps](docs/phone.png)
 
-pShellMaterial puts a home screen, app drawer, lock screen, quick settings, notifications, a touch
+pShell puts a home screen, app drawer, lock screen, quick settings, notifications, a touch
 keyboard and its own apps on a Linux phone, in one small Rust program that is also its Wayland
 server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 
@@ -24,8 +24,8 @@ server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 **[Follow the install guide](docs/install.md).** It covers downloading, installing, starting the
 shell at every boot, going back, and fixing common problems.
 
-In short: download `pshellmaterial` and `poopterm` for your system from the
-[releases](https://github.com/poopware-laboratories/pShellMaterial/releases/latest), install both,
+In short: download `pshell` and `arara` for your system from the
+[releases](https://github.com/apexsur/pShell/releases/latest), install both,
 add yourself to the `video` and `input` groups, and start it with greetd. Packages exist for:
 
 | System | 64-bit ARM | 32-bit ARM | x86-64 |
@@ -33,10 +33,12 @@ add yourself to the `video` and `input` groups, and start it with greetd. Packag
 | Debian 13, Mobian | ✓ | ✓ | ✓ |
 | postmarketOS edge, Alpine edge | ✓ | build it | ✓ |
 | Arch, Arch Linux ARM | build it | build it | ✓ |
-| Fedora | ✓ (Poopterm: build it) | – | ✓ |
+| Fedora | ✓ (Arara: build it) | – | ✓ |
 | NixOS (flake) | ✓ | – | ✓ |
 
-Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python-shell](https://github.com/poopware-laboratories/pShellMaterial/tree/python-shell) branch.
+Until 26.12.5 it was called pShellMaterial. Installing `pshell` replaces that and keeps your settings and PIN.
+
+Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python-shell](https://github.com/apexsur/pShell/tree/python-shell) branch.
 
 ## What's in it
 
@@ -45,7 +47,7 @@ settings, notifications, a lock screen with PIN, password and fingerprint, a fir
 several users with their own login screen.
 
 **Apps:** Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar,
-Calculator, Clock, and [Poopterm](https://github.com/poopware-laboratories/poopterm), the terminal.
+Calculator, Clock, and [Arara](https://github.com/apexsur/arara), the terminal.
 Flick is built into the shell. Choose an Invidious or Piped API, or select **Direct YouTube** in
 Flick with `yt-dlp` installed. Direct mode sends search and playback requests to YouTube.
 
@@ -57,6 +59,19 @@ KDE apps can follow it too.
 
 **Made for small, slow devices:** it drives the display itself, moves layers with the display
 hardware where it can, blurs only where memory allows, and leaves out what isn't installed.
+
+### Getting around
+
+**Settings > Gestures** has three ways, and *Automatic* picks one: the home button where the device
+has one, swipes everywhere else.
+
+| Way | Does |
+| --- | --- |
+| Swipes | A pill at the bottom, and the gestures below |
+| Three buttons | Back, home and recent apps, always there. Recent apps twice: the app before this one |
+| Home button | Nothing on the screen. Press for home, twice or held for recent apps; pull the keyboard up from the lower edge |
+
+The keys a device has always work, whichever is chosen.
 
 ### Gestures
 
@@ -92,13 +107,15 @@ rotate back.
 ### Settings worth knowing
 
 - **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
-- **Lock screen:** clock position and size, notification style, shortcuts in its corners.
+- **Home:** the dock as a plate, or edge to edge as on phones with a home button.
+- **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
+  **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.
 - **Sound:** a volume for each app (needs `pactl`).
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
-- **Terminal:** install a newer Poopterm for yourself, and undo it.
-- `PSHELLMATERIAL_SCALE=2` in `/etc/environment` overrides the automatic size;
-  `--skip-setup` or `PSHELLMATERIAL_SKIP_SETUP=1` skips first-start setup for the session.
+- **Terminal:** install a newer Arara for yourself, and undo it.
+- `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size;
+  `--skip-setup` or `PSHELL_SKIP_SETUP=1` skips first-start setup for the session.
   You can also skip from the Welcome screen or run setup again from **Settings > About this device**.
 
 ### What it uses
@@ -156,7 +173,7 @@ To release, run `packaging/bump.sh 26.12.4` (the next version), commit, and push
 | `src/services/` | Wi-Fi, calls, media, sound and device information |
 | `src/users/` | accounts, login and locking |
 | `src/apps/` | finding apps, theming them, the terminal and Waydroid |
-| `src/draw/` | icons; the rest of the drawing is in [pshell-kit](https://github.com/poopware-laboratories/pshell-kit) |
+| `src/draw/` | icons; the rest of the drawing is in [pshell-kit](https://github.com/apexsur/pshell-kit) |
 | `data/` | icons, wallpapers, logos, theme files, and a Wayland protocol |
 | `session/` | files for greetd, PAM, udev and login screens |
 | `packaging/` | Debian, Fedora, Arch, Alpine and Nix packages |

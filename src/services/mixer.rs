@@ -109,7 +109,7 @@ mod tests {
           {"index":7,"mute":false,"volume":{"mono":{"value":65536}},
            "properties":{"application.process.binary":"mpv"}},
           {"index":8,"mute":false,"volume":{"mono":{"value":65536}},
-           "properties":{"application.name":"pShellMaterial","application.process.binary":"pshell"}}
+           "properties":{"application.name":"pShell","application.process.binary":"pshell"}}
         ]"#;
         let l = parse(j);
         assert_eq!(l.len(), 2);

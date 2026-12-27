@@ -311,7 +311,7 @@ pub fn all() -> Vec<Group> {
             "Software",
             vec![
                 ("System", system),
-                ("pShellMaterial", env!("CARGO_PKG_VERSION").into()),
+                ("pShell", env!("CARGO_PKG_VERSION").into()),
                 ("Kernel", read("/proc/sys/kernel/osrelease")),
                 ("Running for", up),
             ],

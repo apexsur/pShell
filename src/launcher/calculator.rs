@@ -157,9 +157,11 @@ impl Launcher {
         if (s.w, s.h) != (self.w, self.h) {
             *s = Surface::new(self.w, self.h)
         }
-        s.clear(area, 0xff000000 | self.theme.surface);
-        let pad = self.px(14.);
-        let gap = self.px(7.);
+        let s_fade = area.y + area.h * 2 / 5;
+        self.head_fade = s_fade;
+        steel::page(s, area, s_fade, &self.theme);
+        let pad = self.px(18.);
+        let gap = self.px(11.);
         let wide = w > self.px(600.) && w > h;
         let cw = if wide {
             w / 2 - pad
@@ -169,7 +171,7 @@ impl Launcher {
         let ch = if wide {
             h - 2 * pad
         } else {
-            (h - self.px(126.)).min(self.px(448.))
+            (h - self.px(126.)).min(self.px(470.))
         };
         let left = if wide { w - cw - pad } else { (w - cw) / 2 };
         let top = area.y + h - pad - ch;
@@ -197,19 +199,21 @@ impl Launcher {
     fn calc_button(&mut self, i: usize, down: bool) {
         let r = self.calc.keys[i];
         let t = &self.theme;
-        let (bg, fg) = match i {
-            19 => (t.primary, t.on_primary),
-            0..=2 => (t.secondary_container, t.on_secondary_container),
-            _ if i % 4 == 3 => (t.primary_container, t.on_primary_container),
-            _ => (t.container_high, t.text),
-        };
+        // The four sums and the result are of bright steel, what helps them a shade lighter than the digits.
+        let sum = i == 19 || i % 4 == 3;
+        let fg = if sum { t.on_primary } else { t.text };
         let s = &mut self.layers[Id::App as usize].s;
-        s.clear(r, 0xff000000 | t.surface);
-        s.round(
-            r,
-            r.h.min(r.w) as f32 * if down { 0.24 } else { 0.5 },
-            0xff000000 | if down { mix(bg, fg, 0.15) } else { bg },
-        );
+        steel::page(s, r, self.head_fade, t);
+        let radius = [r.h.min(r.w) as f32 / 2.0; 4];
+        if sum {
+            steel::lit(s, r, radius, t, self.k);
+        } else {
+            let face = if i <= 2 { t.container_highest } else { t.plate };
+            steel::plate(s, r, radius, face, t, self.k);
+        }
+        if down {
+            s.sheen(r, 0.0, color(if sum { 0 } else { t.text }, 0.16));
+        }
         let (x, y) = r.middle();
         let size = (28. * self.k).min(r.h as f32 * 0.55).min(r.w as f32 * 0.42);
         if i == 18 {
@@ -230,7 +234,7 @@ impl Launcher {
     fn calc_readout(&mut self) {
         let r = self.calc.display;
         let s = &mut self.layers[Id::App as usize].s;
-        s.clear(r, 0xff000000 | self.theme.surface);
+        steel::page(s, r, self.head_fade, &self.theme);
         let expr = &self.calc.expr;
         let hint = if self.calc.error {
             "Can't calculate that".into()

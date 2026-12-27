@@ -1,12 +1,12 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: pShellMaterial
-Source: https://github.com/poopware-laboratories/pShellMaterial
+Upstream-Name: pShell
+Source: https://github.com/apexsur/pShell
 Comment: Paths are those of the source. The program is one static file. The libraries and protocol
  descriptions inside it, with their notices, are in licences.txt next to this file. The full licence texts are
  in the folder licences next to it (LICENSE and LICENSES/ in the source).
 
 Files: *
-Copyright: 2026 Poopware Laboratories
+Copyright: 2026 apexsur
 License: AGPL-3.0-or-later
 
 Files: pshell-kit, data/glyphs.txt (compiled into the program)
@@ -14,7 +14,7 @@ Copyright: Google LLC
 License: Apache-2.0
 Comment: Material Symbols and Material Icons, https://github.com/google/material-design-icons
  Only the outlines are kept, one per line. They come with pshell-kit,
- https://github.com/poopware-laboratories/pshell-kit, which is AGPL-3.0-or-later like the rest.
+ https://github.com/apexsur/pshell-kit, which is AGPL-3.0-or-later like the rest.
 
 Files: data/icons/*.svg
 Copyright: The LineageOS Project
@@ -22,8 +22,13 @@ License: Apache-2.0
 Comment: From LineageOS's apps, converted from Android's vector format. Built into the program.
 
 Files: data/icons/music.svg data/icons/flick.svg
-Copyright: pShellMaterial contributors
+Copyright: pShell contributors
 License: AGPL-3.0-or-later
+
+Files: data/icons/*/*.webp
+Copyright: 2026 apexsur
+License: AGPL-3.0-or-later
+Comment: Rendered for pShell, with AI help. Built into the program.
 
 Files: data/icons/notes.svg
 Copyright: Fossify
@@ -72,7 +77,7 @@ License: HPND-sell-variant
  The text is at the top of the file, and in licences.txt.
 
 Files: src/launcher/cutout.rs
-Copyright: 2026 Poopware Laboratories
+Copyright: 2026 apexsur
 License: AGPL-3.0-or-later
 Comment: The sizes of the Galaxy S10 and S10+ cutouts are the figures in LineageOS's
  device files (Apache-2.0).

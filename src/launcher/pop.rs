@@ -4,6 +4,9 @@
 use super::*;
 use crate::native::Pic;
 
+/// The room for a shadow around what comes from above.
+pub(super) const RIM: f32 = 14.0;
+
 #[derive(Clone, PartialEq)]
 pub struct Media {
     pub title: String,
@@ -43,11 +46,12 @@ impl Launcher {
     pub(super) fn announce(&mut self, n: &Note) {
         let screenshot = n.id == super::shade::SCREENSHOT_NOTE;
         let quiet = self.cfg.on("dnd") && !n.urgent;
-        if !quiet {
+        // Its picture is in the corner already, and made its sound.
+        let shown = screenshot && self.shot.pic.is_some();
+        if !quiet && !screenshot {
             self.sound(match n.from.as_str() {
                 "clock" => "alarm-clock-elapsed",
                 "messages" => "message-new-sms",
-                "screenshot" => "camera-shutter",
                 _ => "message-new-instant",
             });
         }
@@ -55,6 +59,7 @@ impl Launcher {
             .front()
             .is_some_and(|f| f.trim_start_matches('@') == n.from);
         if (!screenshot && (quiet || own || !self.cfg.on("headsUp")))
+            || shown
             || self.lock.on
             || self.lock.dark
             || self.shade.open.x > 0.0
@@ -63,23 +68,26 @@ impl Launcher {
         }
         let k = self.k;
         let px = |v: f32| (v * k).round() as i32;
-        let (w, h) = ((self.w - px(16.0)).min(px(420.0)), px(82.0));
+        let (w, h) = ((self.w - px(20.0)).min(px(430.0)), px(76.0));
         let mut s = Surface::new(w, h);
-        let t = &self.theme;
-        s.round(s.bounds(), 26.0 * k, 0xff00_0000 | t.container_high);
-        let one = |t: &str| t.replace('\n', " ");
-        let (x, max) = (20.0 * k, w as f32 - 40.0 * k);
-        for (text, size, y, ink, weight) in [
-            (&n.app, 12.0, 22.0, t.primary, Weight::Medium),
-            (&n.title, 15.0, 43.0, t.text, Weight::Medium),
-            (&n.body, 13.5, 63.0, t.text_dim, Weight::Regular),
-        ] {
-            let l = self.text.line(&one(text), size * k, weight, max);
-            self.text.draw(&mut s, &l, x, y * k, 0xff00_0000 | ink);
-        }
-        self.layers[Id::Level as usize].set(s);
+        let face = if self.theme.dark {
+            self.theme.container_high
+        } else {
+            self.theme.plate
+        };
+        steel::plate(
+            &mut s,
+            Rect::new(0, 0, w, h),
+            [28.0 * k; 4],
+            face,
+            &self.theme,
+            k,
+        );
+        self.note_card(&mut s, Rect::new(0, 0, w, h), n, None);
+        self.pop_set(s, 28.0 * k);
         self.shade.level_until = 0.0;
         (self.pop.until, self.pop.note) = (self.clock + if n.urgent { 15.0 } else { 5.0 }, n.id);
+        self.peeks(moves::Peek::Note);
     }
     pub(super) fn pop_gone(&mut self, id: u32) {
         if self.pop.note == id {
@@ -89,8 +97,26 @@ impl Launcher {
     /// Over everything else that may be there at the moment.
     pub(super) fn popped(&self) -> Option<Rect> {
         let b = self.layers[Id::Level as usize].s.bounds();
-        (self.pop.until > self.clock && self.shade.open.x <= 0.0 && !self.lock.on)
-            .then(|| Rect::new((self.w - b.w) / 2, self.d.status + self.px(4.0), b.w, b.h))
+        (self.pop.until > self.clock && self.shade.open.x <= 0.0 && !self.lock.on).then(|| {
+            let m = 2 * self.px(RIM);
+            let x = (self.w - b.w + m) / 2;
+            Rect::new(x, self.d.status + self.px(4.0), b.w - m, b.h - m)
+        })
+    }
+    /// Puts a plate on the small layer, with its shadow around it.
+    pub(super) fn pop_set(&mut self, plate: Surface, radius: f32) {
+        let m = self.px(RIM);
+        let mut s = Surface::new(plate.w + 2 * m, plate.h + 2 * m);
+        let at = Rect::new(m, m, plate.w, plate.h);
+        s.shadow(
+            at,
+            radius,
+            11.0 * self.k,
+            self.px(3.0),
+            if self.theme.dark { 0.5 } else { 0.2 },
+        );
+        s.draw(&plate, plate.bounds(), m, m, 1.0);
+        self.layers[Id::Level as usize].set(s);
     }
     pub(super) fn pop_touch(&mut self, what: Touch, x: f32, y: f32) {
         match what {
@@ -98,13 +124,32 @@ impl Launcher {
                 self.pop.from = Some((x, y));
                 self.pop.until = self.pop.until.max(self.clock + 3.0);
             }
-            Touch::Move => {}
+            Touch::Move => {
+                if let Some((x0, y0)) = self.pop.from {
+                    // Up or aside takes it away; down only a little.
+                    let (dx, dy) = (x - x0, y - y0);
+                    self.moves.push = if dx.abs() > dy.abs() && dx.abs() > 8.0 * self.k {
+                        (dx, 0.0)
+                    } else {
+                        (0.0, if dy > 0.0 { dy * 0.15 } else { dy })
+                    };
+                }
+            }
             _ => {
                 let Some((x0, y0)) = self.pop.from.take() else {
                     return;
                 };
-                let far = (x - x0).hypot(y - y0) > 20.0 * self.k;
+                let (dx, dy) = (x - x0, y - y0);
+                let far = dx.hypot(dy) > 20.0 * self.k;
+                if far && dy > dx.abs() {
+                    // Pulled down: that is no way to send it away.
+                    self.moves.push = (0.0, 0.0);
+                    return;
+                }
                 self.pop.until = 0.0;
+                if dx.abs() > self.w as f32 * 0.25 {
+                    self.moves.peek.jump(0.0);
+                }
                 if !far && what == Touch::Up && self.pop.note != 0 {
                     self.open_note(self.pop.note);
                 }
@@ -116,6 +161,7 @@ impl Launcher {
         if self.pop.media != m {
             self.pop.media = m;
             self.activity();
+            self.widgets_show(widgets::Kind::Music);
             self.shade_changed();
         }
     }
@@ -167,7 +213,7 @@ impl Launcher {
     /// A tap on the status bar.
     pub(super) fn status_tap(&mut self, x: f32, y: f32) {
         if !self.pop.chip.has(x, y) {
-            return;
+            return self.to_top();
         }
         match self.pop.doing.as_ref().map(|d| d.2) {
             Some("") => {
@@ -180,11 +226,27 @@ impl Launcher {
         }
     }
 
+    /// Whatever is in front goes back to its beginning.
+    fn to_top(&mut self) {
+        let up = |r: &mut Roll| (r.v, r.to) = (0.0, Some(0.0));
+        if self.recents.on || self.edit.on {
+            return;
+        }
+        if self.front() == Some(settings::PANEL) {
+            up(&mut self.panel.roll)
+        } else if let Some(at) = self.host_at() {
+            up(&mut self.hosts.all[at].roll)
+        } else if self.window.is_none() && self.opened() {
+            up(&mut self.roll)
+        }
+    }
+
     /// The charger came or went, or the battery runs low.
     pub(super) fn power_changed(&mut self) {
         let Some((level, plugged)) = self.battery else {
             return;
         };
+        let new = self.pop.plugged.is_some_and(|p| p != plugged);
         if self
             .pop
             .plugged
@@ -196,6 +258,11 @@ impl Launcher {
             } else {
                 "power-unplug"
             });
+        }
+        if new && plugged {
+            self.charge_begins(level);
+        } else if new {
+            self.charge.until = 0.0;
         }
         if plugged || level > 20 {
             self.pop.warned = false;

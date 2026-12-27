@@ -108,7 +108,11 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
     }
     let get = |k: &str| e.get(k).copied().unwrap_or("");
     let yes = |k: &str| get(k).eq_ignore_ascii_case("true");
-    let has = |k: &str| get(k).split(';').any(|d| d == "pShellMaterial");
+    let has = |k: &str| {
+        get(k)
+            .split(';')
+            .any(|d| d == "pShell" || d == "pShellMaterial")
+    };
     if get("Type") != "Application" || yes("NoDisplay") || yes("Hidden") || yes("Terminal") {
         return None;
     }
@@ -199,12 +203,13 @@ pub fn all(installed: bool) -> Vec<App> {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
+                let id = terminal::now(id);
                 if seen.insert(id.clone())
                     && let Some(mut a) = std::fs::read_to_string(&f)
                         .ok()
                         .and_then(|t| parse(&id, &t, lang))
                 {
-                    if id == "poopterm" {
+                    if id == terminal::ID {
                         (a.name, a.icon, a.color) =
                             ("Terminal".into(), String::new(), Some(0x37474f));
                     }
@@ -243,6 +248,7 @@ mod tests {
             "Terminal=true",
             "OnlyShowIn=KDE;",
             "TryExec=/nope",
+            "NotShowIn=pShell;",
             "NotShowIn=pShellMaterial;",
         ] {
             assert_eq!(

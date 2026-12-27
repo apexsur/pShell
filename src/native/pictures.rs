@@ -42,6 +42,23 @@ pub fn fitting(p: &Path, w: u32, h: u32) -> Option<Surface> {
     Some(surface(&small))
 }
 
+/// All of it.
+pub fn whole(p: &Path) -> Option<Surface> {
+    open(p).map(|i| surface(&i))
+}
+/// As [`fitting`], and how much larger it really is.
+pub fn sized(p: &Path, w: u32, h: u32) -> Option<(Surface, f32)> {
+    let i = open(p)?;
+    if i.width() <= w && i.height() <= h {
+        return Some((surface(&i), 1.0));
+    }
+    let small = i.resize(w, h, FilterType::Triangle);
+    Some((
+        surface(&small),
+        i.width() as f32 / small.width().max(1) as f32,
+    ))
+}
+
 /// A small square, from the cache when it is there.
 pub fn square(p: &Path, side: u32) -> Option<Surface> {
     let m = std::fs::metadata(p).ok()?;

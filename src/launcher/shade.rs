@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What comes down from the top: switches, brightness, volume and notifications.
 
+use super::moves::Peek;
 use super::*;
 
 /// What the device says about itself. Something it doesn't have is `None`.
@@ -13,6 +14,8 @@ pub struct System {
     pub brightness: Option<f32>,
     pub volume: Option<f32>,
     pub can_sleep: bool,
+    /// The colours of the screen can be made warmer.
+    pub can_warm: bool,
     pub torch: Option<bool>,
 }
 
@@ -51,6 +54,16 @@ pub(super) enum Item {
     Dnd,
     Torch,
     Rotate,
+    /// Keeps the screen on.
+    Awake,
+    /// Warm colours.
+    Night,
+    Desktop,
+    Shot,
+    Lock,
+    Power,
+    /// Which tiles there are.
+    Edit,
     Media(&'static str),
     Light,
     Sound,
@@ -78,6 +91,21 @@ pub struct Shade {
     card: Rect, // in its layer
     hold: Hold,
     from: f32,
+    /// What a slider had when the finger came down on it.
+    slid: f32,
+    since: f64,
+    /// A screenshot is wanted once it is closed.
+    pub(super) shoot: bool,
+    /// The wallpaper, blurred and dark, for what lies on it.
+    pub(super) soft: Option<Surface>,
+    /// What is under the finger, as it was before that.
+    lit: Option<(Rect, Surface)>,
+    /// A notification that was sent away, how far aside it is and how fast it goes.
+    away: Option<(u32, f32, f32)>,
+    /// What was below it, where that began, and how far it still has to come up.
+    closes: Option<(Surface, Rect, Spring)>,
+    /// When each notification came, as the clock showed it.
+    pub(super) came: HashMap<u32, String>,
     /// The volume is shown until then, after a button was pressed.
     pub level_until: f64,
     held: i32,
@@ -94,11 +122,45 @@ impl Shade {
             card: Rect::default(),
             hold: Hold::Nothing,
             from: 0.0,
+            slid: 0.0,
+            since: 0.0,
+            shoot: false,
+            soft: None,
+            lit: None,
+            away: None,
+            closes: None,
+            came: HashMap::new(),
             level_until: 0.0,
             held: 0,
             again: 0.0,
         }
     }
+}
+
+/// What it does, its name, symbol, whether it is on (nothing where there is no such thing) and a detail.
+type Tile = (Item, &'static str, &'static str, Option<bool>, String);
+
+/// The column something is in.
+#[derive(Clone, Copy)]
+struct Column {
+    x: i32,
+    w: i32,
+    k: f32,
+}
+impl Column {
+    fn px(&self, v: f32) -> i32 {
+        (v * self.k).round() as i32
+    }
+}
+/// How high the parts are.
+const HEAD: f32 = 66.0;
+const UPPER: f32 = 164.0;
+const PAIR: f32 = 74.0;
+const SMALL: f32 = 94.0;
+const NOTE: f32 = 74.0;
+
+pub(super) fn solid(c: u32) -> u32 {
+    0xff00_0000 | c
 }
 
 impl Launcher {
@@ -108,7 +170,11 @@ impl Launcher {
     /// Where its layer is when it is open.
     pub(super) fn shade_at(&self) -> Rect {
         let (w, st) = (self.px(400.0), self.d.status);
-        if self.shade_wide() {
+        if self.shade_wide() && self.shade_low() {
+            // Controls and notifications beside each other.
+            let w = (self.w - self.px(20.0)).min(self.px(760.0));
+            Rect::new((self.w - w) / 2, st, w, self.h - st - self.px(8.0))
+        } else if self.shade_wide() {
             Rect::new(
                 self.w - w - self.px(10.0),
                 st + self.px(4.0),
@@ -116,384 +182,663 @@ impl Launcher {
                 self.h - st - self.px(40.0),
             )
         } else {
-            Rect::new(0, 0, self.w, self.h - self.px(60.0))
+            Rect::new(0, 0, self.w, self.h)
         }
+    }
+    /// It covers the whole screen, the status bar too.
+    fn shade_all(&self) -> bool {
+        self.shade_at() == Rect::new(0, 0, self.w, self.h)
+    }
+    /// Too low for everything below each other: a phone on its side.
+    fn shade_low(&self) -> bool {
+        self.h < self.px(480.0) && self.w > self.px(560.0)
+    }
+
+    /// The tiles that are wanted and that this device has: what they do, name, symbol, state and a detail.
+    fn tiles(&self) -> Vec<Tile> {
+        let t = &self.theme;
+        let y = &self.system;
+        let listed = self
+            .cfg
+            .all
+            .get("tiles")
+            .and_then(|v| v.as_array())
+            .cloned();
+        let wanted = |k: &str| {
+            listed
+                .as_ref()
+                .is_none_or(|l| l.iter().any(|v| v.as_str() == Some(k)))
+        };
+        [
+            (
+                "wifi",
+                Item::Wifi,
+                "Wi-Fi",
+                "wifi",
+                y.wifi,
+                y.network.clone(),
+            ),
+            (
+                "bluetooth",
+                Item::Bluetooth,
+                "Bluetooth",
+                "bluetooth",
+                y.bluetooth,
+                String::new(),
+            ),
+            (
+                "airplane",
+                Item::Airplane,
+                "Airplane",
+                "flight",
+                y.airplane,
+                String::new(),
+            ),
+            (
+                "dnd",
+                Item::Dnd,
+                "Silence",
+                "do_not_disturb_on",
+                Some(self.cfg.on("dnd")),
+                String::new(),
+            ),
+            (
+                "torch",
+                Item::Torch,
+                "Torch",
+                "bolt",
+                y.torch,
+                String::new(),
+            ),
+            (
+                "rotate",
+                Item::Rotate,
+                "Rotate",
+                "screen_rotation",
+                self.rotates.then(|| self.cfg.on("autoRotate")),
+                String::new(),
+            ),
+            (
+                "dark",
+                Item::Dark,
+                "Dark",
+                "dark_mode",
+                Some(t.dark),
+                String::new(),
+            ),
+            (
+                "night",
+                Item::Night,
+                "Night light",
+                "bedtime",
+                y.can_warm.then(|| self.cfg.on("nightLight")),
+                String::new(),
+            ),
+            (
+                "awake",
+                Item::Awake,
+                "Stay awake",
+                "light_mode",
+                Some(self.cfg.on("awake")),
+                String::new(),
+            ),
+            (
+                "shot",
+                Item::Shot,
+                "Screenshot",
+                "screenshot",
+                Some(false),
+                String::new(),
+            ),
+            (
+                "lock",
+                Item::Lock,
+                "Lock",
+                "lock",
+                Some(false),
+                String::new(),
+            ),
+            (
+                "desktop",
+                Item::Desktop,
+                "Desktop",
+                "computer",
+                Some(self.cfg.on("desktop")),
+                String::new(),
+            ),
+            (
+                "themed",
+                Item::Themed,
+                "One color",
+                "palette",
+                Some(self.cfg.on("themedIcons")),
+                String::new(),
+            ),
+        ]
+        .into_iter()
+        .filter(|t| wanted(t.0) && (!matches!(t.0, "torch" | "rotate" | "night") || t.4.is_some()))
+        .map(|(_, i, n, g, on, d)| (i, n, g, on, d))
+        .collect()
+    }
+
+    /// What the shade lies on: the wallpaper blurred and dark, or the page's own light where blur costs too much.
+    fn shade_back(&mut self, at: Rect) -> Surface {
+        if let Some(s) = self
+            .shade
+            .soft
+            .as_ref()
+            .filter(|s| (s.w, s.h) == (at.w, at.h))
+        {
+            return s.clone();
+        }
+        let mut s = Surface::new(at.w, at.h);
+        if self.blurs() && (self.wall.w, self.wall.h) == (self.w, self.h) {
+            s = self.behind_glass(&self.wall, at, Pane::Back, 0.0);
+        } else {
+            steel::page(
+                &mut s,
+                Rect::new(0, 0, at.w, at.h),
+                at.h * 2 / 3,
+                &self.theme,
+            );
+        }
+        self.shade.soft = Some(s.clone());
+        s
     }
 
     pub(super) fn draw_shade(&mut self) {
+        self.shade.lit = None;
         let at = self.shade_at();
-        let wide = self.shade_wide();
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        let (pad, gap) = (px(18.0), px(12.0));
+        // It covers the status bar where it is as wide as the screen, and shows that itself.
+        let own = self.shade_all();
+        let top = if own {
+            self.d.status + px(10.0)
+        } else {
+            px(14.0)
+        };
+        let beside = self.shade_low();
+        let w = at.w - 2 * pad;
+        let half = (w - px(26.0)) / 2;
+        let left = Column {
+            x: pad,
+            w: if beside { half } else { w },
+            k,
+        };
+        let right = Column {
+            x: if beside { pad + w - half } else { pad },
+            ..left
+        };
+
+        // First how high it gets, then the card, then what is on it.
+        let (pair, small): (Vec<_>, Vec<_>) = self
+            .tiles()
+            .into_iter()
+            .partition(|t| matches!(t.0, Item::Wifi | Item::Bluetooth));
+        let sliders: Vec<(Item, f32)> = [
+            (Item::Light, self.system.brightness),
+            (Item::Sound, self.system.volume),
+        ]
+        .into_iter()
+        .filter_map(|(i, v)| Some((i, v?)))
+        .collect();
+        let media = self.pop.media.is_some();
+        let upper = media || !sliders.is_empty();
+        // With nothing playing the two large tiles are where that would be.
+        let below = !pair.is_empty() && (media || sliders.is_empty());
+        let cols = (left.w / px(80.0)).clamp(4, 8);
+        let rows = small.len().div_ceil(cols as usize) as i32;
+        let mut controls = 0;
+        if upper {
+            controls += px(UPPER) + gap;
+        }
+        if below {
+            controls += px(PAIR) + gap;
+        }
+        if rows > 0 {
+            controls += px(6.0) + rows * px(SMALL);
+        }
+        let (note, foot) = (px(NOTE), px(26.0));
+        let head = px(HEAD) + px(6.0);
+        let above = if beside {
+            top + head
+        } else {
+            top + head + controls
+        } + px(48.0);
+        let room = ((at.h - above - foot) / (note + px(8.0))).max(0) as usize;
+        let shown = self.shade.notes.len().min(room);
+        let h = (above + shown as i32 * (note + px(8.0)))
+            .max(if beside { top + controls } else { 0 })
+            .min(at.h - foot)
+            + foot;
+        // Over the whole of a phone's screen, as high as it must be elsewhere.
+        let h = if own { at.h } else { h };
+        self.shade.card = Rect::new(0, 0, at.w, h);
+
         let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
         if (s.w, s.h) != (at.w, at.h) {
             s = Surface::new(at.w, at.h);
         }
         s.clear(s.bounds(), 0);
-        let k = self.k;
-        let px = |v: f32| (v * k).round() as i32;
-        let battery = if wide {
-            None
-        } else {
-            self.battery
-                .map(|(n, c)| self.battery_icon(n, c, self.theme.text))
-        };
-        let t = &self.theme;
-        let solid = |c: u32| 0xff00_0000 | c;
-        let (ink, dim) = (solid(t.text), solid(t.text_dim));
-        let (pad, gap) = (px(16.0), px(8.0));
-        let top = if wide {
-            px(10.0)
-        } else {
-            self.d.status + px(8.0)
-        };
-        let w = at.w - 2 * pad;
-        // First how high it gets, then the card, then what is on it.
-        let tiles: Vec<(Item, &str, &str, Option<bool>, String)> = {
-            let y = &self.system;
-            let listed = self
-                .cfg
-                .all
-                .get("tiles")
-                .and_then(|v| v.as_array())
-                .cloned();
-            let wanted = |k: &str| {
-                listed
-                    .as_ref()
-                    .is_none_or(|l| l.iter().any(|v| v.as_str() == Some(k)))
-            };
-            [
-                (
-                    "wifi",
-                    Item::Wifi,
-                    "Wi-Fi",
-                    "wifi",
-                    y.wifi,
-                    y.network.clone(),
-                ),
-                (
-                    "bluetooth",
-                    Item::Bluetooth,
-                    "Bluetooth",
-                    "bluetooth",
-                    y.bluetooth,
-                    String::new(),
-                ),
-                (
-                    "airplane",
-                    Item::Airplane,
-                    "Airplane mode",
-                    "flight",
-                    y.airplane,
-                    String::new(),
-                ),
-                (
-                    "dnd",
-                    Item::Dnd,
-                    "Do not disturb",
-                    "do_not_disturb_on",
-                    Some(self.cfg.on("dnd")),
-                    String::new(),
-                ),
-                (
-                    "torch",
-                    Item::Torch,
-                    "Torch",
-                    "bolt",
-                    y.torch,
-                    String::new(),
-                ),
-                (
-                    "rotate",
-                    Item::Rotate,
-                    "Auto-rotate",
-                    "screen_rotation",
-                    self.rotates.then(|| self.cfg.on("autoRotate")),
-                    String::new(),
-                ),
-                (
-                    "dark",
-                    Item::Dark,
-                    "Dark theme",
-                    "dark_mode",
-                    Some(t.dark),
-                    String::new(),
-                ),
-                (
-                    "themed",
-                    Item::Themed,
-                    "Themed icons",
-                    "palette",
-                    Some(self.cfg.on("themedIcons")),
-                    String::new(),
-                ),
-            ]
-            .into_iter()
-            .filter(|t| wanted(t.0) && (!matches!(t.0, "torch" | "rotate") || t.4.is_some()))
-            .map(|(_, i, n, g, on, d)| (i, n, g, on, d))
-            .collect()
-        };
-        let sliders: Vec<(Item, &str, f32)> = [
-            (Item::Light, "light_mode", self.system.brightness),
-            (Item::Sound, "volume_up", self.system.volume),
-        ]
-        .into_iter()
-        .filter_map(|(i, g, v)| Some((i, g, v?)))
-        .collect();
-        let rows = tiles.len().div_ceil(2) as i32;
-        let fixed = top
-            + px(60.0)
-            + gap
-            + rows * (px(64.0) + gap)
-            + sliders.len() as i32 * (px(48.0) + gap)
-            + px(34.0)
-            + gap
-            + px(24.0);
-        let fixed = fixed
-            + if self.pop.media.is_some() {
-                px(72.0) + gap
+        // Round where it hangs free.
+        let back = self.shade_back(at);
+        s.draw(&back, Rect::new(0, 0, at.w, h), 0, 0, 1.0);
+        if !own {
+            let r = Rect::new(0, 0, at.w, h);
+            s.cut_corners(r, 34.0 * k);
+            steel::frame(&mut s, r, 34.0 * k, &self.theme, k);
+        }
+
+        let mut hits = vec![];
+        let mut y = top;
+        self.shade_head(&mut s, y, right, &mut hits);
+        if !beside {
+            y += head;
+        }
+        if upper {
+            let w = (left.w - gap) / 2;
+            let first = Rect::new(left.x, y, w, px(UPPER));
+            if media {
+                let first = if sliders.is_empty() {
+                    Rect::new(left.x, y, left.w, first.h)
+                } else {
+                    first
+                };
+                self.shade_media(&mut s, first, &mut hits);
             } else {
-                0
+                let high = (first.h - gap) / 2;
+                for (i, tile) in pair.iter().enumerate() {
+                    let r = Rect::new(first.x, y + i as i32 * (high + gap), w, high);
+                    self.shade_wide_tile(&mut s, r, tile);
+                    hits.push((r, tile.0));
+                }
+            }
+            let n = sliders.len() as i32;
+            let from = if media || !pair.is_empty() {
+                left.x + w + gap
+            } else {
+                left.x
             };
-        let note = px(68.0);
-        let room = ((at.h - fixed) / (note + px(2.0))).max(0) as usize;
-        let shown = self.shade.notes.len().min(room);
-        let h = (fixed + shown as i32 * (note + px(2.0))).min(at.h);
-        let r = px(28.0) as f32;
-        self.shade.card = Rect::new(0, 0, at.w, h);
-        s.round_corners(
-            self.shade.card,
-            [if wide { r } else { 0.0 }, if wide { r } else { 0.0 }, r, r],
-            solid(t.container),
-        );
-        if let Some(g) = battery {
+            let all = left.x + left.w - from;
+            for (i, (item, v)) in sliders.into_iter().enumerate() {
+                let sw = (all - (n - 1) * gap) / n;
+                let r = Rect::new(from + i as i32 * (sw + gap), y, sw, px(UPPER));
+                self.shade_slider(&mut s, r, item, v);
+                hits.push((r, item));
+            }
+            y += px(UPPER) + gap;
+        }
+        if below {
+            let n = pair.len() as i32;
+            let w = (left.w - (n - 1) * gap) / n;
+            for (i, tile) in pair.iter().enumerate() {
+                let r = Rect::new(left.x + i as i32 * (w + gap), y, w, px(PAIR));
+                self.shade_wide_tile(&mut s, r, tile);
+                hits.push((r, tile.0));
+            }
+            y += px(PAIR) + gap;
+        }
+        if rows > 0 {
+            y += px(6.0);
+            self.shade_tiles(&mut s, y, left, cols, &small, &mut hits);
+            y += rows * px(SMALL);
+        }
+        if beside {
+            y = top + head;
+        }
+        self.shade_title(&mut s, y, right, shown, &mut hits);
+        y += px(48.0);
+        for i in 0..shown {
+            let r = Rect::new(right.x, y, right.w, note);
+            self.shade_note(&mut s, r, i);
+            hits.push((r, Item::Note(self.shade.notes[i].id)));
+            y += note + px(8.0);
+        }
+        let bar = Rect::new((at.w - px(44.0)) / 2, h - px(14.0), px(44.0), px(4.0));
+        s.round(bar, 2.0 * k, color(self.theme.text, 0.55));
+        self.shade.hits = hits;
+        self.layers[Id::Shade as usize].s = s;
+        if own {
+            self.status_on(Id::Shade, 0, solid(self.theme.text), false);
+        }
+        self.drew(Id::Shade, Rect::new(0, 0, at.w, at.h));
+    }
+
+    /// The day, the date, and the ways to the tiles, to Settings and to the power menu.
+    fn shade_head(&mut self, s: &mut Surface, y: i32, at: Column, hits: &mut Vec<(Rect, Item)>) {
+        let k = at.k;
+        let t = &self.theme;
+        let d = at.px(42.0);
+        let mut x = at.x + at.w;
+        for (glyph, item) in [
+            ("power_settings_new", Item::Power),
+            ("settings", Item::Settings),
+            ("edit", Item::Edit),
+        ] {
+            x -= d;
+            let r = Rect::new(x, y + at.px(8.0), d, d);
+            steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
+            let g = icons::glyph(glyph, at.px(20.0), t.text);
             s.draw(
                 &g,
                 g.bounds(),
-                self.d.bar.right.1 - g.w,
-                self.d.bar.middle - g.h / 2,
+                r.x + (d - g.w) / 2,
+                r.y + (d - g.h) / 2,
                 1.0,
             );
+            hits.push((r, item));
+            x -= at.px(8.0);
         }
-        let mut hits = vec![];
-        let mut y = top;
+        // Beside a clock of its own, the day; without one, the time.
+        let room = (x - at.x) as f32;
+        let (big, small) = if self.shade_wide() || self.date.0.is_empty() {
+            (self.now.clone(), self.short_date())
+        } else {
+            (self.date.0.clone(), self.date.1.clone())
+        };
+        let mut size = 32.0 * k;
+        let mut l = self.text.line(&big, size, Weight::Strong, f32::MAX);
+        if l.width > room {
+            size *= (room / l.width).max(0.6);
+            l = self.text.line(&big, size, Weight::Strong, room);
+        }
+        let x = (at.x + at.px(2.0)) as f32;
+        self.text
+            .draw(s, &l, x, (y + at.px(32.0)) as f32, solid(t.text));
+        let l = self.text.line(&small, 14.0 * k, Weight::Regular, room);
+        self.text
+            .draw(s, &l, x, (y + at.px(53.0)) as f32, solid(t.text_dim));
+    }
 
-        let l = self.text.line(
-            &self.now,
-            if self.now.len() > 5 {
-                24.0 * k
-            } else {
-                32.0 * k
-            },
-            Weight::Regular,
-            w as f32 * 0.48,
-        );
-        self.text.draw(
-            &mut s,
-            &l,
-            (pad + px(6.0)) as f32,
-            (y + px(42.0)) as f32,
-            ink,
-        );
-        let l = self.text.line(
-            &self.short_date(),
-            13.5 * k,
-            Weight::Medium,
-            (w - px(68.)) as f32 - l.width,
-        );
-        self.text.draw(
-            &mut s,
-            &l,
-            (pad + w - px(52.0)) as f32 - l.width,
-            (y + px(38.0)) as f32,
-            dim,
-        );
-        let gear = Rect::new(pad + w - px(44.0), y + px(10.0), px(44.0), px(44.0));
-        let g = icons::glyph("settings", px(22.0), t.text_dim);
+    /// Wi-Fi and Bluetooth: large enough to say what they are connected to.
+    fn shade_wide_tile(&mut self, s: &mut Surface, r: Rect, tile: &Tile) {
+        let (k, t) = (self.k, &self.theme);
+        let px = |v: f32| (v * k).round() as i32;
+        let (_, name, glyph, on, detail) = tile;
+        let lit = *on == Some(true);
+        let radius = [r.h as f32 / 2.0; 4];
+        let d = (r.h - px(20.0)).min(px(48.0));
+        let b = Rect::new(r.x + (r.h - d) / 2, r.y + (r.h - d) / 2, d, d);
+        let (ink, dim, badge) = if lit {
+            steel::lit(s, r, radius, t, k);
+            s.round(b, d as f32 / 2.0, solid(t.on_primary));
+            (t.on_primary, mix(t.on_primary, t.lit[1], 0.25), t.lit[0])
+        } else {
+            steel::frost(s, r, radius, t, k);
+            steel::frost(s, b, [d as f32 / 2.0; 4], t, k);
+            (t.text, t.text_dim, t.text)
+        };
+        let fade = if on.is_none() { 0.5 } else { 1.0 };
+        let g = icons::glyph(glyph, px(22.0), badge);
         s.draw(
             &g,
             g.bounds(),
-            gear.x + (gear.w - g.w) / 2,
-            gear.y + (gear.h - g.h) / 2,
-            1.0,
+            b.x + (d - g.w) / 2,
+            b.y + (d - g.h) / 2,
+            fade,
         );
-        hits.push((gear, Item::Settings));
-        y += px(60.0) + gap;
-
-        let plain = if t.dark {
-            t.container_highest
-        } else {
-            t.surface
+        let state = match on {
+            None => "Unavailable",
+            Some(false) => "Off",
+            Some(true) if detail.is_empty() => "On",
+            Some(true) => detail,
         };
-        for (i, (item, name, glyph, on, detail)) in tiles.iter().enumerate() {
-            let cw = (w - gap) / 2;
-            let r = Rect::new(
-                pad + i as i32 % 2 * (cw + gap),
-                y + i as i32 / 2 * (px(64.0) + gap),
-                cw,
-                px(64.0),
+        let x = b.x + d + px(11.0);
+        let max = (r.x + r.w - x - px(12.0)) as f32;
+        let mid = (r.y + r.h / 2) as f32;
+        let l = self.text.line(name, 15.0 * k, Weight::Medium, max);
+        self.text
+            .draw(s, &l, x as f32, mid - 2.0 * k, color(ink, fade));
+        let l = self.text.line(state, 12.5 * k, Weight::Regular, max);
+        self.text
+            .draw(s, &l, x as f32, mid + 15.0 * k, color(dim, fade));
+    }
+
+    fn shade_tiles(
+        &mut self,
+        s: &mut Surface,
+        y: i32,
+        at: Column,
+        cols: i32,
+        tiles: &[Tile],
+        hits: &mut Vec<(Rect, Item)>,
+    ) {
+        let (k, t) = (at.k, &self.theme);
+        let d = at.px(60.0);
+        let cell = at.w / cols;
+        for (i, (item, name, glyph, on, _)) in tiles.iter().enumerate() {
+            let i = i as i32;
+            let c = Rect::new(
+                at.x + i % cols * cell,
+                y + i / cols * at.px(SMALL),
+                cell,
+                at.px(SMALL),
             );
-            let lit = *on == Some(true);
-            let (back, ic) = if lit {
-                (t.primary, t.on_primary)
+            let r = Rect::new(c.x + (cell - d) / 2, c.y, d, d);
+            let ink = if *on == Some(true) {
+                steel::raised(s, r, d as f32 / 2.0, t, k);
+                t.on_primary
             } else {
-                (plain, t.text)
+                steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
+                t.text
             };
             let fade = if on.is_none() { 0.45 } else { 1.0 };
-            s.round(
-                r,
-                if lit { 20.0 * k } else { r.h as f32 / 2.0 },
-                solid(back),
+            let g = icons::glyph(glyph, at.px(25.0), ink);
+            s.draw(
+                &g,
+                g.bounds(),
+                r.x + (d - g.w) / 2,
+                r.y + (d - g.h) / 2,
+                fade,
             );
-            let g = icons::glyph(glyph, px(22.0), ic);
-            s.draw(&g, g.bounds(), r.x + px(18.0), r.y + (r.h - g.h) / 2, fade);
-            let max = (r.w - px(64.0)) as f32;
-            let state = match on {
-                None => "Unavailable",
-                Some(false) => "Off",
-                Some(true) if detail.is_empty() => "On",
-                Some(true) => detail,
-            };
-            let (a, b) = (
-                self.text.line(name, 14.0 * k, Weight::Medium, max),
-                self.text.line(state, 12.0 * k, Weight::Regular, max),
-            );
-            self.text.draw(
-                &mut s,
-                &a,
-                (r.x + px(54.0)) as f32,
-                (r.y + px(28.0)) as f32,
-                color(ic, fade),
-            );
-            self.text.draw(
-                &mut s,
-                &b,
-                (r.x + px(54.0)) as f32,
-                (r.y + px(45.0)) as f32,
-                color(ic, 0.8 * fade),
-            );
-            hits.push((r, *item));
-        }
-        y += rows * (px(64.0) + gap);
-        for (item, glyph, v) in sliders {
-            let r = Rect::new(pad, y, w, px(48.0));
-            slider(&mut s, r, v, glyph, t, plain, k);
-            hits.push((r, item));
-            y += px(48.0) + gap;
-        }
-        if let Some(m) = &self.pop.media {
-            let r = Rect::new(pad, y, w, px(72.0));
-            s.round(r, 20.0 * k, solid(plain));
-            let mut x = r.x + px(16.0);
-            if let Some(a) = &m.art {
-                let a = a.0.resized(px(52.0), px(52.0));
-                s.draw(&a, a.bounds(), r.x + px(10.0), r.y + px(10.0), 1.0);
-                x = r.x + px(74.0);
-            }
-            let max = (r.x + r.w - px(150.0) - x) as f32;
-            let (a, b) = (
-                self.text.line(&m.title, 14.5 * k, Weight::Medium, max),
-                self.text.line(&m.artist, 13.0 * k, Weight::Regular, max),
-            );
-            self.text.draw(
-                &mut s,
-                &a,
-                x as f32,
-                (y + px(if m.artist.is_empty() { 41.0 } else { 32.0 })) as f32,
-                ink,
-            );
-            self.text
-                .draw(&mut s, &b, x as f32, (y + px(51.0)) as f32, dim);
-            for (i, (glyph, what)) in [
-                ("skip_previous", "Previous"),
-                (if m.playing { "pause" } else { "play_arrow" }, "PlayPause"),
-                ("skip_next", "Next"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let b = Rect::new(
-                    r.x + r.w - px(144.0) + i as i32 * px(46.0),
-                    y + px(13.0),
-                    px(46.0),
-                    px(46.0),
-                );
-                let g = icons::glyph(glyph, px(if i == 1 { 30.0 } else { 24.0 }), t.text);
-                s.draw(
-                    &g,
-                    g.bounds(),
-                    b.x + (b.w - g.w) / 2,
-                    b.y + (b.h - g.h) / 2,
-                    1.0,
-                );
-                hits.push((b, Item::Media(what)));
-            }
-            y += px(72.0) + gap;
-        }
-        let n = self.shade.notes.len();
-        let title = if n == 0 {
-            "No notifications".into()
-        } else if n > shown {
-            format!("Notifications ({shown} of {n})")
-        } else {
-            "Notifications".into()
-        };
-        let l = self.text.line(&title, 13.5 * k, Weight::Medium, w as f32);
-        self.text.draw(
-            &mut s,
-            &l,
-            (pad + px(6.0)) as f32,
-            (y + px(22.0)) as f32,
-            dim,
-        );
-        if n > 0 {
             let l = self
                 .text
-                .line("Clear all", 13.5 * k, Weight::Medium, w as f32);
-            let r = Rect::new(
-                pad + w - l.width as i32 - px(20.0),
-                y,
-                l.width as i32 + px(20.0),
-                px(34.0),
-            );
+                .line(name, 12.0 * k, Weight::Medium, (cell - at.px(4.0)) as f32);
             self.text.draw(
-                &mut s,
+                s,
                 &l,
-                (r.x + px(10.0)) as f32,
-                (y + px(22.0)) as f32,
-                solid(t.primary),
+                c.x as f32 + (cell as f32 - l.width) / 2.0,
+                (r.y + d + at.px(18.0)) as f32,
+                color(t.text, fade),
             );
-            hits.push((r, Item::Clear));
+            hits.push((Rect::new(c.x, c.y, c.w, d + at.px(22.0)), *item));
         }
-        y += px(34.0) + gap;
-        for (i, n) in self.shade.notes.iter().take(shown).enumerate() {
-            let r = Rect::new(pad, y, w, note);
-            let (big, small) = (20.0 * k, 5.0 * k);
-            let (a, b) = (
-                if i == 0 { big } else { small },
-                if i + 1 == shown { big } else { small },
+    }
+
+    /// A tall bar that fills from below, its symbol at the foot.
+    fn shade_slider(&mut self, s: &mut Surface, r: Rect, item: Item, v: f32) {
+        let (k, t) = (self.k, &self.theme);
+        let radius = (30.0 * k).min(r.w as f32 / 2.0);
+        steel::frost(s, r, [radius; 4], t, k);
+        steel::filled(s, r, radius, v, t, k);
+        let size = (24.0 * k).round() as i32;
+        let y = r.y + r.h - size - (16.0 * k) as i32;
+        let covered = (r.h as f32 * v) as i32 > r.y + r.h - y - size / 2;
+        let glyph = match item {
+            Item::Light => "light_mode",
+            _ if v > 0.0 => "volume_up",
+            _ => "volume_off",
+        };
+        let g = icons::glyph(glyph, size, if covered { t.on_primary } else { t.text });
+        s.draw(&g, g.bounds(), r.x + (r.w - size) / 2, y, 1.0);
+    }
+
+    /// What is playing.
+    fn shade_media(&mut self, s: &mut Surface, r: Rect, hits: &mut Vec<(Rect, Item)>) {
+        let Some(m) = &self.pop.media else { return };
+        let (k, t) = (self.k, &self.theme);
+        let px = |v: f32| (v * k).round() as i32;
+        steel::frost(s, r, [30.0 * k; 4], t, k);
+        let d = px(48.0);
+        let b = Rect::new(r.x + px(14.0), r.y + px(14.0), d, d);
+        if let Some(a) = &m.art {
+            let mut a = a.0.covering(d, d);
+            a.cut_corners(a.bounds(), 13.0 * k);
+            s.draw(&a, a.bounds(), b.x, b.y, 1.0);
+        } else {
+            steel::lit(s, b, [13.0 * k; 4], t, k);
+            let g = icons::glyph("music_note", px(26.0), t.on_primary);
+            s.draw(
+                &g,
+                g.bounds(),
+                b.x + (d - g.w) / 2,
+                b.y + (d - g.h) / 2,
+                1.0,
             );
-            s.round_corners(r, [a, a, b, b], solid(plain));
-            let max = (w - px(32.0)) as f32;
-            let one = |t: &str| t.replace('\n', " ");
-            let who = self.text.line(&n.app, 11.5 * k, Weight::Medium, max);
-            let what = self
+        }
+        let x = b.x + d + px(10.0);
+        let max = (r.x + r.w - x - px(12.0)) as f32;
+        let down = if m.artist.is_empty() { 29.0 } else { 21.0 };
+        let l = self.text.line(&m.title, 15.0 * k, Weight::Medium, max);
+        self.text
+            .draw(s, &l, x as f32, b.y as f32 + down * k, solid(t.text));
+        let l = self.text.line(&m.artist, 13.0 * k, Weight::Regular, max);
+        self.text
+            .draw(s, &l, x as f32, b.y as f32 + 39.0 * k, solid(t.text_dim));
+        let (big, y) = (px(50.0), r.y + r.h - px(14.0) - px(25.0));
+        let step = ((r.w - px(28.0) - big) / 2).min(px(64.0));
+        for (i, (glyph, what)) in [
+            ("skip_previous", "Previous"),
+            (if m.playing { "pause" } else { "play_arrow" }, "PlayPause"),
+            ("skip_next", "Next"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cx = r.x + r.w / 2 + (i as i32 - 1) * step;
+            let b = Rect::new(cx - big / 2, y - big / 2, big, big);
+            let ink = if i == 1 {
+                steel::raised(s, b, big as f32 / 2.0, t, k);
+                t.on_primary
+            } else {
+                t.text
+            };
+            let g = icons::glyph(glyph, px(26.0), ink);
+            s.draw(&g, g.bounds(), cx - g.w / 2, y - g.h / 2, 1.0);
+            hits.push((b, Item::Media(what)));
+        }
+    }
+
+    /// How many notifications there are, and the button that clears them.
+    fn shade_title(
+        &mut self,
+        s: &mut Surface,
+        y: i32,
+        at: Column,
+        shown: usize,
+        hits: &mut Vec<(Rect, Item)>,
+    ) {
+        let (k, t) = (at.k, &self.theme);
+        let n = self.shade.notes.len();
+        let base = (y + at.px(29.0)) as f32;
+        if n == 0 {
+            let l = self
                 .text
-                .line(&one(&n.title), 14.0 * k, Weight::Medium, max);
-            let more = self
+                .line("No notifications", 14.0 * k, Weight::Regular, at.w as f32);
+            let x = at.x as f32 + (at.w as f32 - l.width) / 2.0;
+            return self.text.draw(s, &l, x, base, solid(t.text_dim));
+        }
+        let l = self
+            .text
+            .line("Notifications", 19.0 * k, Weight::Strong, at.w as f32);
+        let x = (at.x + at.px(2.0)) as f32;
+        self.text.draw(s, &l, x, base, solid(t.text));
+        if n > shown {
+            let more = format!("{shown} of {n}");
+            let m = self
                 .text
-                .line(&one(&n.body), 13.0 * k, Weight::Regular, max);
-            let x = (r.x + px(16.0)) as f32;
+                .line(&more, 13.0 * k, Weight::Regular, at.w as f32);
             self.text
-                .draw(&mut s, &who, x, (y + px(19.0)) as f32, solid(t.primary));
-            self.text.draw(&mut s, &what, x, (y + px(37.0)) as f32, ink);
-            self.text.draw(&mut s, &more, x, (y + px(55.0)) as f32, dim);
-            hits.push((r, Item::Note(n.id)));
-            y += note + px(2.0);
+                .draw(s, &m, x + l.width + 8.0 * k, base, solid(t.text_dim));
         }
-        let bar = Rect::new((at.w - px(36.0)) / 2, h - px(14.0), px(36.0), px(4.0));
-        s.round(bar, 2.0 * k, color(t.text_dim, 0.6));
-        self.shade.hits = hits;
-        self.layers[Id::Shade as usize].s = s;
-        self.drew(Id::Shade, Rect::new(0, 0, at.w, at.h));
+        let d = at.px(36.0);
+        let r = Rect::new(at.x + at.w - d, y + at.px(5.0), d, d);
+        steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
+        let g = icons::glyph("close", at.px(18.0), t.text);
+        s.draw(
+            &g,
+            g.bounds(),
+            r.x + (d - g.w) / 2,
+            r.y + (d - g.h) / 2,
+            1.0,
+        );
+        hits.push((r, Item::Clear));
+    }
+
+    /// The picture for a notification: its app's icon, where the app is one of those here.
+    pub(super) fn note_face(&mut self, n: &Note, size: i32) -> Surface {
+        let from = n.from.strip_prefix("pshell.").unwrap_or(&n.from);
+        let id = match from {
+            "screenshot" => "gallery",
+            "prefs" => "settings",
+            "call" => "phone",
+            id => id,
+        };
+        let id = self
+            .apps
+            .iter()
+            .find(|a| a.id == id || !n.app.is_empty() && a.name == n.app)
+            .map(|a| a.id.clone());
+        if let Some(id) = id {
+            return self.face(&id).resized(size, size);
+        }
+        let mut s = Surface::new(size, size);
+        let t = &self.theme;
+        let radius = [size as f32 * 0.32; 4];
+        steel::plate(
+            &mut s,
+            Rect::new(0, 0, size, size),
+            radius,
+            t.container_highest,
+            t,
+            self.k,
+        );
+        let g = icons::glyph("notifications", size * 56 / 100, t.text);
+        s.draw(&g, g.bounds(), (size - g.w) / 2, (size - g.h) / 2, 1.0);
+        s
+    }
+
+    /// A notification as a card: its app, what it says, and when it came.
+    pub(super) fn note_card(&mut self, s: &mut Surface, r: Rect, n: &Note, body: Option<&str>) {
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        let d = px(42.0);
+        let f = self.note_face(n, d);
+        s.draw(&f, f.bounds(), r.x + px(14.0), r.y + (r.h - d) / 2, 1.0);
+        let t = &self.theme;
+        let x = r.x + px(14.0) + d + px(12.0);
+        let mid = (r.y + r.h / 2) as f32;
+        let one = |t: &str| t.replace('\n', " ");
+        let when = self.shade.came.get(&n.id).cloned().unwrap_or_default();
+        let w = self
+            .text
+            .line(&when, 12.0 * k, Weight::Regular, r.w as f32 / 3.0);
+        let end = (r.x + r.w - px(16.0)) as f32;
+        self.text
+            .draw(s, &w, end - w.width, mid - 4.5 * k, solid(t.text_dim));
+        let title = if n.title.is_empty() || body.is_some() {
+            &n.app
+        } else {
+            &n.title
+        };
+        let max = end - x as f32 - w.width - 8.0 * k;
+        let l = self.text.line(&one(title), 15.0 * k, Weight::Medium, max);
+        self.text
+            .draw(s, &l, x as f32, mid - 4.0 * k, solid(t.text));
+        let body = body.map_or_else(|| one(&n.body), str::to_owned);
+        let l = self
+            .text
+            .line(&body, 13.5 * k, Weight::Regular, end - x as f32);
+        self.text
+            .draw(s, &l, x as f32, mid + 15.0 * k, solid(t.text_dim));
+    }
+
+    fn shade_note(&mut self, s: &mut Surface, r: Rect, i: usize) {
+        steel::frost(s, r, [24.0 * self.k; 4], &self.theme, self.k);
+        let n = self.shade.notes[i].clone();
+        self.note_card(s, r, &n, None);
     }
 
     /// Draws it again if somebody can see it. Otherwise that waits until it is pulled down.
@@ -505,6 +850,7 @@ impl Launcher {
 
     pub fn set_system(&mut self, mut s: System) {
         s.can_sleep |= self.system.can_sleep; // said once, by another service
+        s.can_warm |= self.system.can_warm;
         if s != self.system {
             // The finger knows better than a report that is already old.
             let held = self.shade.hold;
@@ -554,10 +900,18 @@ impl Launcher {
             .any(|o| (o.id, &o.title, &o.body) == (n.id, &n.title, &n.body));
         self.shade.notes.retain(|o| o.id != n.id);
         if new {
+            let now = clock_face(&self.now);
+            self.shade.came.insert(n.id, now);
+        }
+        if new {
             self.announce(&n);
         }
         self.shade.notes.insert(0, n);
         self.shade.notes.truncate(50);
+        let notes = &self.shade.notes;
+        self.shade
+            .came
+            .retain(|id, _| notes.iter().any(|n| n.id == *id));
         self.notes_changed();
     }
     /// From one of our own apps.
@@ -582,27 +936,41 @@ impl Launcher {
             urgent: from == "phone",
         });
     }
-    #[cfg(any(target_os = "linux", test))]
     pub fn dismiss_screenshot_popup(&mut self) {
-        self.pop_gone(SCREENSHOT_NOTE);
+        self.shot_away();
+        if self.moves.what == Peek::Note && self.pop.note == SCREENSHOT_NOTE {
+            self.pop_gone(SCREENSHOT_NOTE);
+            self.moves.peek.jump(0.0);
+        }
+        self.settle_home();
+    }
+    /// A picture was saved: tapping what is said about that shows it.
+    pub(super) fn picture_kept(&mut self, title: &str, path: std::path::PathBuf) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let body = name.into_owned();
+        self.shade.screenshot = Some(path);
+        self.note(Note {
+            id: SCREENSHOT_NOTE,
+            app: "Screenshots".into(),
+            from: "screenshot".into(),
+            title: title.into(),
+            body,
+            opens: true,
+            urgent: false,
+        });
     }
 
-    #[cfg(any(target_os = "linux", test))]
     pub fn screenshot_finished(&mut self, result: std::io::Result<std::path::PathBuf>) {
         use std::io::ErrorKind;
         let (title, body) = match result {
             Ok(path) => {
-                let body = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                self.shade.screenshot = Some(path);
-                ("Screenshot saved", body)
+                self.shot_kept(&path);
+                return self.picture_kept("Screenshot saved", path);
             }
             Err(e) => {
                 eprintln!("screenshot: {e}");
                 self.shade.screenshot = None;
+                self.shot_away();
                 let reason = match e.kind() {
                     ErrorKind::PermissionDenied => "The Screenshots folder can't be written to.",
                     ErrorKind::StorageFull => "There is no space left.",
@@ -617,7 +985,7 @@ impl Launcher {
             from: "screenshot".into(),
             title: title.into(),
             body,
-            opens: self.shade.screenshot.is_some(),
+            opens: false,
             urgent: false,
         });
     }
@@ -659,16 +1027,31 @@ impl Launcher {
         let (lx, ly) = (x - at.x as f32, y - at.y as f32);
         match what {
             Touch::Down => {
+                if let Some((id, ..)) = self.shade.away.take() {
+                    self.send_away(id);
+                }
+                if self.shade.closes.take().is_some() {
+                    self.draw_shade();
+                }
                 (self.down, self.last) = ((x, y), (x, y));
                 self.speed.start(t, x, y);
                 self.shade.hold = Hold::Press;
+                self.shade.since = t;
                 if self.shade.open.moving() {
                     self.shade.open.jump(self.shade.open.x);
                     self.shade.hold = Hold::Pull;
                     self.shade.from = self.shade.open.x - y / self.shade_travel();
-                } else if let Some(i @ (Item::Light | Item::Sound)) = self.shade_hit(lx, ly) {
-                    self.shade.hold = Hold::Slide(i);
-                    self.slide(i, lx);
+                } else if let Some(i) = self.shade_hit(lx, ly) {
+                    if let Item::Light | Item::Sound = i {
+                        // From where it is, wherever the finger comes down on it.
+                        self.shade.hold = Hold::Slide(i);
+                        self.shade.slid = match i {
+                            Item::Light => self.system.brightness,
+                            _ => self.system.volume,
+                        }
+                        .unwrap_or(0.0);
+                    }
+                    self.sink(i, lx, ly);
                 }
             }
             Touch::Move => {
@@ -676,6 +1059,7 @@ impl Launcher {
                 let (dx, dy) = (x - self.down.0, y - self.down.1);
                 if self.shade.hold == Hold::Press && dx.hypot(dy) > 12.0 * self.k {
                     let hit = self.shade_hit(self.down.0 - at.x as f32, self.down.1 - at.y as f32);
+                    self.lift();
                     self.shade.hold = match hit {
                         Some(Item::Note(id)) if dx.abs() > dy.abs() => Hold::Away(id),
                         _ => {
@@ -689,11 +1073,13 @@ impl Launcher {
                         let p = (self.shade.from + y / self.shade_travel()).clamp(0.0, 1.0);
                         self.shade.open.jump(p);
                     }
-                    Hold::Slide(i) => self.slide(i, lx),
+                    Hold::Slide(i) => self.slide(i, y),
+                    Hold::Away(id) => self.push_note(id, x - self.down.0),
                     _ => {}
                 }
             }
             Touch::Up | Touch::Cancel => {
+                self.lift();
                 match std::mem::replace(&mut self.shade.hold, Hold::Nothing) {
                     Hold::Pull => {
                         let (_, vy) = if what == Touch::Cancel {
@@ -710,13 +1096,22 @@ impl Launcher {
                             .open
                             .go(open as u8 as f32, vy / self.shade_travel());
                     }
-                    Hold::Away(id) if (x - self.down.0).abs() > 80.0 * self.k => {
-                        self.actions.push(Action::NoteGone(id));
-                        self.note_gone(id);
+                    Hold::Away(id) => {
+                        let (by, vx) = (x - self.down.0, self.speed.get(t).0);
+                        let flung = vx.abs() > 500.0 * self.k && vx * by > 0.0;
+                        if what == Touch::Up && (flung || by.abs() > 80.0 * self.k) {
+                            // The rest of the way by itself.
+                            let v = vx.abs().max(1600.0 * self.k) * by.signum();
+                            self.shade.away = Some((id, by, v));
+                        } else {
+                            self.draw_shade();
+                        }
                     }
                     Hold::Press if what == Touch::Up => match self.shade_hit(lx, ly) {
                         Some(i) => self.press(i),
-                        None if !self.shade.card.has(lx, ly) => self.shade.open.go(0.0, 0.0),
+                        None if self.shade_all() || !self.shade.card.has(lx, ly) => {
+                            self.shade.open.go(0.0, 0.0)
+                        }
                         None => {}
                     },
                     _ => {}
@@ -746,93 +1141,260 @@ impl Launcher {
         self.actions.push(Action::Change(Change::Volume(v)));
         self.shade.level_until = self.clock + 1.6;
         self.pop.until = 0.0;
+        self.peeks(Peek::Level);
         self.sound("audio-volume-change");
-        let (w, h, m) = (self.px(300.0), self.px(48.0), self.px(8.0));
+        // Upright, beside the buttons, as thick as a thumb.
+        let (w, h, m) = (self.px(56.0), self.px(200.0), self.px(10.0));
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
-        s.round(
-            s.bounds(),
-            self.px(32.0) as f32,
-            0xff00_0000 | self.theme.container,
+        let r = Rect::new(m, m, w, h);
+        let radius = 24.0 * self.k;
+        s.shadow(r, radius, 9.0 * self.k, self.px(2.0), 0.34);
+        steel::groove(&mut s, r, radius, &self.theme, self.k);
+        steel::filled(&mut s, r, radius, v, &self.theme, self.k);
+        let size = self.px(24.0);
+        let y = r.y + h - size - self.px(16.0);
+        let covered = (h as f32 * v) as i32 > r.y + h - y - size / 2;
+        let g = icons::glyph(
+            match v {
+                v if v <= 0.0 => "volume_off",
+                v if v < 0.5 => "volume_down",
+                _ => "volume_up",
+            },
+            size,
+            if covered {
+                self.theme.on_primary
+            } else {
+                self.theme.text
+            },
         );
-        let plain = if self.theme.dark {
-            self.theme.container_highest
+        s.draw(&g, g.bounds(), r.x + (w - size) / 2, y, 1.0);
+        let l = self.text.line(
+            &format!("{}", (v * 100.0).round()),
+            13.0 * self.k,
+            Weight::Medium,
+            w as f32,
+        );
+        let covered = v > 0.9;
+        let ink = if covered {
+            self.theme.on_primary
         } else {
-            self.theme.surface
+            self.theme.text_dim
         };
-        slider(
+        self.text.draw(
             &mut s,
-            Rect::new(m, m, w, h),
-            v,
-            if v > 0.0 { "volume_up" } else { "volume_off" },
-            &self.theme,
-            plain,
-            self.k,
+            &l,
+            r.x as f32 + (w as f32 - l.width) / 2.0,
+            r.y as f32 + 25.0 * self.k,
+            solid(ink),
         );
         self.layers[Id::Level as usize].set(s);
         self.shade_changed();
     }
 
     /// True while a volume button is held or its bar is still shown.
+    /// The small layer shows something: it comes in, unless the same kind of thing is there already.
+    pub(super) fn peeks(&mut self, what: Peek) {
+        let from = if self.moves.what == what {
+            self.moves.peek.x
+        } else {
+            0.0
+        };
+        (self.moves.what, self.moves.push) = (what, (0.0, 0.0));
+        self.moves.peek = Spring::new(from, 18.0, 0.004).bouncy(0.78);
+        self.moves.peek.go(1.0, 0.0);
+    }
+
     pub(super) fn level_tick(&mut self) -> bool {
         if self.shade.held != 0 && self.clock >= self.shade.again {
             self.shade.again = self.clock + 0.09;
             self.louder(self.shade.held);
         }
-        self.shade.level_until > self.clock || self.pop.until > self.clock
+        let there = match self.moves.what {
+            Peek::Note => self.pop.until > self.clock,
+            Peek::Level => self.shade.level_until > self.clock,
+            Peek::Charge => self.charge_tick(),
+        };
+        if !there && self.moves.peek.to > 0.0 {
+            // Away as fast as it came, without swinging.
+            self.moves.peek = Spring::new(self.moves.peek.x, 18.0, 0.004);
+            self.moves.peek.go(0.0, 0.0);
+        }
+        there
     }
 
     pub(super) fn level_put(&self) -> Option<Put> {
-        let b = self.layers[Id::Level as usize].s.bounds();
-        if let Some(to) = self.popped() {
-            return Some(Put {
-                id: Id::Level,
-                from: b,
-                to,
-            });
+        let (b, k) = (self.layers[Id::Level as usize].s.bounds(), self.k);
+        let p = self.moves.peek.x;
+        if p <= 0.0 || self.shade.open.x > 0.0 || self.lock.on && self.moves.what == Peek::Note {
+            return None;
         }
-        (self.shade.level_until > self.clock).then(|| Put {
-            id: Id::Level,
-            from: b,
-            to: Rect::new((self.w - b.w) / 2, self.d.status + self.px(8.0), b.w, b.h),
-        })
+        let all = Rect::new(0, 0, self.w, self.h);
+        if self.moves.what != Peek::Level {
+            // From above, and wherever a finger pushes it.
+            let to = (self.d.status as f32 + (4.0 - pop::RIM) * k) * p - b.h as f32 * (1.0 - p);
+            let (dx, dy) = self.moves.push;
+            let x = (self.w - b.w) / 2 + dx.round() as i32;
+            return moves::seen(Id::Level, b, x, (to + dy).round() as i32, all);
+        }
+        // Beside the buttons, from the edge.
+        let x = self.w as f32 - (b.w as f32 + 4.0 * k) * p;
+        let y = (self.h / 4).min(self.h - b.h).max(0);
+        moves::seen(Id::Level, b, x.round() as i32, y, all)
     }
 
     fn shade_hit(&self, x: f32, y: f32) -> Option<Item> {
         self.shade.hits.iter().find(|h| h.0.has(x, y)).map(|h| h.1)
     }
 
-    fn slide(&mut self, i: Item, x: f32) {
+    /// A finger moves a slider: as far as it goes itself, and up is more.
+    fn slide(&mut self, i: Item, y: f32) {
         let Some(&(r, _)) = self.shade.hits.iter().find(|h| h.1 == i) else {
             return;
         };
-        let v = ((x - r.x as f32 - r.h as f32 / 2.0) / (r.w - r.h) as f32).clamp(0.0, 1.0);
-        let (old, change, glyph) = match i {
+        let least = if i == Item::Light { 0.02 } else { 0.0 };
+        let v = (self.shade.slid + (self.down.1 - y) / r.h as f32).clamp(least, 1.0);
+        let (old, change, control) = match i {
             Item::Light => (
                 &mut self.system.brightness,
                 Change::Brightness(v),
-                "light_mode",
+                settings::Control::Brightness,
             ),
-            _ => (&mut self.system.volume, Change::Volume(v), "volume_up"),
+            _ => (
+                &mut self.system.volume,
+                Change::Volume(v),
+                settings::Control::Volume,
+            ),
         };
         if old.is_some_and(|o| (o - v).abs() < 0.005) {
             return;
         }
         *old = Some(v);
-        self.settings_slider(if i == Item::Light {
-            settings::Control::Brightness
-        } else {
-            settings::Control::Volume
-        });
+        self.settings_slider(control);
         self.actions.push(Action::Change(change));
-        let plain = if self.theme.dark {
-            self.theme.container_highest
-        } else {
-            self.theme.surface
-        };
-        let s = &mut self.layers[Id::Shade as usize].s;
-        s.clear(r, 0xff00_0000 | self.theme.container);
-        slider(s, r, v, glyph, &self.theme, plain, self.k);
+        self.lift();
+        let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
+        self.shade_wipe(&mut s, r);
+        self.shade_slider(&mut s, r, i, v);
+        self.layers[Id::Shade as usize].s = s;
         self.drew(Id::Shade, r);
+    }
+
+    /// Puts back what a piece of the shade lies on.
+    fn shade_wipe(&self, s: &mut Surface, r: Rect) {
+        match &self.shade.soft {
+            Some(b) => s.draw(b, r, r.x, r.y, 1.0),
+            None => s.clear(r, solid(self.theme.surface)),
+        }
+    }
+
+    /// What a finger is on gives way a little.
+    fn sink(&mut self, i: Item, x: f32, y: f32) {
+        self.lift();
+        let Some(&(r, _)) = self.shade.hits.iter().find(|h| h.1 == i && h.0.has(x, y)) else {
+            return;
+        };
+        let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
+        let mut was = Surface::new(r.w, r.h);
+        was.draw(&s, r, 0, 0, 1.0);
+        self.shade_wipe(&mut s, r);
+        let by = self.px(3.0).min(r.w / 12).max(1);
+        let small = was.resized(r.w - 2 * by, r.h - 2 * by);
+        s.draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
+        self.layers[Id::Shade as usize].s = s;
+        self.shade.lit = Some((r, was));
+        self.drew(Id::Shade, r);
+    }
+    fn lift(&mut self) {
+        if let Some((r, was)) = self.shade.lit.take() {
+            self.layers[Id::Shade as usize]
+                .s
+                .draw(&was, was.bounds(), r.x, r.y, 1.0);
+            self.drew(Id::Shade, r);
+        }
+    }
+
+    /// A notification follows the finger that pushes it out.
+    fn push_note(&mut self, id: u32, by: f32) {
+        let Some(&(r, _)) = self.shade.hits.iter().find(|h| h.1 == Item::Note(id)) else {
+            return;
+        };
+        let Some(i) = self.shade.notes.iter().position(|n| n.id == id) else {
+            return;
+        };
+        let all = Rect::new(0, r.y, self.shade.card.w, r.h);
+        let mut card = Surface::new(r.w, r.h);
+        self.shade_note(&mut card, Rect::new(0, 0, r.w, r.h), i);
+        let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
+        self.shade_wipe(&mut s, all);
+        let fade = 1.0 - (by.abs() / self.w as f32).clamp(0.0, 0.8);
+        s.draw(&card, card.bounds(), r.x + by as i32, r.y, fade);
+        self.layers[Id::Shade as usize].s = s;
+        self.drew(Id::Shade, all);
+    }
+
+    /// It is out of sight: those below it come up.
+    fn send_away(&mut self, id: u32) {
+        let place = |s: &Shade, id: u32| {
+            let hit = s.hits.iter().find(|h| h.1 == Item::Note(id));
+            hit.map(|h| h.0)
+        };
+        let below = self.shade.notes.iter().skip_while(|n| n.id != id).skip(1);
+        let last = below.filter_map(|n| place(&self.shade, n.id)).last();
+        let here = place(&self.shade, id);
+        self.actions.push(Action::NoteGone(id));
+        let rest = here.zip(last).map(|(r, last)| {
+            let step = r.h + self.px(8.0);
+            let from = Rect::new(r.x, r.y + step, r.w, last.y + last.h - r.y - step);
+            let mut s = Surface::new(from.w, from.h);
+            s.draw(&self.layers[Id::Shade as usize].s, from, 0, 0, 1.0);
+            let mut up = Spring::new(step as f32, 18.0, 0.5);
+            up.go(0.0, 0.0);
+            (s, r, up)
+        });
+        self.note_gone(id);
+        self.shade.closes = rest;
+    }
+    /// What moves inside it by itself.
+    pub(super) fn shade_tick(&mut self, dt: f32) -> bool {
+        if self.shade.shoot && self.shade.open.x == 0.0 && !self.shade.open.moving() {
+            self.shade.shoot = false;
+            self.request_screenshot();
+        }
+        if self.shade.open.x == 0.0 {
+            if let Some((id, ..)) = self.shade.away.take() {
+                self.send_away(id);
+            }
+            self.shade.closes = None;
+            return false;
+        }
+        let part = dt / crate::draw::motion::scale().max(0.01);
+        if let Some((id, by, v)) = self.shade.away {
+            let by = by + v * part;
+            if by.abs() < self.w as f32 {
+                self.shade.away = Some((id, by, v * (1.0 + 3.0 * part)));
+                self.push_note(id, by);
+            } else {
+                self.shade.away = None;
+                self.send_away(id);
+            }
+            return true;
+        }
+        let Some((rest, r, mut up)) = self.shade.closes.take() else {
+            return false;
+        };
+        up.step(dt);
+        if !up.moving() {
+            self.draw_shade();
+            return true;
+        }
+        let all = Rect::new(r.x, r.y, r.w, rest.h + r.h + self.px(8.0));
+        let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
+        self.shade_wipe(&mut s, all);
+        s.draw(&rest, rest.bounds(), r.x, r.y + up.x.round() as i32, 1.0);
+        self.layers[Id::Shade as usize].s = s;
+        self.drew(Id::Shade, all);
+        self.shade.closes = Some((rest, r, up));
+        true
     }
 
     fn press(&mut self, i: Item) {
@@ -871,6 +1433,24 @@ impl Launcher {
                 self.actions.push(Action::Save(vec![k]));
                 self.reload();
             }
+            Item::Awake | Item::Desktop | Item::Night => {
+                let k = match i {
+                    Item::Awake => "awake",
+                    Item::Night => "nightLight",
+                    _ => "desktop",
+                };
+                let on = self.cfg.on(k);
+                self.cfg.all.insert(k.into(), (!on).into());
+                self.actions.push(Action::Save(vec![k]));
+            }
+            Item::Shot => {
+                // Of what is below, once this is out of the way.
+                self.shade.shoot = true;
+                return self.shade.open.go(0.0, 0.0);
+            }
+            Item::Lock => return self.lock_now(),
+            Item::Power => return self.open_menu(),
+            Item::Edit => return self.settings_shortcut("QuickSettings"),
             Item::Settings => {
                 let at = self.shade_at();
                 return self.launch_from("settings", Rect::new(at.x + at.w - 40, at.y + 30, 1, 1));
@@ -906,9 +1486,10 @@ impl Launcher {
             self.actions.push(Action::NoteOpen(id));
         }
         self.actions.push(Action::NoteGone(id));
-        let app = self.apps.iter().find(|a| {
-            a.id == n.from || Some(a.id.as_str()) == n.from.strip_prefix("pshellmaterial.")
-        });
+        let app = self
+            .apps
+            .iter()
+            .find(|a| a.id == n.from || Some(a.id.as_str()) == n.from.strip_prefix("pshell."));
         match app {
             Some(a) if self.front() != Some(&a.id) => {
                 self.launch_from(&a.id.clone(), self.shade_at());

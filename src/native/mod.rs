@@ -24,6 +24,8 @@ pub struct Cx<'a> {
     pub line: &'a mut Line,
     pub sys: &'a crate::launcher::System,
     pub apps: &'a [crate::apps::App],
+    /// Pictures of the status bar's signs, by setting and style.
+    pub signs: &'a std::collections::HashMap<String, Pic>,
 }
 impl<'a> std::ops::Deref for Cx<'a> {
     type Target = pshell_kit::app::Cx<'a>;
@@ -68,6 +70,8 @@ pub trait App {
     fn opened(&mut self, what: &str, cx: &mut Cx) {}
     /// It isn't in front any more.
     fn left(&mut self, cx: &mut Cx) {}
+    /// Something else saved a file while this was open.
+    fn files_changed(&mut self, cx: &mut Cx) {}
     /// These items of the body are on the screen now.
     fn seen(&mut self, items: Range<usize>, cx: &mut Cx) {}
     /// Seconds between calls of `beat` while it is in front.

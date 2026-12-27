@@ -270,7 +270,7 @@ impl Launcher {
         } {
             put(3, &mut at, wide, k);
         }
-        let back = 0xff00_0000 | self.theme.container;
+        let back = 0xff00_0000 | self.theme.surface;
         if !self.blurs() {
             self.keys_back = None;
         } else if self.keys_back.as_ref().is_none_or(|f| (f.w, f.h) != (w, h)) {
@@ -288,7 +288,7 @@ impl Launcher {
         for i in 0..self.keys.list.len() {
             self.draw_key(i, false);
         }
-        self.draw_pill(Id::Keys, h - self.nav(), 0xff00_0000 | self.theme.text);
+        self.draw_strip(Id::Keys, h - self.nav(), 0xff00_0000 | self.theme.text);
         self.drew(Id::Keys, Rect::new(0, 0, w, h));
     }
 
@@ -298,36 +298,15 @@ impl Launcher {
         };
         let (gx, gy) = (self.px(3.0), self.px(4.0));
         let r = Rect::new(all.x + gx, all.y + gy, all.w - 2 * gx, all.h - 2 * gy);
-        let t = &self.theme;
+        let t = self.theme.clone();
         let plain = matches!(key, Key::Char(_));
         let lit = key == Key::Shift && self.keys.shift > 0 && self.keys.page == 0;
-        let (mut back, ink) = match key {
-            Key::Enter => (t.primary, t.on_primary),
-            _ if lit => (t.primary_container, t.text),
-            _ if plain => (
-                if t.dark {
-                    t.container_highest
-                } else {
-                    t.surface
-                },
-                t.text,
-            ),
-            _ => (
-                if t.dark {
-                    t.container_high
-                } else {
-                    t.secondary_container
-                },
-                t.text,
-            ),
-        };
-        if pressed {
-            back = mix(back, ink, 0.25);
-        }
-        if plain && !pressed && !self.cfg.on("kbdBorders") {
-            back = t.container;
-        }
-        let under = 0xff00_0000 | t.container;
+        // Letters are a little brighter than the keys beside them, and what is on is bright steel.
+        let bright = key == Key::Enter || lit || pressed && plain;
+        let bare = plain && !pressed && !self.cfg.on("kbdBorders");
+        let ink = if bright { t.on_primary } else { t.text };
+        let under = 0xff00_0000 | t.surface;
+        let drop = self.px(1.2).max(1);
         let (word, glyph) = match key {
             Key::Char(' ') => (String::new(), ""),
             Key::Char(c) => (self.cased(c).to_string(), ""),
@@ -367,15 +346,31 @@ impl Launcher {
         };
         let s = &mut self.layers[Id::Keys as usize].s;
         s.clear(all, under);
-        match &self.keys_back {
-            Some(f) => {
-                s.draw(f, all, all.x, all.y, 1.0);
-                // Keys without borders are only their letter on the frost.
-                if back != t.container {
-                    s.round(r, 8.0 * self.k, color(back, 0.9));
-                }
+        if let Some(f) = &self.keys_back {
+            s.draw(f, all, all.x, all.y, 1.0);
+        }
+        let radius = 9.0 * self.k;
+        if bright {
+            steel::lit(s, r, [radius; 4], &t, self.k);
+        } else if !bare {
+            let face = match (plain, t.dark) {
+                (true, true) => color(0xdeeaf6, 0.20),
+                (false, true) => color(0xdeeaf6, if pressed { 0.22 } else { 0.09 }),
+                (true, false) => color(0xffffff, 0.94),
+                (false, false) => color(0xffffff, if pressed { 0.94 } else { 0.40 }),
+            };
+            // Its lower edge is in the dark, as a real one's.
+            let low = Rect::new(r.x, r.y + drop, r.w, r.h);
+            s.round(low, radius, color(0, if t.dark { 0.42 } else { 0.22 }));
+            if let Some(f) = &self.keys_back {
+                let mut top = Surface::new(r.w, r.h);
+                top.draw(f, r, 0, 0, 1.0);
+                top.cut_corners(top.bounds(), radius);
+                s.draw(&top, top.bounds(), r.x, r.y, 1.0);
+            } else {
+                s.round(r, radius, under);
             }
-            None => s.round(r, 8.0 * self.k, 0xff00_0000 | back),
+            s.round(r, radius, face);
         }
         if !word.is_empty() {
             // Pressed, the letter grows, so that it shows past the thumb.
@@ -383,7 +378,7 @@ impl Launcher {
             let size = if plain && (pressed || picture) {
                 27.0
             } else if plain {
-                21.0
+                22.5
             } else {
                 15.0
             } * self.k;
@@ -442,11 +437,8 @@ impl Launcher {
             let scene = self.scene_below(None);
             self.compose_scene(&mut all, &scene);
         }
-        let mut s = Surface::new(w, h);
-        s.draw(&all, Rect::new(0, self.h - h, w, h), 0, 0, 1.0);
-        let mut s = s.blurred();
-        let veil = if self.theme.dark { 0.6 } else { 0.45 };
-        s.fill(s.bounds(), color(self.theme.container, veil));
+        let part = Rect::new(0, self.h - h, w, h);
+        let s = self.behind_glass(&all, part, Pane::Bar, 0.0);
         self.redraws += (w * h) as u64;
         self.frosting = false;
         s
@@ -704,6 +696,12 @@ impl Launcher {
         if v == 1 {
             self.set_screen(true);
         }
+        if self.edit.on && !self.locked() {
+            if v == 1 && code == ESC {
+                self.edit_back();
+            }
+            return;
+        }
         if self.desk.on && self.window.is_none() && !self.locked() {
             // Windows keep their keys, and the key with the logo opens the start menu.
             if code == META {
@@ -856,16 +854,14 @@ impl Launcher {
         let pad = self.px(2.0);
         let s = &mut self.layers[Id::Keys as usize].s;
         let back = Rect::new(all.x - pad, all.y - pad, all.w + 2 * pad, all.h + 2 * pad);
-        s.round(back, 12.0 * self.k, 0xff00_0000 | t.text_dim);
-        s.round(all, 10.0 * self.k, 0xff00_0000 | t.surface);
+        let face = if t.dark { t.container_highest } else { t.plate };
+        steel::plate(s, back, [12.0 * self.k; 4], face, &t, self.k);
         for (j, (b, c)) in boxes.iter().zip(&words).enumerate() {
-            let (fill, ink) = if j == pick {
-                (t.primary, t.on_primary)
-            } else {
-                (t.surface, t.text)
-            };
+            let ink = if j == pick { t.on_primary } else { t.text };
             let r = Rect::new(b.x + pad, b.y + pad, b.w - 2 * pad, b.h - 2 * pad);
-            s.round(r, 8.0 * self.k, 0xff00_0000 | fill);
+            if j == pick {
+                steel::lit(s, r, [9.0 * self.k; 4], &t, self.k);
+            }
             let size = 22.0 * self.k;
             let l = self.text.line(c, size, Weight::Regular, r.w as f32);
             self.text.draw(

@@ -15,8 +15,20 @@ most three show at a time. A layer is drawn once, and after that an animation on
 So opening the app list, turning a page and scrolling must not draw anything. `Launcher::redraws` counts
 what was drawn, and a test keeps it at zero for those three.
 
-Measured on the Xoom (`pshellmaterial --demo`, 1280x800, 60 Hz): 60.0 fps with no late frame and 0.11 ms of
+Measured on the Xoom (`pshell --demo`, 1280x800, 60 Hz): 60.0 fps with no late frame and 0.11 ms of
 work per frame, in 22 MB. With the CPU putting the layers together: 17 fps.
+
+## Glass
+
+`frosted` in pshell-kit (`src/draw/frost.rs`) is the blur: a Gauss with a sigma of 28 dp, then more
+saturation, then a tint that gets denser the further the light is from it, so that text can be read on any
+picture. It is worked out with fractions on a small copy and rounded once, with a grain, so there are no
+bands. It is drawn once, as something opens, on up to four cores; moving it costs nothing.
+
+The lock screen (`src/launcher/glass.rs`) is the exception to drawing nothing while things move. As it lifts,
+its lower 66 dp are drawn for each frame, from the layers below. The PIN pad and the time draw the whole
+layer, line by line from two pictures. `glass_speed`, an ignored test, says what a frame of each costs. Without
+NEON, or with **Glass** off, the lock screen only slides.
 
 ## Parts
 
@@ -24,7 +36,7 @@ work per frame, in 22 MB. With the CPU putting the layers together: 17 fps.
 |---|---|
 | `src/draw/` | Surfaces, text, icons, Material colours and motion |
 | `src/apps/` | App discovery, GTK and Qt themes, terminal and Waydroid |
-| `src/launcher/` | Gestures, panels, recent apps, calculator and clock |
+| `src/launcher/` | Gestures and buttons, panels, lock screen, recent apps, calculator and clock |
 | `src/native/` | Built-in app toolkit, setup, settings and other apps |
 | `src/screen/` | Display planes, rotation, touch, keyboard, buttons and Wayland |
 | `src/services/` | Device information and D-Bus services |

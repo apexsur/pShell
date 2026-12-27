@@ -24,15 +24,47 @@ const OWN: &[(&str, &str)] = own!(
     "settings"
 );
 
-/// Shell controls specific to pShellMaterial live beside its app icons.
-pub fn glyph(name: &str, px: i32, rgb: u32) -> Surface {
-    if name == "screenshot" {
-        let art = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#{rgb:06x}" d="M7 3H5a2 2 0 0 0-2 2v2h2V5h2zm10 0v2h2v2h2V5a2 2 0 0 0-2-2zM3 17v2a2 2 0 0 0 2 2h2v-2H5v-2zm16 0v2h-2v2h2a2 2 0 0 0 2-2v-2zM9 7h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v6h6V9z"/></svg>"##
-        );
-        return svg(art.as_bytes(), px).unwrap_or_else(|| Surface::new(px, px));
+/// The same apps as pictures: `own` gives each app a colour, the others keep to one.
+macro_rules! sets {
+    ($($set:literal),*) => { &[$(($set, sets!(@ $set, "calculator" "calendar" "clock" "files" "flick" "gallery"
+        "messages" "music" "notes" "phone" "settings" "terminal"))),*] };
+    (@ $set:literal, $($n:literal)*) => { &[$(($n, [
+        include_bytes!(concat!("../../data/icons/", $set, "/small/", $n, ".webp")),
+        include_bytes!(concat!("../../data/icons/", $set, "/", $n, ".webp")),
+    ])),*] };
+}
+/// Every picture is there twice: 96 pixels wide, which a slow device unpacks in a third of the time, and 256.
+type Set = [(&'static str, [&'static [u8]; 2])];
+const SETS: &[(&str, &Set)] = sets!("own", "steel", "amber", "blue", "red", "green");
+
+/// An app's picture from one of the sets, with the shape it was drawn in. Kept in the size it was asked for,
+/// because unpacking one takes far longer than drawing it, and a new theme asks for all of them again.
+fn from_set(set: &str, id: &str, px: i32) -> Option<Surface> {
+    use std::sync::Mutex;
+    type Made = (&'static str, &'static str, i32, Surface);
+    static MADE: Mutex<Vec<Made>> = Mutex::new(vec![]);
+    let id = if id == crate::apps::terminal::ID {
+        "terminal"
+    } else {
+        id
+    };
+    let (set, all) = SETS.iter().find(|s| s.0 == set)?;
+    let (id, art) = all.iter().find(|a| a.0 == id)?;
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = made.iter().find(|m| (m.0, m.1, m.2) == (*set, *id, px)) {
+        return Some(m.3.clone());
     }
-    pshell_kit::draw::icons::glyph(name, px, rgb)
+    let i = image::load_from_memory_with_format(art[(px > 96) as usize], image::ImageFormat::WebP)
+        .ok()?
+        .into_rgba8();
+    let s = Surface::from_rgba(i.width() as i32, i.height() as i32, &i, false).resized(px, px);
+    // Home and the settings each have their size. Older ones, and other sets, are not worth the memory.
+    made.retain(|m| m.0 == *set);
+    if made.len() >= 2 * all.len() {
+        made.remove(0);
+    }
+    made.push((set, id, px, s.clone()));
+    Some(s)
 }
 
 /// The project's logo for a kind of device: phone, tablet, laptop or desktop.
@@ -154,6 +186,16 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         return s;
     }
     if pick.is_none()
+        && let Some(s) = from_set(cfg.str("iconSet"), &app.id, px)
+    {
+        // Already a squircle: only a rounder shape has something to cut off.
+        return if crop && matches!(shape, "circle" | "cookie") {
+            clipped(s)
+        } else {
+            s
+        };
+    }
+    if pick.is_none()
         && let Some(s) = OWN
             .iter()
             .find(|o| o.0 == app.id)
@@ -224,5 +266,78 @@ mod tests {
             glyph("screenshot", 24, 0xffffff).px,
             glyph("apps", 24, 0xffffff).px
         );
+    }
+
+    #[test]
+    fn every_set_has_every_app() {
+        for (set, _) in SETS {
+            let mut seen = vec![];
+            for id in OWN.iter().map(|o| o.0).chain([crate::apps::terminal::ID]) {
+                let large = from_set(set, id, 192)
+                    .unwrap_or_else(|| panic!("{set}: {id}"))
+                    .resized(48, 48);
+                let s = from_set(set, id, 48).unwrap_or_else(|| panic!("{set}: {id}, small"));
+                assert_eq!((s.w, s.h), (48, 48));
+                // Both sizes show the same app.
+                let far = |a: u32, b: u32| {
+                    [0, 8, 16, 24]
+                        .iter()
+                        .map(|c| (a >> c & 255).abs_diff(b >> c & 255))
+                        .sum::<u32>()
+                };
+                let apart = s.px.iter().zip(&large.px).map(|(a, b)| far(*a, *b));
+                assert!(
+                    apart.sum::<u32>() / (48 * 48) < 12,
+                    "{set}: {id} differs in small"
+                );
+                // A corner is clear and the middle is not.
+                assert_eq!(
+                    (s.at(0, 0) >> 24, s.at(24, 24) >> 24),
+                    (0, 255),
+                    "{set}: {id}"
+                );
+                assert!(!seen.contains(&s.px), "{set}: {id} looks like another app");
+                seen.push(s.px);
+            }
+        }
+        assert!(from_set("classic", "clock", 48).is_none());
+        assert!(from_set("own", "firefox", 48).is_none());
+    }
+
+    #[test]
+    fn apps_wear_the_chosen_set() {
+        let mut c = crate::config::Config::load(Path::new("/nonexistent"));
+        let th = Theme::new(c.seed(), false, "tonal");
+        let app = App {
+            id: "clock".into(),
+            glyph: "schedule".into(),
+            color: Some(0x3f51b5),
+            ..Default::default()
+        };
+        let own = face(&app, &c, &th, 96).px;
+        assert_eq!(
+            own,
+            from_set("own", "clock", 96).unwrap().px,
+            "from the start"
+        );
+        let mut looks = vec![own];
+        for set in ["steel", "classic"] {
+            c.all.insert("iconSet".into(), set.into());
+            looks.push(face(&app, &c, &th, 96).px);
+        }
+        // A circle cuts the corners off, and someone's own choice for an app comes first.
+        c.all.insert("iconSet".into(), "own".into());
+        c.all.insert("iconShape".into(), "circle".into());
+        looks.push(face(&app, &c, &th, 96).px);
+        c.all.insert(
+            "icons".into(),
+            serde_json::json!({"clock": {"color": "#ff0000"}}),
+        );
+        looks.push(face(&app, &c, &th, 96).px);
+        c.all.insert("themedIcons".into(), true.into());
+        looks.push(face(&app, &c, &th, 96).px);
+        for (i, l) in looks.iter().enumerate() {
+            assert!(!looks[..i].contains(l), "{i}");
+        }
     }
 }

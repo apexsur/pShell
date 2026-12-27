@@ -3,7 +3,7 @@
 # Draws a few screens with the installed shell, which needs no display, and fails if one can't be drawn.
 set -u
 out=$(mktemp -d) bad=0
-shell=$(command -v pshellmaterial)
+shell=$(command -v pshell)
 run_shell() {
 	if [ -n "${PSHELL_SMOKE_RUNNER:-}" ]; then
 		"$PSHELL_SMOKE_RUNNER" "$shell" "$@"
@@ -17,8 +17,8 @@ try() {
 	else echo "FAIL $name"; tail -15 "$out/log"; bad=1; fi
 }
 prefix=$(dirname "$(dirname "$shell")")
-doc="$prefix/share/licenses/pshellmaterial"
-[ -d "$doc" ] || doc="$prefix/share/doc/pshellmaterial"
+doc="$prefix/share/licenses/pshell"
+[ -d "$doc" ] || doc="$prefix/share/doc/pshell"
 for file in copyright licences.txt wallpapers.md licences/AGPL-3.0-or-later.txt \
     licences/Apache-2.0.txt licences/GPL-3.0-only.txt licences/CC0-1.0.txt; do
     if [ ! -s "$doc/$file" ]; then echo "FAIL missing $doc/$file"; bad=1; fi

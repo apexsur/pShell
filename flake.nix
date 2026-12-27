@@ -11,7 +11,7 @@
       nixosModules.default = { pkgs, ... }: {
         services.displayManager.sessionPackages = [ self.packages.${pkgs.system}.default ];
         environment.systemPackages = [ self.packages.${pkgs.system}.default ];
-        security.pam.services.pshellmaterial = { };
+        security.pam.services.pshell = { };
       };
     };
 }

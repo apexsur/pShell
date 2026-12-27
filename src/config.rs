@@ -28,21 +28,26 @@ pub struct Place {
 
 fn defaults() -> Map<String, Value> {
     let v = json!({
-        "seed": "#4285f4", "style": "tonal", "dark": false, "wallpaper": "bloom", "wallpaperInk": "",
+        "seed": "#4285f4", "style": "harpia", "dark": true, "wallpaper": "harpia", "wallpaperInk": "",
         "columns": 4, "rows": 4, "drawerColumns": 5, "labels": true, "showSearch": true, "showGlance": true, "clock24": true,
         "home": ["calculator", "clock", "files", "notes", "settings"],
-        "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "poopterm"],
-        "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": true, "iconSize": 56, "iconShape": "circle", "cropIcons": true,
-        "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockLeft": "none", "lockRight": "none", "showWifi": true, "netSpeed": false,
-        "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "showNotifIcons": true, "fontScale": 1.0,
-        "screenTimeout": 60, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockNotes": true,
+        "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
+        "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconSet": "own", "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
+        "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false,
+        "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
+    });
+    let more = json!({
+        "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "wifiStyle": "arcs", "signalStyle": "steps", "signalWord": true, "nightLight": false, "nightAuto": false, "nightWarmth": 0.55, "chargeShow": true, "tapToLock": true, "showNotifIcons": true, "fontScale": 1.0,
+        "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockNotes": true,
         "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
-        "backEdge": "both", "pill": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "turned": 0, "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
+        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "turned": 0, "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
         "termSize": 13.0, "termKeys": true, "termColors": true, "termAuto": false,
-        "tiles": ["wifi","mobile","bluetooth","dnd","torch","airplane","dark","themed","rotate"]
+        "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock"]
     });
-    v.as_object().cloned().unwrap_or_default()
+    let mut all = v.as_object().cloned().unwrap_or_default();
+    all.extend(more.as_object().cloned().unwrap_or_default());
+    all
 }
 
 /// Whether the device has room for blur: 2 GB of memory and a processor with vector instructions. A Tegra 2,
@@ -56,9 +61,12 @@ pub fn strong() -> bool {
         .find_map(|l| l.strip_prefix("MemTotal:"))
         .and_then(|v| v.trim().trim_end_matches(" kB").trim().parse().ok())
         .unwrap_or(0);
-    let vectors = cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-        || std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|c| c.contains("neon"));
-    kb >= 1_800_000 && vectors
+    kb >= 1_800_000 && vectors()
+}
+/// Whether the processor works on several pixels at once.
+fn vectors() -> bool {
+    !cfg!(target_arch = "arm")
+        || std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|c| c.contains("neon"))
 }
 
 impl Config {
@@ -67,6 +75,8 @@ impl Config {
         let mut cut = false;
         // Blur is for phones that can afford it, unless someone chose.
         all.insert("blur".into(), Value::Bool(strong()));
+        // The glass of the lock screen is for any processor that isn't as old as the Xoom's.
+        all.insert("lockGlass".into(), Value::Bool(vectors()));
         if let Some(Value::Object(saved)) = std::fs::read(file)
             .ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
@@ -82,6 +92,7 @@ impl Config {
                 }
             }
         }
+        let all = all.into_iter().map(|(k, v)| (k, renamed(v))).collect();
         let mut c = Config(Settings {
             file: file.to_owned(),
             all,
@@ -90,15 +101,22 @@ impl Config {
         c
     }
 
-    /// Writes only these keys over what is in the file now: another program may have changed the rest.
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 21] = [
+        const UNSEEN: [&str; 29] = [
+            "nightLight",
+            "nightAuto",
+            "nightWarmth",
+            "chargeShow",
+            "tapToLock",
+            "threeFingers",
             "screenTimeout",
+            "awake",
             "sleepAfter",
             "powerSleeps",
             "tapToWake",
             "lockOnStart",
+            "lockGlass",
             "headsUp",
             "dnd",
             "sounds",
@@ -253,6 +271,23 @@ impl Config {
     }
 }
 
+/// What was saved under a name that has changed since: the terminal, and where the wallpapers are.
+fn renamed(v: Value) -> Value {
+    match v {
+        Value::String(s) => match s.split_once("/share/pshellmaterial/") {
+            Some((a, b)) => format!("{a}/share/pshell/{b}").into(),
+            None => crate::apps::terminal::now(s).into(),
+        },
+        Value::Array(l) => l.into_iter().map(renamed).collect(),
+        Value::Object(m) => m
+            .into_iter()
+            .map(|(k, v)| (crate::apps::terminal::now(k), renamed(v)))
+            .collect::<Map<_, _>>()
+            .into(),
+        v => v,
+    }
+}
+
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()
@@ -264,6 +299,72 @@ fn strings(v: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings are looked up by name, so a misspelt one would quietly be "off" for ever.
+    #[test]
+    fn every_setting_that_is_read_exists() {
+        fn files(d: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    files(&e.path(), out)
+                } else if e.path().extension().is_some_and(|x| x == "rs") {
+                    out.push(e.path())
+                }
+            }
+        }
+        let (all, mut from) = (defaults(), vec![]);
+        // Not there when the test runs on another machine than it was built on.
+        files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut from,
+        );
+        let mut wrong = vec![];
+        for f in from {
+            let text = std::fs::read_to_string(&f).unwrap();
+            for (how, kind) in [
+                ("cfg.on(\"", "a switch"),
+                ("cfg.num(\"", "a number"),
+                ("cfg.str(\"", "a text"),
+                ("cfg.list(\"", "a list"),
+            ] {
+                for key in text.split(how).skip(1).filter_map(|t| t.split('"').next()) {
+                    let fits = match all.get(key) {
+                        Some(Value::Bool(_)) => kind == "a switch",
+                        Some(Value::Number(_)) => kind == "a number",
+                        Some(Value::String(_)) => kind == "a text",
+                        Some(Value::Array(_)) => kind == "a list",
+                        _ => false,
+                    };
+                    if !fits {
+                        wrong.push(format!("{}: {key} is not {kind}", f.display()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn the_terminal_stays_where_it_was() {
+        let f = std::env::temp_dir().join(format!("pshell-renamed-{}", std::process::id()));
+        let old = r#"{"dock": ["phone", "poopterm"], "homeAt": {"poopterm": [0, 1, 2]},
+            "folders": {"folder-1": {"name": "poopterm", "apps": ["poopterm", "notes"]}},
+            "wallpaper": "file:///usr/share/pshellmaterial/wallpapers/a.jpg"}"#;
+        std::fs::write(&f, old).unwrap();
+        let c = Config::load(&f);
+        assert_eq!(c.list("dock"), ["phone", "arara"]);
+        assert_eq!(c.all["homeAt"], json!({"arara": [0, 1, 2]}));
+        assert!(
+            c.all["folders"]
+                .to_string()
+                .contains(r#"["arara","notes"]"#)
+        );
+        assert_eq!(
+            c.str("wallpaper"),
+            "file:///usr/share/pshell/wallpapers/a.jpg"
+        );
+        std::fs::remove_file(f).unwrap();
+    }
 
     #[test]
     fn folders_come_and_go() {

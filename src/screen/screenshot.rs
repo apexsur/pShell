@@ -24,15 +24,45 @@ pub fn save(image: &Surface, debug: bool) -> io::Result<PathBuf> {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is unset"))?;
-        return save_at(image, &runtime, "pshell", true);
+        return save_at(image, &runtime, "pshell", false, true);
     }
     let dir = crate::native::storage::pictures_dir().join("Screenshots");
     fs::create_dir_all(&dir)?;
     let stem = chrono::Local::now().format("Screenshot_%Y-%m-%d_%H-%M-%S");
-    save_at(image, &dir, &stem.to_string(), false)
+    save_at(image, &dir, &stem.to_string(), false, false)
 }
 
-fn save_at(image: &Surface, dir: &Path, stem: &str, replace: bool) -> io::Result<PathBuf> {
+fn rgb(image: &Surface) -> Vec<u8> {
+    image
+        .px
+        .iter()
+        .flat_map(|p| [(*p >> 16) as u8, (*p >> 8) as u8, *p as u8])
+        .collect()
+}
+fn put(image: &Surface, with: impl ImageEncoder) -> io::Result<()> {
+    let (w, h) = (image.w as u32, image.h as u32);
+    with.write_image(&rgb(image), w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| match e {
+            image::ImageError::IoError(e) => e,
+            _ => io::Error::other(e),
+        })
+}
+/// The picture as a file, for other programs.
+pub fn png(image: &Surface) -> io::Result<Vec<u8>> {
+    let mut out = vec![];
+    put(image, image::codecs::png::PngEncoder::new(&mut out))?;
+    Ok(out)
+}
+
+/// Under this name, or with a number after it when there is such a file. A `photo` becomes a JPEG.
+pub fn save_at(
+    image: &Surface,
+    dir: &Path,
+    stem: &str,
+    photo: bool,
+    replace: bool,
+) -> io::Result<PathBuf> {
+    let end = if photo { "jpg" } else { "png" };
     static SEQUENCE: AtomicU32 = AtomicU32::new(0);
     let (temporary, file) = loop {
         let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -53,25 +83,15 @@ fn save_at(image: &Surface, dir: &Path, stem: &str, replace: bool) -> io::Result
     };
     let result = (|| {
         let mut file = BufWriter::new(file);
-        let rgb: Vec<_> = image
-            .px
-            .iter()
-            .flat_map(|p| [(*p >> 16) as u8, (*p >> 8) as u8, *p as u8])
-            .collect();
-        image::codecs::png::PngEncoder::new(&mut file)
-            .write_image(
-                &rgb,
-                image.w as u32,
-                image.h as u32,
-                image::ExtendedColorType::Rgb8,
-            )
-            .map_err(|e| match e {
-                image::ImageError::IoError(e) => e,
-                _ => io::Error::other(e),
-            })?;
+        if photo {
+            let e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 93);
+            put(image, e)?;
+        } else {
+            put(image, image::codecs::png::PngEncoder::new(&mut file))?;
+        }
         file.flush()?;
         if replace {
-            let path = dir.join(format!("{stem}.png"));
+            let path = dir.join(format!("{stem}.{end}"));
             fs::rename(&temporary, &path)?;
             return Ok(path);
         }
@@ -79,9 +99,9 @@ fn save_at(image: &Surface, dir: &Path, stem: &str, replace: bool) -> io::Result
         // cannot overwrite each other, even on filesystems without hard links.
         for n in 0..1000 {
             let name = if n == 0 {
-                format!("{stem}.png")
+                format!("{stem}.{end}")
             } else {
-                format!("{stem}_{n}.png")
+                format!("{stem}_{n}.{end}")
             };
             let path = dir.join(name);
             match OpenOptions::new()
@@ -120,8 +140,8 @@ mod tests {
         let mut image = Surface::new(2, 3);
         image.clear(image.bounds(), 0xff00_8040);
         image.clear(Rect::new(1, 2, 1, 1), 0xff12_34fe);
-        let first = save_at(&image, &dir, "test", false).unwrap();
-        let second = save_at(&image, &dir, "test", false).unwrap();
+        let first = save_at(&image, &dir, "test", false, false).unwrap();
+        let second = save_at(&image, &dir, "test", false, false).unwrap();
         assert_ne!(first, second);
         let decoded = image::open(&second).unwrap().into_rgb8();
         assert_eq!(decoded.dimensions(), (2, 3));
@@ -132,7 +152,7 @@ mod tests {
             0o600
         );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        assert!(save_at(&image, &first, "test", false).is_err());
+        assert!(save_at(&image, &first, "test", false, false).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

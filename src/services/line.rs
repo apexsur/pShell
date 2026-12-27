@@ -26,6 +26,8 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
     Modem(bool),
+    /// How well the network is heard, 0 to 4, and how fast it can be. None without a network.
+    Bars(Option<(u8, &'static str)>),
     Call {
         number: String,
         incoming: bool,
@@ -84,6 +86,7 @@ pub struct Line {
     pub calls: Vec<Past>,
     pub call: Option<Call>,
     pub modem: bool,
+    pub bars: Option<(u8, &'static str)>,
     pub problem: String,
     pub todo: Vec<Order>,
     /// Couldn't be read, so it isn't overwritten.
@@ -328,9 +331,11 @@ impl Line {
             Heard::Modem(on) => {
                 self.modem = on;
                 if !on {
+                    self.bars = None;
                     return self.state(State::Ended);
                 }
             }
+            Heard::Bars(b) => self.bars = b,
             Heard::Call {
                 number,
                 incoming,

@@ -49,5 +49,5 @@ SHAPES = {
 if __name__ == "__main__":
     LOGOS.mkdir(parents=True, exist_ok=True)
     for name, shape in SHAPES.items():
-        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>pShellMaterial</title>{badge()}{shape}</svg>\n'
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>pShell</title>{badge()}{shape}</svg>\n'
         (LOGOS / f"{name}.svg").write_text(svg)

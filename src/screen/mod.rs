@@ -2,9 +2,16 @@
 //! The real screen: display, touch, rotation and the windows of other apps.
 
 #[cfg(target_os = "linux")]
-pub mod kms;
-#[cfg(any(target_os = "linux", test))]
+mod demo;
+#[cfg(target_os = "linux")]
+mod kms;
+#[cfg(target_os = "linux")]
+mod plugs;
+#[cfg(target_os = "linux")]
+mod pool;
 pub(crate) mod screenshot;
+#[cfg(target_os = "linux")]
+pub mod session;
 #[cfg(target_os = "linux")]
 pub mod touch;
 pub mod turn;

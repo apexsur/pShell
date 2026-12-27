@@ -33,4 +33,4 @@ exec qemu-system-aarch64 -name "Arch Linux ARM" -machine virt,gic-version=max -a
   -device virtio-tablet-pci -device virtio-keyboard-pci \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:"${VM_SSH_PORT:-2299}"-:22 \
   -audiodev "$([ "$(uname -s)" = Darwin ] && echo coreaudio || echo none)",id=sound -device intel-hda -device hda-output,audiodev=sound \
-  -device virtio-rng-pci -serial "file:$here/boot.log" -monitor unix:"${TMPDIR:-/tmp}/pshellmaterial-vm.sock",server,nowait "$@"
+  -device virtio-rng-pci -serial "file:$here/boot.log" -monitor unix:"${TMPDIR:-/tmp}/pshell-vm.sock",server,nowait "$@"

@@ -63,7 +63,7 @@ X
  curl -fsSL "https://gitlab.postmarketos.org/postmarketOS/mobile-config-firefox/-/archive/$v/mobile-config-firefox-$v.tar.gz" -o m.tgz
  echo "3bf2f2db0de74a0e4a5a38c22128788799ba5ad3e5deed167a4b37b13cd05795  m.tgz" | sha256sum -c --quiet
  tar xzf m.tgz; make -s -C "mobile-config-firefox-$v" install >/dev/null; rm -rf m.tgz "mobile-config-firefox-$v")
-echo pshellmaterial > /etc/hostname
+echo pshell > /etc/hostname
 ln -sf "/usr/share/zoneinfo/$ZONE" /etc/localtime
 echo 'en_GB.UTF-8 UTF-8' >> /etc/locale.gen; echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen; locale-gen
 echo LANG=en_GB.UTF-8 > /etc/locale.conf
@@ -76,16 +76,16 @@ install -d -m700 -o phone -g phone /home/phone/.ssh
 install -m600 -o phone -g phone /root/key.pub /home/phone/.ssh/authorized_keys
 printf 'PasswordAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/10-keys.conf
 
-install -m644 /usr/share/doc/pshellmaterial/greetd.toml /etc/greetd/config.toml
+install -m644 /usr/share/doc/pshell/greetd.toml /etc/greetd/config.toml
 cat >> /etc/greetd/config.toml <<'X'
 
 # Straight into the shell after starting; logging out shows the login screen.
 [initial_session]
-command = "pshellmaterial-session"
+command = "pshell-session"
 user = "phone"
 X
-usermod -aG video,input greeter; install -d -o greeter -g greeter /var/lib/pshellmaterial-greeter
-echo PSHELLMATERIAL_SCALE=1 >> /etc/environment
+usermod -aG video,input greeter; install -d -o greeter -g greeter /var/lib/pshell-greeter
+echo PSHELL_SCALE=1 >> /etc/environment
 systemctl disable systemd-networkd systemd-networkd-wait-online 2>/dev/null || true
 systemctl enable NetworkManager ModemManager bluetooth greetd sshd systemd-resolved
 systemctl set-default graphical.target

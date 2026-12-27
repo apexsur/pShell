@@ -71,79 +71,11 @@ mod text2 {
     use self::__interfaces::*;
     wayland_scanner::generate_server_code!("data/protocols/text-input-unstable-v2.xml");
 }
+use super::pool::Pool;
 use text2::{
     zwp_text_input_manager_v2::{self, ZwpTextInputManagerV2},
     zwp_text_input_v2::{self, ZwpTextInputV2},
 };
-
-// --- memory shared with apps --------------------------------------------
-
-/// Read only, and never read past the file's end: an app may shrink it at any time.
-struct Pool {
-    fd: OwnedFd,
-    map: Mutex<(usize, usize)>, // address and length
-}
-
-impl Pool {
-    fn new(fd: OwnedFd, size: usize) -> Option<Pool> {
-        let p = Pool {
-            fd,
-            map: Mutex::new((0, 0)),
-        };
-        p.remap(size).then_some(p)
-    }
-    fn remap(&self, size: usize) -> bool {
-        // SAFETY: a new read-only mapping of a file we own a handle of; the kernel chooses the address.
-        let at = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                size,
-                libc::PROT_READ,
-                libc::MAP_SHARED,
-                self.fd.as_raw_fd(),
-                0,
-            )
-        };
-        if size == 0 || at == libc::MAP_FAILED {
-            return false;
-        }
-        let Ok(mut m) = self.map.lock() else {
-            return false;
-        };
-        let old = std::mem::replace(&mut *m, (at as usize, size));
-        unmap(old);
-        true
-    }
-    fn with(&self, f: impl FnOnce(&[u8])) {
-        // SAFETY: zero is a valid value for every field of this plain struct.
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: the kernel fills in the one struct given.
-        if unsafe { libc::fstat(self.fd.as_raw_fd(), &mut st) } != 0 {
-            return;
-        }
-        let Ok(m) = self.map.lock() else { return };
-        let len = m.1.min(st.st_size.max(0) as usize);
-        if m.0 != 0 && len > 0 {
-            // SAFETY: mapped for at least this long, and the lock keeps the mapping while `f` runs.
-            f(unsafe { std::slice::from_raw_parts(m.0 as *const u8, len) });
-        }
-    }
-}
-
-fn unmap((at, len): (usize, usize)) {
-    if at != 0 {
-        // SAFETY: exactly what mmap gave us, and nobody uses it any more.
-        unsafe { libc::munmap(at as *mut _, len) };
-    }
-}
-
-impl Drop for Pool {
-    fn drop(&mut self) {
-        if let Ok(m) = self.map.lock() {
-            unmap(*m);
-        }
-    }
-}
 
 pub struct Picture {
     pool: Arc<Pool>,
@@ -351,7 +283,7 @@ pub struct State {
     touches: Vec<WlTouch>,
     texts: Vec<TextInput>,
     devices: Vec<WlDataDevice>,
-    clipboard: Option<WlDataSource>,
+    clipboard: Option<Copied>,
     fingers: HashMap<i32, (ObjectId, (f32, f32))>,
     keymap: Option<(OwnedFd, u32)>,
     /// Keys like Shift that are down on a real keyboard, and Caps Lock.
@@ -526,7 +458,7 @@ impl Server {
             ("MOZ_ENABLE_WAYLAND", "1"),
             ("ELECTRON_OZONE_PLATFORM_HINT", "wayland"),
             ("XDG_SESSION_TYPE", "wayland"),
-            ("XDG_CURRENT_DESKTOP", "pShellMaterial"),
+            ("XDG_CURRENT_DESKTOP", "pShell"),
             ("QT_WAYLAND_TEXT_INPUT_PROTOCOL", "zwp_text_input_v2"),
             ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
         ] {
@@ -710,7 +642,6 @@ impl State {
         self.refocus();
     }
 
-
     /// Where the next window opens: a little lower and further right than the one before.
     fn next_rect(&self) -> Rect {
         self.next_rect_at(self.tasks.len())
@@ -720,7 +651,9 @@ impl State {
         let step = (n % 8) as i32 * 28 * k;
         let (w, h) = (a.w * 2 / 3, (a.h - self.bar) * 2 / 3);
         let x = (a.x + a.w / 8 + step).min(a.x + a.w - w).max(a.x);
-        let y = (a.y + self.bar + a.h / 16 + step).min(a.y + a.h - h).max(a.y + self.bar);
+        let y = (a.y + self.bar + a.h / 16 + step)
+            .min(a.y + a.h - h)
+            .max(a.y + self.bar);
         Rect::new(x, y, w, h)
     }
 
@@ -852,7 +785,11 @@ impl State {
         }
     }
 
-    /// The device was turned.
+    /// Pixels per unit of the apps, for another monitor.
+    pub fn set_scale(&mut self, k: f32) {
+        self.k = k.round().max(1.0) as i32;
+    }
+    /// The device was turned, or has another monitor.
     pub fn set_size(&mut self, w: i32, h: i32) {
         self.size = (w, h);
         self.outputs.retain(|o| o.is_alive());
@@ -870,7 +807,7 @@ impl State {
             mm(w),
             mm(h),
             wl_output::Subpixel::Unknown,
-            "pShellMaterial".into(),
+            "pShell".into(),
             "screen".into(),
             wl_output::Transform::Normal,
         );
@@ -951,6 +888,14 @@ impl State {
         self.offer_clipboard();
     }
 
+    /// Something the shell itself copied.
+    pub fn copy(&mut self, kind: &'static str, data: Arc<[u8]>) {
+        if let Some(Copied::App(old)) = self.clipboard.replace(Copied::Own(kind, data)) {
+            old.cancelled();
+        }
+        self.offer_clipboard();
+    }
+
     fn offer_clipboard(&self) {
         let Some(f) = self.focus.as_ref().and_then(|o| self.surfs.get(o)) else {
             return;
@@ -960,25 +905,16 @@ impl State {
             .iter()
             .filter(|d| d.id().same_client_as(&f.res.id()))
         {
-            let Some(src) = self.clipboard.as_ref().filter(|s| s.is_alive()) else {
+            let Some(src) = self.clipboard.as_ref().filter(|s| s.there()) else {
                 d.selection(None);
                 continue;
             };
             let Some(c) = d.client() else { continue };
-            if let Ok(o) = c.create_resource::<WlDataOffer, WlDataSource, State>(
-                &self.dh,
-                d.version(),
-                src.clone(),
-            ) {
+            if let Ok(o) =
+                c.create_resource::<WlDataOffer, Copied, State>(&self.dh, d.version(), src.clone())
+            {
                 d.data_offer(&o);
-                for m in src
-                    .data::<Mutex<Vec<String>>>()
-                    .and_then(|m| m.lock().ok())
-                    .iter()
-                    .flat_map(|m| m.iter())
-                {
-                    o.offer(m.clone());
-                }
+                src.kinds().into_iter().for_each(|m| o.offer(m));
                 d.selection(Some(&o));
             }
         }
@@ -2175,6 +2111,48 @@ impl Dispatch<WlTouch, ()> for State {
 
 // --- copy and paste ----
 
+/// What was copied last: an app has it, or the shell itself.
+#[derive(Clone)]
+enum Copied {
+    App(WlDataSource),
+    Own(&'static str, Arc<[u8]>),
+}
+impl Copied {
+    fn there(&self) -> bool {
+        match self {
+            Copied::App(s) => s.is_alive(),
+            Copied::Own(..) => true,
+        }
+    }
+    fn kinds(&self) -> Vec<String> {
+        match self {
+            Copied::App(s) => s
+                .data::<Mutex<Vec<String>>>()
+                .and_then(|m| m.lock().ok().map(|m| m.clone()))
+                .unwrap_or_default(),
+            Copied::Own(kind, _) => vec![(*kind).into()],
+        }
+    }
+    fn send(&self, kind: String, to: OwnedFd) {
+        match self {
+            Copied::App(s) => s.send(kind, to.as_fd()),
+            Copied::Own(own, data) if kind == *own => {
+                // An app may take its time to read it.
+                let data = data.clone();
+                let write = move || {
+                    let _ = std::io::Write::write_all(&mut std::fs::File::from(to), &data);
+                };
+                drop(
+                    std::thread::Builder::new()
+                        .name("paste".into())
+                        .spawn(write),
+                );
+            }
+            Copied::Own(..) => {}
+        }
+    }
+}
+
 impl Dispatch<WlDataDeviceManager, ()> for State {
     fn request(
         st: &mut State,
@@ -2212,7 +2190,7 @@ impl Dispatch<WlDataSource, Mutex<Vec<String>>> for State {
         }
     }
     fn destroyed(st: &mut State, _: ClientId, s: &WlDataSource, _: &Mutex<Vec<String>>) {
-        if st.clipboard.as_ref() == Some(s) {
+        if matches!(&st.clipboard, Some(Copied::App(o)) if o == s) {
             st.clipboard = None;
         }
     }
@@ -2232,8 +2210,10 @@ impl Dispatch<WlDataDevice, ()> for State {
             if st.focus.as_ref().is_none_or(|f| !f.same_client_as(&d.id())) {
                 return;
             }
-            if let Some(old) = std::mem::replace(&mut st.clipboard, source)
-                .filter(|o| Some(o) != st.clipboard.as_ref())
+            let new = source.map(Copied::App);
+            let same = matches!((&st.clipboard, &new), (Some(Copied::App(a)), Some(Copied::App(b))) if a == b);
+            if let Some(Copied::App(old)) = std::mem::replace(&mut st.clipboard, new)
+                && !same
             {
                 old.cancelled();
             }
@@ -2244,18 +2224,18 @@ impl Dispatch<WlDataDevice, ()> for State {
         st.devices.retain(|o| o != d);
     }
 }
-impl Dispatch<WlDataOffer, WlDataSource> for State {
+impl Dispatch<WlDataOffer, Copied> for State {
     fn request(
         _: &mut State,
         _: &Client,
         _: &WlDataOffer,
         r: wl_data_offer::Request,
-        src: &WlDataSource,
+        src: &Copied,
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,
     ) {
         if let wl_data_offer::Request::Receive { mime_type, fd } = r {
-            src.send(mime_type, fd.as_fd());
+            src.send(mime_type, fd);
         }
     }
 }

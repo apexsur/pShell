@@ -3,6 +3,7 @@
 
 use super::storage::bytes;
 use super::*;
+use crate::draw::signs;
 use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
@@ -32,6 +33,8 @@ enum P {
     Wallpapers,
     Cutouts,
     Tiles,
+    /// Setting, and the signs of the status bar it can be.
+    Signs(&'static str, &'static [(&'static str, &'static str)]),
     Page(&'static str, &'static str, &'static str, &'static str),
 }
 #[derive(Clone, Copy)]
@@ -64,13 +67,18 @@ const SEEDS: [(&str, u32); 10] = [
     ("Indigo", 0x3f51b5),
 ];
 /// Quick settings tiles: name in the settings, name on the screen, glyph.
-const TILES: [(&str, &str, &str); 8] = [
+const TILES: [(&str, &str, &str); 13] = [
     ("wifi", "Wi-Fi", "wifi"),
     ("bluetooth", "Bluetooth", "bluetooth"),
     ("airplane", "Airplane mode", "flight"),
     ("dnd", "Do not disturb", "do_not_disturb_on"),
     ("torch", "Torch", "bolt"),
     ("rotate", "Auto-rotate", "screen_rotation"),
+    ("night", "Night light", "bedtime"),
+    ("awake", "Stay awake", "light_mode"),
+    ("shot", "Screenshot", "screenshot"),
+    ("lock", "Lock", "lock"),
+    ("desktop", "Desktop mode", "computer"),
     ("dark", "Dark theme", "dark_mode"),
     ("themed", "Themed icons", "palette"),
 ];
@@ -162,6 +170,20 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Desktop mode",
                     "Windows, a taskbar and a mouse, for big screens",
                 ),
+                Head("Night light"),
+                Switch(
+                    "nightLight",
+                    "bedtime",
+                    "Warm colours",
+                    "Less blue, easier on the eyes in the evening",
+                ),
+                Switch(
+                    "nightAuto",
+                    "schedule",
+                    "Every evening",
+                    "On at 20:00 and off at 7:00",
+                ),
+                Range("nightWarmth", "How warm", 0.1, 1.0, 0.05, Percent),
                 Head("Text and motion"),
                 Range("fontScale", "Text size", 0.8, 1.5, 0.05, Percent),
                 Pick(
@@ -221,6 +243,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "style",
                     "Style",
                     &[
+                        ("harpia", "Harpia"),
                         ("tonal", "Tonal"),
                         ("expressive", "Expressive"),
                         ("vibrant", "Vibrant"),
@@ -252,7 +275,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 ),
                 Head("Show"),
                 Switch("labels", "chat", "App labels", ""),
-                Switch("showGlance", "event", "Day and date", ""),
+                Pick(
+                    "dockShape",
+                    "Dock",
+                    &[("plate", "A plate"), ("edge", "Edge to edge")],
+                ),
+                Switch("showGlance", "event", "Time and date", ""),
                 Switch("showSearch", "search", "Search bar", ""),
                 Say("Hold an app to move it. Drop one app on another to make a folder."),
             ],
@@ -278,25 +306,39 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 ),
                 Switch("clockDate", "event", "Show the date", "Beside the clock"),
                 Head("Icons"),
-                Pick(
-                    "batteryStyle",
-                    "Battery",
-                    &[
-                        ("pill", "With number"),
-                        ("icon", "Plain"),
-                        ("percent", "Percent"),
-                        ("none", "Hidden"),
-                    ],
-                ),
-                Say("Green while charging, yellow under 30%, red under 15%."),
                 Switch("showNotifIcons", "notifications", "Notification icons", ""),
-                Switch("showWifi", "wifi", "Wi-Fi", ""),
                 Switch(
                     "netSpeed",
                     "swap_vert",
                     "Network speed",
                     "How fast things come in and go out",
                 ),
+                Head("Battery"),
+                Signs("batteryStyle", &signs::BATTERY),
+                Say("Green while charging, yellow under 30%, red under 15%."),
+                Switch(
+                    "chargeShow",
+                    "bolt",
+                    "Show when it charges",
+                    "How full it is, for a moment, when the charger is plugged in",
+                ),
+                Head("Wi-Fi"),
+                Switch("showWifi", "wifi", "Show Wi-Fi", ""),
+                Signs("wifiStyle", &signs::WIFI),
+                Head("Mobile network"),
+                Switch(
+                    "showMobile",
+                    "signal",
+                    "Show the signal",
+                    "On devices with a modem",
+                ),
+                Switch(
+                    "signalWord",
+                    "speed",
+                    "Name the network",
+                    "5G or LTE beside it, without Wi-Fi",
+                ),
+                Signs("signalStyle", &signs::CELL),
             ],
         ),
         "QuickSettings" => ("Quick settings", &[Head("Tiles"), Tiles]),
@@ -319,6 +361,26 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Gestures" => (
             "Gestures",
             &[
+                Head("Getting around"),
+                Pick(
+                    "nav",
+                    "Home, back and recent apps",
+                    &[
+                        ("auto", "Automatic"),
+                        ("swipes", "Swipes"),
+                        ("buttons", "Three buttons"),
+                        ("key", "Home button"),
+                    ],
+                ),
+                Say(
+                    "Home button is for devices that have one: press it for home, twice for recent apps, and pull the keyboard up from the lower edge. Without one it stays with swipes.",
+                ),
+                Pick(
+                    "navBack",
+                    "Back button, of the three",
+                    &[("left", "On the left"), ("right", "On the right")],
+                ),
+                Head("Swipes"),
                 Pick(
                     "backEdge",
                     "Swipe from the edge to go back",
@@ -335,6 +397,18 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Show the navigation pill",
                     "Flick it up for home. Swipe up and stop, or hold it, for recent apps. Swipe along it for the last app.",
                 ),
+                Switch(
+                    "threeFingers",
+                    "screenshot",
+                    "Three-finger screenshot",
+                    "Swipe down with three fingers, anywhere",
+                ),
+                Switch(
+                    "tapToLock",
+                    "lock",
+                    "Tap twice to lock",
+                    "On an empty place of the home screen",
+                ),
             ],
         ),
         "Icons" => (
@@ -345,6 +419,19 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "palette",
                     "Material icons",
                     "One style in your colours. Off shows the icons apps come with.",
+                ),
+                Pick(
+                    "iconSet",
+                    "Colour of our apps",
+                    &[
+                        ("own", "One each"),
+                        ("steel", "Steel"),
+                        ("amber", "Amber"),
+                        ("blue", "Blue"),
+                        ("red", "Red"),
+                        ("green", "Green"),
+                        ("classic", "Classic"),
+                    ],
                 ),
                 Pick(
                     "iconShape",
@@ -378,11 +465,22 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             &[
                 Head("Look"),
                 Pick(
+                    "lockClock",
+                    "Digits",
+                    &[("tall", "Tall steel"), ("plain", "Plain")],
+                ),
+                Pick(
                     "lockClockPos",
                     "Clock",
                     &[("center", "In the middle"), ("left", "On the left")],
                 ),
                 Range("lockClockSize", "Clock size", 0.7, 1.4, 0.05, Percent),
+                Switch(
+                    "lockGlass",
+                    "blur_on",
+                    "Glass",
+                    "It lifts like a sheet of glass, and the time stretches",
+                ),
                 Pick(
                     "lockNotesShow",
                     "Notifications",
@@ -635,20 +733,20 @@ impl Prefs {
     fn two_panes(&self, cx: &Cx) -> bool {
         cx.wide && cx.size.1 >= 520.0 && !self.inside
     }
-    /// Badges as One UI has them: a white symbol on the page's own colour.
+    /// A white symbol on the page's own colour, as the first page of Settings has them.
     fn badges(&mut self, cx: &Cx) {
-        use crate::launcher::settings::{PAGES as LIST, page_colour};
+        use crate::launcher::settings::{PAGES as LIST, badge, page_colour};
         let (d, dark) = ((44.0 * cx.k).round() as i32, cx.cfg.on("dark"));
         if self.badges_for == (d, dark) && self.badges.len() == LIST.len() {
             return;
         }
-        let r = (32.0 * cx.k).round() as i32;
+        let r = (36.0 * cx.k).round() as i32;
         let at = crate::draw::surface::Rect::new((d - r) / 2, (d - r) / 2, r, r);
         self.badges = LIST
             .iter()
             .map(|(p, glyph, _, _)| {
                 let mut s = Surface::new(d, d);
-                s.round(at, r as f32 / 2.0, 0xff00_0000 | page_colour(p, dark));
+                badge(&mut s, at, page_colour(p, dark), cx.k);
                 let g = crate::draw::icons::glyph(glyph, (18.0 * cx.k).round() as i32, 0xffffff);
                 s.draw(&g, g.bounds(), (d - g.w) / 2, (d - g.h) / 2, 1.0);
                 Pic(std::sync::Arc::new(s))
@@ -743,6 +841,13 @@ impl Prefs {
         for (i, p) in page(self.page).1.iter().enumerate() {
             let i = i as i64;
             let item = match *p {
+                Head("Night light")
+                | Switch("nightLight" | "nightAuto", ..)
+                | Range("nightWarmth", ..)
+                    if !cx.sys.can_warm =>
+                {
+                    continue;
+                }
                 Head(t) => Item::Head(t.into()),
                 Say(t) => Item::text(t),
                 Switch("powerSleeps", ..) | Pick("sleepAfter", ..) if !cx.sys.can_sleep => continue,
@@ -815,13 +920,16 @@ impl Prefs {
                 }
                 Wallpapers => {
                     let now = c.str("wallpaper");
-                    let mut list = vec![Cell {
-                        glyph: "palette",
-                        label: "Your colours".into(),
-                        on: !now.contains(':'),
-                        msg: Some((PAPER, -1)),
-                        ..Default::default()
-                    }];
+                    let mut list: Vec<_> = [("Blades", "harpia", -1), ("Bloom", "bloom", -3)]
+                        .into_iter()
+                        .map(|(label, name, n)| Cell {
+                            glyph: "palette",
+                            label: label.into(),
+                            on: now == name,
+                            msg: Some((PAPER, n)),
+                            ..Default::default()
+                        })
+                        .collect();
                     // Any picture: Gallery opens, where one becomes the wallpaper.
                     list.push(Cell {
                         glyph: "add",
@@ -841,6 +949,32 @@ impl Prefs {
                         high: 0.0,
                         gap: 6.0,
                         list,
+                    }
+                }
+                Signs(k, all) => {
+                    let now = c.str(k);
+                    let hidden = (k == "batteryStyle").then(|| Cell {
+                        glyph: "visibility_off",
+                        label: "Hidden".into(),
+                        on: now == "none",
+                        msg: Some((CHOICE, i * 100 + all.len() as i64)),
+                        ..Default::default()
+                    });
+                    let one = |(n, (style, name)): (usize, &(&str, &str))| Cell {
+                        pic: {
+                            // The one in use is lit, as everything that is on.
+                            let on = if now == *style { " on" } else { "" };
+                            cx.signs.get(&format!("{k} {style}{on}")).cloned()
+                        },
+                        label: name.to_string(),
+                        msg: Some((CHOICE, i * 100 + n as i64)),
+                        ..Default::default()
+                    };
+                    Item::Cells {
+                        cols: if cx.wide { 6 } else { 4 },
+                        high: 86.0,
+                        gap: 8.0,
+                        list: all.iter().enumerate().map(one).chain(hidden).collect(),
                     }
                 }
                 Cutouts => {
@@ -1151,7 +1285,7 @@ impl Prefs {
         let o = &self.overview;
         body.push(Item::Hero {
             top: o.model.clone(),
-            name: "pShellMaterial".into(),
+            name: "pShell".into(),
             sub: env!("CARGO_PKG_VERSION").into(),
         });
         // "3.1 / 16 GB": the unit once where both have it.
@@ -1220,8 +1354,8 @@ impl Prefs {
             }
         }
         body.push(Item::Head("Software licences".into()));
-        body.push(Item::text("pShellMaterial © 2026 Poopware Laboratories. Free software under the GNU AGPL version 3 or later, without warranty."));
-        body.push(Item::text("Licence texts, credits and third-party notices are in /usr/share/doc/pshellmaterial or /usr/share/licenses/pshellmaterial."));
+        body.push(Item::text("pShell © 2026 apex.sur. Free software under the GNU AGPL version 3 or later, without warranty."));
+        body.push(Item::text("Licence texts, credits and third-party notices are in /usr/share/doc/pshell or /usr/share/licenses/pshell."));
         body.push(Item::Head("Start over".into()));
         body.push(Item::row(
             "smartphone",
@@ -1597,6 +1731,10 @@ impl App for Prefs {
                 _ => {}
             },
             CHOICE => {
+                if let Some(Signs(k, l)) = page(self.page).1.get(at / 100) {
+                    let v = l.get(at % 100).map_or("none", |s| s.0);
+                    return self.set(k, v, cx);
+                }
                 if let Some(Pick(k, _, l)) = page(self.page).1.get(at / 100)
                     && let Some((v, _)) = l.get(at % 100)
                 {
@@ -1608,7 +1746,7 @@ impl App for Prefs {
             PAPER if n == -2 => cx.out.push(Out::Go("gallery", String::new())),
             PAPER => {
                 let v = if n < 0 {
-                    "bloom".into()
+                    if n == -1 { "harpia" } else { "bloom" }.into()
                 } else {
                     self.papers.get(at).map(|p| paper(p)).unwrap_or_default()
                 };

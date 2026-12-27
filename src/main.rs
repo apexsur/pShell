@@ -26,7 +26,7 @@ const HELP: &str = "pshell: an Android-style shell for Linux phones and tablets
   --settings-picture FILE   render and time the native overview offscreen
   --app-picture ID FILE     render settings, calculator or clock
   --open WHAT        something for that app to show, such as a folder
-  --hand STEPS       what to do first: tap X,Y; hold X,Y; drag X,Y,X,Y; type TEXT; lock; button S; ring NUMBER; sms NUMBER TEXT; wait S
+  --hand STEPS       what to do first: tap X,Y; click X,Y,S; hold X,Y; drag X,Y,X,Y; type TEXT; lock; button S; ring NUMBER; sms NUMBER TEXT; wait S
   --size WxH         size of that picture (default 1280x800)
   --seconds N        stop after this long (on a real screen)
   --desktop          windows, a taskbar and a mouse, for big screens (also with --picture)
@@ -53,24 +53,48 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn display_scale(&self, w: i32, h: i32) -> f32 {
+    /// Pixels per dp on a screen of this size, in pixels and, where it is known, in millimetres.
+    pub fn display_scale(&self, w: i32, h: i32, mm: Option<(u32, u32)>) -> f32 {
         if self.scale > 0. {
-            return self.scale;
-        }
-        let short = w.min(h);
-        if w.max(h) * 10 >= short * 17 && short >= 640 {
-            ((short as f32 / 380.).round()).clamp(2., 4.)
+            self.scale
         } else {
-            1.
+            scale_for(w, h, mm)
         }
     }
+}
+
+fn scale_for(w: i32, h: i32, mm: Option<(u32, u32)>) -> f32 {
+    let (short, long) = (w.min(h) as f32, w.max(h) as f32);
+    let narrow = long >= short * 1.7;
+    // Some monitors, and most projectors, tell their shape or nothing instead of their size.
+    let inches = |(a, b): (u32, u32)| (a as f32).hypot(b as f32) / 25.4;
+    let size = mm.map(inches).filter(|i| (2.0..120.0).contains(i));
+    let halves = |k: f32| (k * 2.0).round() / 2.0;
+    match size {
+        // A desk or a wall: further away than a hand, so everything may be smaller.
+        Some(i) if i >= 13.0 && w > h => halves(short.hypot(long) / i / 110.0).clamp(1.0, 3.0),
+        // A tablet: 160 dots an inch are one pixel per dp.
+        Some(i) if (7.5..13.0).contains(&i) => {
+            halves(short.hypot(long) / i / 160.0).clamp(1.0, 3.0)
+        }
+        // A phone's panel stands upright. One that lies down and says nothing is a monitor.
+        None if w > h && narrow => (short / 1080.0).round().clamp(1.0, 3.0),
+        _ if narrow && short >= 640.0 => (short / 380.0).round().clamp(2.0, 4.0),
+        _ => 1.0,
+    }
+}
+
+/// A variable of the environment, also by the name it had when this was pShellMaterial.
+fn setting(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(format!("PSHELL_{name}"))
+        .or_else(|| std::env::var_os(format!("PSHELLMATERIAL_{name}")))
 }
 
 fn options() -> Result<Options, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let state = std::env::var("XDG_STATE_HOME").unwrap_or(format!("{home}/.local/state"));
     let mut o = Options {
-        state: PathBuf::from(state).join("pshellmaterial"),
+        state: native::storage::own(state.into()),
         scale: 0.0,
         picture: None,
         settings_picture: false,
@@ -78,14 +102,13 @@ fn options() -> Result<Options, String> {
         what: String::new(),
         hand: String::new(),
         open_settings: false,
-        skip_setup: std::env::var_os("PSHELLMATERIAL_SKIP_SETUP")
-            .is_some_and(|value| !value.is_empty() && value != "0"),
+        skip_setup: setting("SKIP_SETUP").is_some_and(|value| !value.is_empty() && value != "0"),
         greeter: false,
         size: (1280, 800),
         seconds: None,
         demo: false,
         dry: false,
-        desktop: std::env::var_os("PSHELLMATERIAL_DESKTOP").is_some_and(|v| v == "1"),
+        desktop: setting("DESKTOP").is_some_and(|v| v == "1"),
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -175,7 +198,8 @@ fn desktop_picture(l: &mut Launcher, file: &str) -> Result<(), String> {
         l.desk_paint(&[], &mut |s, r, t| s.fill(r, colours[(t as usize - 1) % 3]));
         let mut s = draw::surface::Surface::new(l.w, l.h);
         l.compose(&mut s);
-        s.save(&file.replace(".png", name)).map_err(|e| e.to_string())
+        s.save(&file.replace(".png", name))
+            .map_err(|e| e.to_string())
     };
     l.desk_move(l.w as f32 * 0.55, l.h as f32 * 0.5);
     paint(l, ".png")?;
@@ -224,6 +248,7 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
     l.set_system(launcher::System {
         torch: None,
         can_sleep: true,
+        can_warm: true,
         wifi: Some(true),
         network: "Example".into(),
         bluetooth: Some(false),
@@ -281,17 +306,18 @@ fn run() -> Result<(), String> {
         let mut l = Launcher::new(
             o.size.0,
             o.size.1,
-            o.display_scale(o.size.0, o.size.1),
+            o.display_scale(o.size.0, o.size.1, None),
             cfg,
             apps,
         )?;
         let (t, d, m) = clock(l.cfg.on("clock24"), l.cfg.on("clockSeconds"));
         l.set_time(&t, &d, &m);
-        l.set_status(Some((76, true)), true);
+        l.set_status(Some((76, true)), Some(4));
         // Shown only where the status bar is set to show it.
         l.set_speed(356_000.0);
         if o.settings_picture {
             l.set_system(launcher::System {
+                can_warm: true,
                 wifi: Some(true),
                 network: "Example".into(),
                 bluetooth: Some(false),
@@ -322,7 +348,7 @@ fn run() -> Result<(), String> {
         return pictures(&mut l, f);
     }
     #[cfg(target_os = "linux")]
-    return screen::kms::run(&o, cfg, apps);
+    return screen::session::run(&o, cfg, apps);
     #[cfg(not(target_os = "linux"))]
     Err(format!(
         "Only Linux has a screen to run on. Try --picture FILE.\n\n{HELP}"
@@ -358,6 +384,33 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 l.finger(Touch::Up, 0, *x, *y, t);
                 wait(l, 0.6);
             }
+            // A tap, and then only this long: for what is on its way.
+            ("click", [x, y, s]) => {
+                let t = wait(l, 0.0);
+                l.finger(Touch::Down, 0, *x, *y, t);
+                let t = wait(l, 0.05);
+                l.finger(Touch::Up, 0, *x, *y, t);
+                wait(l, *s as f64);
+            }
+            // How full the battery is, whether it charges, and how well Wi-Fi and the network are heard.
+            ("status", [n, on, wifi, bars]) => {
+                l.set_status(
+                    Some((*n as u8, *on > 0.0)),
+                    (*wifi > 0.0).then_some(*wifi as u8),
+                );
+                let bars = (*bars >= 0.0).then_some((*bars as u8, "5G"));
+                l.hear(services::line::Heard::Bars(bars));
+            }
+            // A picture of the screen, as the buttons for it take one.
+            ("shot", []) => {
+                let pic = std::sync::Arc::new(screen::screenshot::frame(l));
+                l.shot_taken(&pic);
+                let dir = native::storage::pictures_dir().join("Screenshots");
+                let kept = std::fs::create_dir_all(&dir).and_then(|()| {
+                    screen::screenshot::save_at(&pic, &dir, "Screenshot", false, true)
+                });
+                l.screenshot_finished(kept);
+            }
             // Down, and it stays there: for what shows while a finger is held.
             ("press", [x, y]) => {
                 let t = wait(l, 0.0);
@@ -390,6 +443,13 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                     l.finger(Touch::Up, 0, *x, *y, t);
                     wait(l, *s as f64);
                 }
+            }
+            // The home button, for this long; twice for the recent apps.
+            ("home", [s]) => {
+                let t = wait(l, 0.0);
+                l.home_button(true, t);
+                let t = wait(l, *s as f64);
+                l.home_button(false, t);
             }
             ("button", [s]) => {
                 let t = wait(l, 0.0);
@@ -483,5 +543,33 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_for;
+
+    #[test]
+    fn sizes_of_screens() {
+        // Phones: an iPhone 5, a PinePhone, and one with 1080 pixels across.
+        assert_eq!(scale_for(640, 1136, Some((50, 89))), 2.0);
+        assert_eq!(scale_for(720, 1440, Some((68, 136))), 2.0);
+        assert_eq!(scale_for(1080, 2400, Some((68, 151))), 3.0);
+        assert_eq!(scale_for(1080, 2400, None), 3.0);
+        // Tablets: the Xoom, and two with finer panels.
+        assert_eq!(scale_for(1280, 800, Some((217, 136))), 1.0);
+        assert_eq!(scale_for(1280, 800, None), 1.0);
+        assert_eq!(scale_for(1920, 1200, Some((217, 136))), 1.5);
+        assert_eq!(scale_for(1600, 2560, Some((136, 217))), 2.0);
+        // Laptops and monitors, which aren't phones although they are as narrow.
+        assert_eq!(scale_for(1366, 768, Some((344, 194))), 1.0);
+        assert_eq!(scale_for(1920, 1080, Some((527, 296))), 1.0);
+        assert_eq!(scale_for(1920, 1080, None), 1.0);
+        assert_eq!(scale_for(1920, 1080, Some((294, 165))), 1.5);
+        assert_eq!(scale_for(3840, 2160, Some((527, 296))), 1.5);
+        assert_eq!(scale_for(3840, 2160, None), 2.0);
+        // A projector that says 16:9 instead of a size.
+        assert_eq!(scale_for(1920, 1080, Some((16, 9))), 1.0);
     }
 }

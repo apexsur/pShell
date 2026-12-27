@@ -4,7 +4,6 @@
 //! Saved sizes are for a screen 412 wide and grow with the real one. So one set of numbers fits a phone at
 //! any resolution and any scale.
 
-
 /// Screen cutouts by phone: name, shape, middle (part of the width), distance from the top, width, height.
 ///
 /// The Galaxy S10 ones follow the areas LineageOS keeps free on these phones (`config_mainBuiltInDisplayCutout`

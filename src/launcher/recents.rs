@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// How round a card is, in dp.
+pub(super) const CORNER: f32 = 28.0;
+
 #[derive(Default)]
 pub(super) struct Recents {
     pub(super) on: bool,
@@ -18,6 +21,10 @@ pub(super) struct Recents {
     pub(super) rest: (f32, f32, f64),
     /// The app that was in front, on its way to its place in the row.
     fly: Option<[Spring; 3]>,
+    /// A card that was thrown upwards: how far it is, and how fast it goes.
+    gone: Option<(usize, f32, f32)>,
+    /// The place it left closes: where that is on the layer, and how wide it still is.
+    gap: Option<(i32, Spring)>,
     /// The row is drawn on the layer below, because the app in front still moves: see the top of `launcher.rs`.
     stamped: u8,
     /// The wallpaper, darker.
@@ -73,6 +80,9 @@ impl Launcher {
     }
     /// A finger came up from the bottom and rests there.
     fn recents_wanted(&mut self) -> bool {
+        if !self.swipes() {
+            return false;
+        }
         let low = self.down.1 >= (self.h - self.nav()) as f32 - 4.0 * self.k;
         // On the home screen the bar is hard to hit below the search bar, so the dock counts as well.
         let dock = self.window.is_none()
@@ -159,20 +169,36 @@ impl Launcher {
     }
     fn row(&self) -> Put {
         let to = self.strip();
+        // Past an end the whole row moves on.
+        let x = self.recents.roll.x.round() as i32;
+        let at = x.clamp(0, self.recents.roll.max as i32);
+        let past = (x - at).clamp(-self.w * 2 / 3, self.w * 2 / 3);
+        let w = to.w - past.abs();
         Put {
             id: Id::List,
-            from: Rect::new(
-                self.recents
-                    .roll
-                    .x
-                    .round()
-                    .clamp(0.0, self.recents.roll.max) as i32,
-                0,
-                to.w,
-                to.h,
-            ),
-            to,
+            from: Rect::new(at + past.max(0), 0, w, to.h),
+            to: Rect::new(to.x - past.min(0), to.y, w, to.h),
         }
+    }
+    /// The row in two parts while a place in it closes.
+    fn row_parts(&self) -> Vec<Put> {
+        let p = self.row();
+        let Some((at, gap)) = &self.recents.gap else {
+            return vec![p];
+        };
+        let (left, gap) = (
+            (at - p.from.x).clamp(0, p.from.w),
+            gap.x.round().max(0.0) as i32,
+        );
+        let part = |x: i32, w: i32, by: i32| Put {
+            id: Id::List,
+            from: Rect::new(p.from.x + x, 0, w, p.from.h),
+            to: Rect::new(p.to.x + x + by, p.to.y, w, p.to.h),
+        };
+        [part(0, left, 0), part(left, p.from.w - left - gap, gap)]
+            .into_iter()
+            .filter(|p| p.from.w > 0)
+            .collect()
     }
     /// The others in the row. The place of the one that comes stays empty.
     fn stamp_row(&mut self) {
@@ -200,6 +226,7 @@ impl Launcher {
             self.layers[Id::Cover as usize].set(Surface::new(1, 1));
             self.layers[Id::List as usize].opaque = true;
             (self.recents.back, self.recents.fly, self.recents.stamped) = (None, None, 0);
+            (self.recents.gone, self.recents.gap) = (None, None);
         }
     }
 
@@ -208,8 +235,23 @@ impl Launcher {
             0,
             self.d.status,
             self.w,
-            self.h - self.d.status - self.px(96.0),
+            self.h - self.d.status - self.px(96.0) - self.over_strip(),
         )
+    }
+    /// How much more room the strip at the bottom takes than one with a pill.
+    fn over_strip(&self) -> i32 {
+        (self.nav() - self.px(24.0)).max(0)
+    }
+    /// The app before the one that was in front.
+    pub(super) fn recents_last(&mut self) {
+        let n = self.recents.list.len();
+        let Some(i) = n.checked_sub(2).or_else(|| n.checked_sub(1)) else {
+            return self.close_recents();
+        };
+        let id = self.recents.list[i].0.trim_start_matches('@').to_owned();
+        let mut c = self.card(i);
+        (c.x, c.y) = (c.x - self.recents.roll.x as i32, c.y + self.d.status);
+        self.open_with(&id, c, "");
     }
     /// Where a card is on its layer.
     fn card(&self, i: usize) -> Rect {
@@ -225,8 +267,7 @@ impl Launcher {
         let (w, h, k) = (self.w, self.h, self.k);
         let ink = 0xff00_0000 | self.theme.text;
         if self.recents.back.is_none() {
-            let mut s = self.wall.clone();
-            s.fill(s.bounds(), color(self.theme.container, 0.8));
+            let s = self.behind_glass(&self.wall, self.wall.bounds(), Pane::Back, 0.58);
             self.recents.back = Some(s);
         }
         let mut s = self.recents.back.clone().unwrap_or_default();
@@ -247,7 +288,7 @@ impl Launcher {
         } else {
             Rect::new(
                 (w - lw) / 2 - self.px(24.0),
-                h - self.px(78.0),
+                h - self.px(78.0) - self.over_strip(),
                 lw + self.px(48.0),
                 self.px(44.0),
             )
@@ -262,31 +303,26 @@ impl Launcher {
             );
         } else {
             let r = self.recents.clear;
-            s.round(
-                r,
-                r.h as f32 / 2.0,
-                0xff00_0000 | self.theme.secondary_container,
-            );
+            steel::frost(&mut s, r, [r.h as f32 / 2.0; 4], &self.theme, k);
             self.text.draw(
                 &mut s,
                 &l,
                 ((w - lw) / 2) as f32,
                 (r.y + self.px(27.0)) as f32,
-                0xff00_0000 | self.theme.on_secondary_container,
+                0xff00_0000 | self.theme.text,
             );
         }
         let c = &mut self.layers[Id::Cover as usize];
         c.opaque = true;
         c.set(s);
         self.status_on(Id::Cover, 0, ink, false);
-        self.draw_pill(Id::Cover, h - self.nav(), ink);
+        self.draw_strip(Id::Cover, h - self.nav(), ink);
         let wide = w + (n as i32 - 1).max(0) * self.card_step();
         let mut s = Surface::new(wide.min(MAX_SIDE), self.strip().h);
         s.clear(s.bounds(), 0);
         self.layers[Id::List as usize].opaque = false;
         self.layers[Id::List as usize].set(s);
         self.recents.roll.max = (wide.min(MAX_SIDE) - w) as f32;
-        self.recents.roll.x = self.recents.roll.x.clamp(0.0, self.recents.roll.max);
         for i in 0..n {
             self.draw_card(i, 0.0);
         }
@@ -312,7 +348,7 @@ impl Launcher {
         let s = &mut self.layers[Id::List as usize].s;
         s.clear(column, 0);
         s.draw(pic, pic.bounds(), r.x, r.y, 1.0);
-        s.cut_corners(r.clip(&column), 24.0 * self.k);
+        s.cut_corners(r.clip(&column), CORNER * self.k);
         let size = self.px(28.0);
         let f = self.face(&id).resized(size, size);
         let name = self.label(&id);
@@ -346,16 +382,27 @@ impl Launcher {
             out.extend(self.card_put(x.x, y.x, z.x));
             return out;
         }
-        let level = self.level_put();
-        if !self.recents.list.is_empty() {
-            let mut p = self.row();
-            // They may not cover each other.
-            let cut = level.map_or(0, |l| (l.to.y + l.to.h - p.to.y).max(0));
-            (p.from.y, p.from.h, p.to.y, p.to.h) =
-                (cut, p.from.h - cut, p.to.y + cut, p.to.h - cut);
-            out.push(p);
+        let mut level = self.level_put();
+        if let Some(l) = level
+            .as_mut()
+            .filter(|_| self.moves.what != moves::Peek::Level)
+        {
+            // Its shadow would take away the top of the cards.
+            let less = self.px(pop::RIM).min(l.to.h - 1);
+            (l.from.h, l.to.h) = (l.from.h - less, l.to.h - less);
         }
-        out.extend(level);
+        if !self.recents.list.is_empty() {
+            let mut rows = self.row_parts();
+            for p in &mut rows {
+                // They may not cover each other.
+                let over = level.filter(|l| !l.to.clip(&p.to).empty());
+                let cut = over.map_or(0, |l| (l.to.y + l.to.h - p.to.y).clamp(0, p.to.h));
+                (p.from.y, p.from.h, p.to.y, p.to.h) =
+                    (cut, p.from.h - cut, p.to.y + cut, p.to.h - cut);
+            }
+            out.extend(rows);
+        }
+        out.extend(level.filter(|_| out.len() < 3));
         out
     }
 
@@ -364,6 +411,10 @@ impl Launcher {
         match what {
             Touch::Down => {
                 self.recents.fly = None;
+                self.recents.gap = None;
+                if let Some((i, ..)) = self.recents.gone.take() {
+                    self.end(i);
+                }
                 self.unstamp_row();
                 self.recents.from = Some((x, y));
                 (self.recents.last, self.recents.sideways) = (x, false);
@@ -405,7 +456,8 @@ impl Launcher {
                 let (vx, vy) = self.speed.get(self.clock);
                 if let Some((i, up)) = self.recents.drag.take() {
                     if what == Touch::Up && (up > self.h as f32 * 0.2 || vy < -500.0 * k) {
-                        self.end(i)
+                        // It goes on the way the finger sent it.
+                        self.recents.gone = Some((i, up, (-vy).max(1400.0 * k)));
                     } else {
                         self.draw_card(i, 0.0)
                     }
@@ -420,8 +472,12 @@ impl Launcher {
                         return self.close_recents(); // up from below: home
                     }
                     if self.recents.clear.has(x, y) {
-                        for i in (0..self.recents.list.len()).rev() {
-                            self.end(i);
+                        for (id, _) in std::mem::take(&mut self.recents.list) {
+                            if id.starts_with('@') {
+                                self.host_end(&id)
+                            } else {
+                                self.actions.push(Action::Close(id))
+                            }
                         }
                         return self.close_recents();
                     }
@@ -445,6 +501,12 @@ impl Launcher {
     /// Ends an app.
     fn end(&mut self, i: usize) {
         let (id, _) = self.recents.list.remove(i);
+        if i < self.recents.list.len() {
+            // Those behind it come closer. After the last one, the row itself rolls back.
+            let mut s = Spring::new(self.card_step() as f32, 17.0, 0.5);
+            s.go(0.0, 0.0);
+            self.recents.gap = Some((self.card(i).x - self.px(10.0), s));
+        }
         if id.starts_with('@') {
             self.host_end(&id)
         } else {
@@ -460,12 +522,34 @@ impl Launcher {
             self.recents.roll.step(dt);
         }
         let mut flies = false;
+        let part = dt / pshell_kit::draw::motion::scale().max(0.01);
+        if let Some((i, up, v)) = self.recents.gone {
+            let (up, v) = (up + v * part, v * (1.0 + 3.0 * part));
+            if up > self.strip().h as f32 {
+                self.recents.gone = None;
+                self.end(i);
+            } else {
+                self.recents.gone = Some((i, up, v));
+                self.draw_card(i, up);
+            }
+            flies = true;
+        }
+        if let Some((_, s)) = &mut self.recents.gap {
+            s.step(dt);
+            if s.moving() {
+                flies = true;
+            } else {
+                self.recents.gap = None;
+            }
+        }
         if let Some(f) = &mut self.recents.fly {
+            let mut on = false;
             for s in f {
                 s.step(dt);
-                flies |= s.moving();
+                on |= s.moving();
             }
-            if !flies {
+            flies |= on;
+            if !on {
                 self.recents.fly = None;
                 self.uncut();
             }
@@ -490,10 +574,18 @@ impl Launcher {
         let px = |v: f32| (v * k).round() as i32;
         let (w, h) = ((self.w - px(24.0)).min(px(400.0)), px(104.0));
         let mut s = Surface::new(w, h);
-        s.round(
-            s.bounds(),
-            26.0 * k,
-            0xff00_0000 | self.theme.container_high,
+        let face = if self.theme.dark {
+            self.theme.container_high
+        } else {
+            self.theme.plate
+        };
+        steel::plate(
+            &mut s,
+            Rect::new(0, 0, w, h),
+            [28.0 * k; 4],
+            face,
+            &self.theme,
+            k,
         );
         for (i, (glyph, title, about)) in [
             ("home", "Home", "Flick up from the bottom"),
@@ -515,8 +607,9 @@ impl Launcher {
                     .draw(&mut s, &l, 58.0 * k, y as f32 + dy * k, 0xff00_0000 | ink);
             }
         }
-        self.layers[Id::Level as usize].set(s);
+        self.pop_set(s, 28.0 * k);
         self.shade.level_until = 0.0;
         (self.pop.until, self.pop.note) = (self.clock + 6.0, 0);
+        self.peeks(moves::Peek::Note);
     }
 }

@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Home widgets share the icon grid and are painted into the cached pages.
 
+use super::shade::solid;
 use super::*;
 use crate::native::agenda;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use serde_json::{Value, json};
 
 const LIMIT: usize = 30;
+/// Where the events of the agenda begin, and how high each is.
+const AGENDA: (f32, f32) = (44.0, 28.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
     Clock,
     Agenda,
+    Battery,
+    /// What is playing.
+    Music,
 }
+
+const KINDS: [Kind; 4] = [Kind::Clock, Kind::Agenda, Kind::Battery, Kind::Music];
 
 impl Kind {
     fn key(self) -> &'static str {
         match self {
             Self::Clock => "clock",
             Self::Agenda => "agenda",
+            Self::Battery => "battery",
+            Self::Music => "music",
         }
     }
 
@@ -26,6 +36,26 @@ impl Kind {
         match self {
             Self::Clock => "Clock",
             Self::Agenda => "Calendar Agenda",
+            Self::Battery => "Battery",
+            Self::Music => "Now playing",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Clock => "schedule",
+            Self::Agenda => "event",
+            Self::Battery => "bolt",
+            Self::Music => "music_note",
+        }
+    }
+
+    /// How many places it takes at first.
+    fn size(self) -> (usize, usize) {
+        match self {
+            Self::Clock | Self::Battery => (2, 1),
+            Self::Agenda => (3, 2),
+            Self::Music => (4, 1),
         }
     }
 }
@@ -57,11 +87,9 @@ impl Tile {
     fn read(v: &Value) -> Option<Self> {
         let n = |key: &str| usize::try_from(v[key].as_u64()?).ok();
         Some(Self {
-            kind: match v["kind"].as_str()? {
-                "clock" => Kind::Clock,
-                "agenda" => Kind::Agenda,
-                _ => return None,
-            },
+            kind: KINDS
+                .into_iter()
+                .find(|k| Some(k.key()) == v["kind"].as_str())?,
             place: Place {
                 page: n("page")?.min(LIMIT - 1),
                 column: n("column")?.min(15),
@@ -159,10 +187,9 @@ impl Launcher {
 
     pub(super) fn widget_picker(&mut self) {
         self.menu(
-            vec![
-                ("Clock", "schedule", Do::AddWidget(Kind::Clock)),
-                ("Calendar Agenda", "event", Do::AddWidget(Kind::Agenda)),
-            ],
+            KINDS
+                .map(|k| (k.title(), k.glyph(), Do::AddWidget(k)))
+                .into(),
             Rect::new(self.w / 2, self.h / 2, 1, 1),
         );
     }
@@ -182,10 +209,7 @@ impl Launcher {
         if self.widgets.preferred.len() >= LIMIT {
             return;
         }
-        let (width, height) = match kind {
-            Kind::Clock => (2, 1),
-            Kind::Agenda => (3, 2),
-        };
+        let (width, height) = kind.size();
         let mut occupied = self.widgets.layout.clone();
         occupied.extend(self.placed.iter().map(|(_, place)| Tile {
             kind,
@@ -413,18 +437,52 @@ impl Launcher {
             })
     }
 
+    /// Paints the pages again if there is such a widget.
+    pub(super) fn widgets_show(&mut self, kind: Kind) {
+        if self.widgets.layout.iter().any(|w| w.kind == kind) {
+            self.draw_pages();
+        }
+    }
+
     fn agenda_rows(&self, r: Rect) -> usize {
-        ((r.h - self.px(30.0)) / self.px(23.0).max(1)).clamp(0, 4) as usize
+        ((r.h as f32 / self.k - AGENDA.0 - 4.0) / AGENDA.1).clamp(0.0, 6.0) as usize
+    }
+
+    /// The three buttons of what is playing, as many as there is room for.
+    fn music_buttons(&self, r: Rect) -> Vec<(Rect, &'static str)> {
+        let d = self.px(42.0).min(r.h - self.px(8.0));
+        let all = ["Previous", "PlayPause", "Next"];
+        let some = match r.w {
+            w if w >= self.px(290.0) => &all[..],
+            w if w >= self.px(220.0) => &all[1..],
+            _ => &all[1..2],
+        };
+        let from = r.x + r.w - self.px(12.0) - d * some.len() as i32;
+        let at = |(i, w): (usize, &&'static str)| {
+            (
+                Rect::new(from + i as i32 * d, r.y + (r.h - d) / 2, d, d),
+                *w,
+            )
+        };
+        some.iter().enumerate().map(at).collect()
     }
 
     pub(super) fn open_widget(&mut self, index: usize, at: Rect, y: f32) {
         let tile = self.widgets.layout[index];
         match tile.kind {
             Kind::Clock => self.launch_from("clock", at),
+            Kind::Battery => self.settings_shortcut("About"),
+            Kind::Music => {
+                let x = self.down.0;
+                let hit = self.music_buttons(at).into_iter().find(|b| b.0.has(x, y));
+                match hit.filter(|_| self.pop.media.is_some()) {
+                    Some((_, what)) => self.actions.push(Action::Play(what)),
+                    None => self.launch_from("music", at),
+                }
+            }
             Kind::Agenda => {
-                let row = ((y as i32 - at.y - self.px(27.0)) as f32 / self.px(23.0).max(1) as f32)
-                    .floor() as i32;
-                let which = usize::try_from(row)
+                let row = ((y - at.y as f32) / self.k - AGENDA.0) / AGENDA.1;
+                let which = usize::try_from(row.floor() as i32)
                     .ok()
                     .filter(|i| *i < self.agenda_rows(at));
                 let what = which
@@ -469,7 +527,7 @@ impl Launcher {
                 .filter(|(date, event)| {
                     *date != now.date() || event.time.is_none_or(|t| t >= now.time())
                 })
-                .take(4)
+                .take(6)
                 .collect();
                 changed |= self.widgets.upcoming != upcoming;
                 self.widgets.upcoming = upcoming;
@@ -499,8 +557,8 @@ impl Launcher {
             r.y += y;
             self.layers[layer as usize].s.round(
                 r,
-                self.px(16.0) as f32,
-                color(self.theme.primary, 0.38),
+                self.px(24.0) as f32,
+                color(self.theme.primary, 0.30),
             );
             areas.push(r);
         }
@@ -511,103 +569,302 @@ impl Launcher {
         if r.w < 1 || r.h < self.px(18.0) {
             return;
         }
-        let pad = self.px(10.0);
-        let corner = self.px(16.0) as f32;
-        let rows = self.agenda_rows(r);
-        let unit = self.px(23.0);
-        let header = self.px(21.0);
-        let (back, ink) = if edit.is_some() || kind == Kind::Clock {
-            (
-                self.theme.primary_container,
-                self.theme.on_primary_container,
-            )
+        let (k, t) = (self.k, self.theme.clone());
+        // Drawn by itself, because the layer has nothing below it yet.
+        let mut s = Surface::new(r.w, r.h);
+        let all = s.bounds();
+        let radius = (24.0 * k).min(r.h as f32 / 2.0);
+        if let Some(kind) = edit {
+            steel::lit(&mut s, all, [radius; 4], &t, k);
+            let (title, hint) = match kind {
+                EditKind::Move => ("Move widget", "Drag or tap a free cell"),
+                EditKind::Resize => ("Resize widget", "Drag or tap a new corner"),
+            };
+            let max = r.w as f32 - 32.0 * k;
+            let y = r.h as f32 / 2.0;
+            let l = self.text.line(title, 15.0 * k, Weight::Strong, max);
+            self.text
+                .draw(&mut s, &l, 16.0 * k, y - 2.0 * k, solid(t.on_primary));
+            let l = self.text.line(hint, 12.5 * k, Weight::Regular, max);
+            self.text.draw(
+                &mut s,
+                &l,
+                16.0 * k,
+                y + 15.0 * k,
+                color(t.on_primary, 0.75),
+            );
         } else {
-            (
-                self.theme.secondary_container,
-                self.theme.on_secondary_container,
-            )
+            steel::glass(&mut s, all, [radius; 4], &t, k);
+            match kind {
+                Kind::Clock => self.paint_clock(&mut s),
+                Kind::Agenda => self.paint_agenda(&mut s),
+                Kind::Battery => self.paint_battery(&mut s),
+                Kind::Music => self.paint_music(&mut s),
+            }
+        }
+        self.layers[layer as usize].s.draw(&s, all, r.x, r.y, 1.0);
+    }
+
+    /// Text in a widget. Returns how wide it is.
+    fn put(
+        &mut self,
+        s: &mut Surface,
+        what: &str,
+        size: f32,
+        weight: Weight,
+        at: (f32, f32),
+        ink: u32,
+    ) -> f32 {
+        let max = (s.w as f32 - at.0 - 14.0 * self.k).max(1.0);
+        let l = self.text.line(what, size * self.k, weight, max);
+        self.text.draw(s, &l, at.0, at.1, solid(ink));
+        l.width
+    }
+
+    /// The time in tall numerals, and the date below or beside it.
+    fn paint_clock(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let now = self.widgets.minute.unwrap_or_else(agenda::now);
+        let form = if self.cfg.on("clock24") {
+            "%H:%M"
+        } else {
+            "%-I:%M"
         };
-        let clock_large = r.h >= self.px(53.0);
-        let clock_date = r.h >= self.px(66.0);
-        let clock_y = self.px(if clock_large { 35.0 } else { 22.0 }).min(r.h - 3);
-        let date_y = self.px(54.0);
-        let s = &mut self.layers[layer as usize].s;
-        s.round(r, corner, 0xff00_0000 | back);
-        let mut write = |text: &str, size: f32, y: i32, weight| {
-            if y <= r.h - 2 {
-                let line =
-                    self.text
-                        .line(text, size * self.k, weight, (r.w - 2 * pad).max(1) as f32);
-                self.text.draw(
+        let time = now.format(form).to_string();
+        let (w, h) = (s.w as f32, s.h as f32);
+        let below = h >= 84.0 * k;
+        let side = 16.0 * k;
+        let high = (h - if below {
+            2.0 * 14.0 * k + 21.0 * k
+        } else {
+            2.0 * 12.0 * k
+        })
+        .max(8.0 * k);
+        let one = ((w - 2.0 * side) / steel::digits_width(&time, 1.0)).min(high / 3.7);
+        let (c, drop) = metal_ink(&t, false);
+        let top = if below { 14.0 * k } else { (h - high) / 2.0 };
+        steel::digits(s, &time, (side, top), one, high, c, drop);
+        if below {
+            let day = now.format("%a, %-d %b").to_string();
+            self.put(
+                s,
+                &day,
+                13.0,
+                Weight::Medium,
+                (side, h - 14.0 * k),
+                t.text_dim,
+            );
+        } else {
+            let x = side + steel::digits_width(&time, one) + 14.0 * k;
+            if w - x > 60.0 * k {
+                let (day, date) = (
+                    now.format("%A").to_string(),
+                    now.format("%-d %b").to_string(),
+                );
+                self.put(
                     s,
-                    &line,
-                    (r.x + pad) as f32,
-                    (r.y + y) as f32,
-                    0xff00_0000 | ink,
-                );
-            }
-        };
-        match (edit, kind) {
-            (Some(kind), _) => {
-                let (title, hint) = match kind {
-                    EditKind::Move => ("Move widget", "Drag or tap a free cell"),
-                    EditKind::Resize => ("Resize widget", "Drag or tap a new corner"),
-                };
-                write(title, 14.0, header, Weight::Medium);
-                write(hint, 12.0, header + unit, Weight::Regular);
-            }
-            (None, Kind::Clock) => {
-                let now = self.widgets.minute.unwrap_or_else(agenda::now);
-                let time = now
-                    .format(if self.cfg.on("clock24") {
-                        "%H:%M"
-                    } else {
-                        "%-I:%M %p"
-                    })
-                    .to_string();
-                let size = if clock_large { 29.0 } else { 16.0 };
-                write(&time, size, clock_y, Weight::Medium);
-                if clock_date {
-                    write(
-                        &now.format("%a, %-d %b").to_string(),
-                        12.0,
-                        date_y,
-                        Weight::Regular,
-                    );
-                }
-            }
-            (None, Kind::Agenda) => {
-                write(
-                    Kind::Agenda.title(),
-                    14.0,
-                    header.min(r.h - 3),
+                    &day,
+                    13.0,
                     Weight::Medium,
+                    (x, h / 2.0 - 2.0 * k),
+                    t.text,
                 );
-                if rows > 0 && self.widgets.upcoming.is_empty() {
-                    write("No upcoming events", 12.0, header + unit, Weight::Regular);
-                }
-                for (i, (date, event)) in self.widgets.upcoming.iter().take(rows).enumerate() {
-                    let when = match event.time {
-                        Some(t) if Some(*date) == self.widgets.minute.map(|n| n.date()) => t
-                            .format(if self.cfg.on("clock24") {
-                                "%H:%M"
-                            } else {
-                                "%-I:%M %p"
-                            })
-                            .to_string(),
-                        None if Some(*date) == self.widgets.minute.map(|n| n.date()) => {
-                            "All day".into()
-                        }
-                        _ => date.format("%a %-d").to_string(),
-                    };
-                    write(
-                        &format!("{when}  {}", event.title),
-                        12.0,
-                        header + (i as i32 + 1) * unit,
-                        Weight::Regular,
-                    );
-                }
+                self.put(
+                    s,
+                    &date,
+                    12.5,
+                    Weight::Regular,
+                    (x, h / 2.0 + 14.0 * k),
+                    t.text_dim,
+                );
             }
+        }
+    }
+
+    fn paint_agenda(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let now = self.widgets.minute.unwrap_or_else(agenda::now);
+        let rows = self.agenda_rows(s.bounds());
+        let title = now.format("%A").to_string();
+        let y = (30.0 * k).min(s.h as f32 / 2.0 + 5.0 * k);
+        let x = 16.0 * k + self.put(s, &title, 15.0, Weight::Strong, (16.0 * k, y), t.text);
+        let date = now.format("%-d %b").to_string();
+        self.put(
+            s,
+            &date,
+            13.0,
+            Weight::Regular,
+            (x + 8.0 * k, y),
+            t.text_dim,
+        );
+        if rows > 0 && self.widgets.upcoming.is_empty() {
+            let y = (AGENDA.0 + 16.0) * k;
+            self.put(
+                s,
+                "Nothing planned",
+                13.0,
+                Weight::Regular,
+                (16.0 * k, y),
+                t.text_dim,
+            );
+        }
+        let upcoming: Vec<_> = self.widgets.upcoming.iter().take(rows).cloned().collect();
+        let clock = if self.cfg.on("clock24") {
+            "%H:%M"
+        } else {
+            "%-I:%M %p"
+        };
+        for (i, (date, event)) in upcoming.into_iter().enumerate() {
+            let today = date == now.date();
+            let when = match event.time {
+                Some(t) if today => t.format(clock).to_string(),
+                None if today => "All day".into(),
+                _ => date.format("%a %-d").to_string(),
+            };
+            let y = (AGENDA.0 + i as f32 * AGENDA.1) * k;
+            let bar = Rect::new(
+                (16.0 * k) as i32,
+                (y + 4.0 * k) as i32,
+                (3.0 * k).ceil() as i32,
+                (17.0 * k) as i32,
+            );
+            if today {
+                steel::lit(s, bar, [bar.w as f32 / 2.0; 4], &t, k);
+            } else {
+                s.round(bar, bar.w as f32 / 2.0, color(t.text, 0.28));
+            }
+            let base = y + 17.0 * k;
+            self.put(
+                s,
+                &when,
+                12.5,
+                Weight::Regular,
+                (27.0 * k, base),
+                t.text_dim,
+            );
+            self.put(
+                s,
+                &event.title,
+                13.5,
+                Weight::Medium,
+                (80.0 * k, base),
+                t.text,
+            );
+        }
+    }
+
+    fn paint_battery(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let h = s.h as f32;
+        let ring = (h - 28.0 * k).min(62.0 * k);
+        let Some((n, charging)) = self.battery else {
+            self.put(
+                s,
+                "No battery",
+                14.0,
+                Weight::Medium,
+                (16.0 * k, h / 2.0 + 5.0 * k),
+                t.text_dim,
+            );
+            return;
+        };
+        let g = signs::battery(&mut self.text, "ring", n, charging, ring / 14.0, t.text);
+        s.draw(&g, g.bounds(), (16.0 * k) as i32, (s.h - g.h) / 2, 1.0);
+        let x = 16.0 * k + g.w as f32 + 14.0 * k;
+        let word = match n {
+            100 if charging => "Full",
+            _ if charging => "Charging",
+            0..=15 => "Low",
+            _ => "Battery",
+        };
+        let w = self.put(
+            s,
+            &n.to_string(),
+            24.0,
+            Weight::Strong,
+            (x, h / 2.0 + 4.0 * k),
+            t.text,
+        );
+        self.put(
+            s,
+            "%",
+            14.0,
+            Weight::Medium,
+            (x + w + 2.0 * k, h / 2.0 + 4.0 * k),
+            t.text_dim,
+        );
+        self.put(
+            s,
+            word,
+            12.5,
+            Weight::Regular,
+            (x, h / 2.0 + 21.0 * k),
+            t.text_dim,
+        );
+    }
+
+    fn paint_music(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let px = |v: f32| (v * k).round() as i32;
+        let all = s.bounds();
+        let d = (s.h - px(24.0)).clamp(px(20.0), px(72.0));
+        let at = Rect::new(px(12.0), (s.h - d) / 2, d, d);
+        let corner = (14.0 * k).min(d as f32 / 3.0);
+        let media = self.pop.media.clone();
+        if let Some(a) = media.as_ref().and_then(|m| m.art.as_ref()) {
+            let mut a = a.0.covering(d, d);
+            a.cut_corners(a.bounds(), corner);
+            s.draw(&a, a.bounds(), at.x, at.y, 1.0);
+        } else {
+            steel::lit(s, at, [corner; 4], &t, k);
+            let g = icons::glyph("music_note", d / 2, t.on_primary);
+            s.draw(
+                &g,
+                g.bounds(),
+                at.x + (d - g.w) / 2,
+                at.y + (d - g.h) / 2,
+                1.0,
+            );
+        }
+        let buttons = if media.is_some() {
+            self.music_buttons(all)
+        } else {
+            vec![]
+        };
+        let x = (at.x + d) as f32 + 12.0 * k;
+        let end = buttons.first().map_or(s.w - px(14.0), |b| b.0.x - px(6.0));
+        let max = (end as f32 - x).max(1.0);
+        let (title, artist, playing) = match &media {
+            Some(m) => (m.title.as_str(), m.artist.as_str(), m.playing),
+            None => ("Nothing is playing", "Tap for your music", false),
+        };
+        let y = s.h as f32 / 2.0;
+        let l = self.text.line(title, 14.5 * k, Weight::Medium, max);
+        let down = if artist.is_empty() { 5.0 } else { -2.0 };
+        self.text.draw(s, &l, x, y + down * k, solid(t.text));
+        let l = self.text.line(artist, 12.5 * k, Weight::Regular, max);
+        self.text.draw(s, &l, x, y + 15.0 * k, solid(t.text_dim));
+        for (r, what) in buttons {
+            let glyph = match what {
+                "Previous" => "skip_previous",
+                "Next" => "skip_next",
+                _ if playing => "pause",
+                _ => "play_arrow",
+            };
+            let ink = if what == "PlayPause" {
+                steel::raised(s, r, r.w as f32 / 2.0, &t, k);
+                t.on_primary
+            } else {
+                t.text
+            };
+            let g = icons::glyph(glyph, px(24.0).min(r.w * 3 / 5), ink);
+            s.draw(
+                &g,
+                g.bounds(),
+                r.x + (r.w - g.w) / 2,
+                r.y + (r.h - g.h) / 2,
+                1.0,
+            );
         }
     }
 }
