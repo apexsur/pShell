@@ -4,6 +4,7 @@
 //! Apps draw into shared memory. What changed is copied into the launcher's `App` layer, and nothing else is.
 
 use crate::apps::App;
+use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Key, Touch, key_for};
 use std::collections::HashMap;
@@ -71,11 +72,26 @@ mod text2 {
     use self::__interfaces::*;
     wayland_scanner::generate_server_code!("data/protocols/text-input-unstable-v2.xml");
 }
+macro_rules! bind {
+    ($($i:ty),*) => { $(impl GlobalDispatch<$i, ()> for State {
+        fn bind(_: &mut State, _: &DisplayHandle, _: &Client, new: New<$i>, _: &(), init: &mut DataInit<'_, State>) {
+            init.init(new, ());
+        }
+    })* };
+}
+mod extras;
+mod scale;
+mod windows;
 use super::pool::Pool;
+use crate::draw::cursor::Shape;
+pub use extras::Look;
+use scale::View;
 use text2::{
     zwp_text_input_manager_v2::{self, ZwpTextInputManagerV2},
     zwp_text_input_v2::{self, ZwpTextInputV2},
 };
+use wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_v1::WpFractionalScaleV1;
+use windows::Spot;
 
 pub struct Picture {
     pool: Arc<Pool>,
@@ -87,6 +103,24 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// All of it as it is, with what is see-through in it.
+    fn copy(&self) -> Surface {
+        let mut s = Surface::new(self.w, self.h);
+        self.pool.with(|data| {
+            for y in 0..self.h as usize {
+                let from = self.offset + y * self.stride;
+                let Some(src) = data.get(from..from + self.w as usize * 4) else {
+                    return;
+                };
+                let at = y * s.w as usize;
+                for (o, c) in s.px[at..].iter_mut().zip(src.as_chunks::<4>().0) {
+                    let c = u32::from_le_bytes(*c);
+                    *o = if self.alpha { c } else { c | 0xff00_0000 };
+                }
+            }
+        });
+        s
+    }
     /// Copies `area` of the screen out of this picture, whose top left corner is at `x`, `y` there.
     fn blit(&self, on: &mut Surface, area: Rect, x: i32, y: i32) {
         let r = area
@@ -105,19 +139,7 @@ impl Picture {
                 let out = &mut on.px[at..at + r.w as usize];
                 for (o, s) in out.iter_mut().zip(src.as_chunks::<4>().0) {
                     let c = u32::from_le_bytes(*s);
-                    let a = if self.alpha { c >> 24 } else { 255 };
-                    *o = match a {
-                        255 => c | 0xff00_0000,
-                        0 => *o,
-                        _ => {
-                            // Already multiplied with its opacity.
-                            let k = 256 - a - (a >> 7);
-                            let under = *o;
-                            let rb = ((under & 0xff_00ff) * k >> 8) & 0xff_00ff;
-                            let g = ((under >> 8 & 0xff) * k >> 8) << 8;
-                            0xff00_0000 | ((c & 0xff_ffff).wrapping_add(rb | g) & 0xff_ffff)
-                        }
-                    };
+                    *o = over(if self.alpha { c } else { c | 0xff00_0000 }, *o);
                 }
             }
         });
@@ -129,9 +151,12 @@ impl Picture {
 #[derive(Default)]
 struct Pending {
     buffer: Option<Option<WlBuffer>>,
-    damage: Vec<Rect>,
+    /// Each with whether it is in the picture's own pixels.
+    damage: Vec<(Rect, bool)>,
     frames: Vec<WlCallback>,
     scale: Option<i32>,
+    from: Option<Option<[f64; 4]>>,
+    size: Option<Option<(i32, i32)>>,
     geometry: Option<Rect>,
 }
 
@@ -165,20 +190,18 @@ struct Surf {
     buffer: Option<WlBuffer>,
     frames: Vec<WlCallback>,
     scale: i32,
+    view: View,
+    /// It was told on which screen it is.
+    told: bool,
     /// The part that counts as the window. The rest is shadow.
     geometry: Option<Rect>,
     parts: Vec<ObjectId>,
     task: u32,
+    /// Desktop mode: where a window is.
+    spot: Spot,
 }
 
 impl Surf {
-    /// In the units apps use.
-    fn size(&self) -> (i32, i32) {
-        let Some(p) = self.buffer.as_ref().and_then(|b| b.data::<Picture>()) else {
-            return (0, 0);
-        };
-        (p.w / self.scale, p.h / self.scale)
-    }
     fn window(&self) -> Rect {
         let (w, h) = self.size();
         self.geometry
@@ -202,13 +225,7 @@ struct Task {
     child: Option<Child>,
     ours: bool,  // we started it
     shown: bool, // has drawn something
-    /// Desktop mode: where its content is, in the screen's pixels.
-    rect: Rect,
-    min: bool,
-    max: bool,
 }
-
-use crate::launcher::Win;
 
 #[derive(Debug)]
 pub enum News {
@@ -218,6 +235,9 @@ pub enum News {
     Gone(String),
     /// A text field wants the keyboard, or no longer.
     Keys(bool),
+    /// The pointer took hold of a window's own title bar, or of these edges: 1 left, 2 right, 4 top, 8 bottom.
+    Carry(u32),
+    Stretch(u32, u8),
 }
 
 #[derive(Default, Clone)]
@@ -227,6 +247,8 @@ struct Positioner {
     edge: u32,
     gravity: u32,
     offset: (i32, i32),
+    /// What may be done when it doesn't fit.
+    adjust: u32,
 }
 
 #[derive(Clone, PartialEq)]
@@ -265,7 +287,10 @@ struct TextInput {
 
 pub struct State {
     dh: DisplayHandle,
-    k: i32,
+    k: Scale,
+    /// The shell's own scale, which on a desktop is the apps' too.
+    wish: f32,
+    scalers: Vec<WpFractionalScaleV1>,
     size: (i32, i32),
     outputs: Vec<WlOutput>,
     /// Where apps are on the screen, in its pixels.
@@ -295,7 +320,17 @@ pub struct State {
     pointers: Vec<WlPointer>,
     /// The surface the pointer is over, and where the pointer is.
     over: Option<ObjectId>,
-    pos: (f32, f32),
+    /// A button is down: whatever happens is for the surface where that was.
+    grab: bool,
+    /// The window of the desktop that the pointer or a finger is on, as the launcher says.
+    aim: u32,
+    /// The window that gets the keys on the desktop.
+    active: Option<ObjectId>,
+    /// Keys that are down for the app.
+    held: Vec<u16>,
+    /// How the app under the pointer wants it to look, and a number that changes with it.
+    look: extras::Pointing,
+    extras: extras::Extras,
 }
 
 struct Visitor;
@@ -370,13 +405,17 @@ impl Server {
         dh.create_global::<State, WlOutput, ()>(4, ());
         dh.create_global::<State, WlSeat, ()>(7, ());
         dh.create_global::<State, WlDataDeviceManager, ()>(3, ());
-        dh.create_global::<State, XdgWmBase, ()>(3, ());
+        dh.create_global::<State, XdgWmBase, ()>(5, ());
         dh.create_global::<State, ZxdgDecorationManagerV1, ()>(1, ());
         dh.create_global::<State, ZwpTextInputManagerV3, ()>(1, ());
         dh.create_global::<State, ZwpTextInputManagerV2, ()>(1, ());
+        extras::offer(&dh);
+        scale::offer(&dh);
         let s = State {
             dh,
-            k: scale.round().max(1.0) as i32,
+            k: Scale::whole(scale),
+            wish: scale,
+            scalers: vec![],
             size: (w, h),
             outputs: vec![],
             area,
@@ -401,7 +440,12 @@ impl Server {
             bar: 0,
             pointers: vec![],
             over: None,
-            pos: (0.0, 0.0),
+            grab: false,
+            aim: 0,
+            active: None,
+            held: vec![],
+            look: Default::default(),
+            extras: Default::default(),
         };
         Ok(Server {
             display,
@@ -442,6 +486,13 @@ impl Server {
     pub fn open(&mut self, a: &App) -> std::io::Result<()> {
         if let Some(t) = self.s.tasks.iter().find(|t| t.app == a.id) {
             let (id, shown) = (t.id, t.shown);
+            if self.s.desktop {
+                if let Some(o) = self.s.windows_of(Some(id)).last().cloned() {
+                    let n = self.s.surfs.get(&o).map_or(0, |x| x.spot.id);
+                    self.s.raise(n);
+                }
+                return Ok(());
+            }
             self.s.set_front(Some(id));
             if shown {
                 self.s.news.push(News::Ready(a.id.clone()));
@@ -477,7 +528,6 @@ impl Server {
             c.process_group(0);
         }
         let child = c.spawn()?;
-        let rect = self.s.next_rect();
         let id = self.s.next;
         self.s.next += 1;
         self.s.tasks.push(Task {
@@ -487,11 +537,10 @@ impl Server {
             child: Some(child),
             ours: true,
             shown: false,
-            rect,
-            min: false,
-            max: false,
         });
-        self.s.set_front(Some(id));
+        if !self.s.desktop {
+            self.s.set_front(Some(id));
+        }
         Ok(())
     }
 }
@@ -521,7 +570,7 @@ impl State {
     fn task_gone(&mut self, id: u32) {
         if let Some(i) = self.tasks.iter().position(|t| t.id == id) {
             let mut t = self.tasks.remove(i);
-            if self.front == Some(id) {
+            if self.front == Some(id) && !self.desktop {
                 self.set_front(None);
             }
             self.news.push(News::Gone(t.app.clone()));
@@ -579,7 +628,9 @@ impl State {
     }
 
     pub fn go_home(&mut self) {
-        self.set_front(None);
+        if !self.desktop {
+            self.set_front(None);
+        }
     }
 
     fn set_front(&mut self, task: Option<u32>) {
@@ -587,8 +638,7 @@ impl State {
         self.front = task;
         // The list is in the order of use.
         if let Some(i) = task.and_then(|t| self.tasks.iter().position(|x| x.id == t)) {
-            let mut t = self.tasks.remove(i);
-            t.min = false;
+            let t = self.tasks.remove(i);
             self.tasks.push(t);
         }
         self.over = None;
@@ -616,179 +666,6 @@ impl State {
 
     // --- desktop mode ----
 
-    /// Turns the desktop on or off. `bar` is the height of the frame's top strip, in pixels.
-    pub fn set_desktop(&mut self, on: bool, bar: i32) {
-        if on == self.desktop && bar == self.bar {
-            return;
-        }
-        self.desktop = on;
-        self.bar = bar;
-        let area = self.area;
-        for i in 0..self.tasks.len() {
-            let r = self.next_rect_at(i);
-            self.tasks[i].rect = r;
-        }
-        self.damage = vec![area];
-        self.over = None;
-        let ids: Vec<ObjectId> = self
-            .surfs
-            .iter()
-            .filter(|s| s.1.is_window())
-            .map(|s| s.0.clone())
-            .collect();
-        for id in ids {
-            self.configure(&id);
-        }
-        self.refocus();
-    }
-
-    /// Where the next window opens: a little lower and further right than the one before.
-    fn next_rect(&self) -> Rect {
-        self.next_rect_at(self.tasks.len())
-    }
-    fn next_rect_at(&self, n: usize) -> Rect {
-        let (a, k) = (self.area, self.k);
-        let step = (n % 8) as i32 * 28 * k;
-        let (w, h) = (a.w * 2 / 3, (a.h - self.bar) * 2 / 3);
-        let x = (a.x + a.w / 8 + step).min(a.x + a.w - w).max(a.x);
-        let y = (a.y + self.bar + a.h / 16 + step)
-            .min(a.y + a.h - h)
-            .max(a.y + self.bar);
-        Rect::new(x, y, w, h)
-    }
-
-    /// Whether a task's windows are on the screen.
-    fn visible(&self, task: u32) -> bool {
-        if self.desktop {
-            self.tasks.iter().any(|t| t.id == task && !t.min)
-        } else {
-            Some(task) == self.front
-        }
-    }
-
-    /// Where a task's content goes.
-    fn box_of(&self, task: u32) -> Rect {
-        if !self.desktop {
-            return self.area;
-        }
-        match self.tasks.iter().find(|t| t.id == task) {
-            Some(t) if t.max => Rect::new(
-                self.area.x,
-                self.area.y + self.bar,
-                self.area.w,
-                self.area.h - self.bar,
-            ),
-            Some(t) => t.rect,
-            None => self.area,
-        }
-    }
-
-    /// The windows of the desktop, bottom to top.
-    pub fn windows(&self) -> Vec<Win> {
-        self.tasks
-            .iter()
-            .filter(|t| t.shown)
-            .map(|t| Win {
-                task: t.id,
-                app: t.app.clone(),
-                title: self
-                    .order
-                    .iter()
-                    .filter_map(|o| self.surfs.get(o))
-                    .find_map(|s| match &s.role {
-                        Role::Window {
-                            title,
-                            parent: None,
-                            ..
-                        } if s.task == t.id && !title.is_empty() => Some(title.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| t.app.clone()),
-                rect: self.box_of(t.id),
-                max: t.max,
-                min: t.min,
-                front: Some(t.id) == self.front,
-            })
-            .collect()
-    }
-
-    pub fn raise(&mut self, task: u32) {
-        if self.tasks.iter().any(|t| t.id == task) && self.front != Some(task) {
-            self.set_front(Some(task));
-        } else if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task)
-            && t.min
-        {
-            self.set_front(Some(task));
-        }
-    }
-
-    pub fn minimize(&mut self, task: u32) {
-        let Some(t) = self.tasks.iter_mut().find(|t| t.id == task) else {
-            return;
-        };
-        t.min = true;
-        self.damage = vec![self.area];
-        if self.front == Some(task) {
-            // The next one down comes forward.
-            let next = self
-                .tasks
-                .iter()
-                .rev()
-                .find(|t| t.id != task && t.shown && !t.min)
-                .map(|t| t.id);
-            self.set_front(next);
-            // set_front puts it on the top of the list, which is right; the minimised one stays below.
-            if next.is_none() {
-                self.front = None;
-                self.refocus();
-            }
-        }
-    }
-
-    pub fn toggle_max(&mut self, task: u32) {
-        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task) {
-            t.max = !t.max;
-        }
-        self.settle(task);
-    }
-
-    /// Moves a window, and gives it a new size when the size changed.
-    pub fn place_task(&mut self, task: u32, r: Rect) {
-        let Some(t) = self.tasks.iter_mut().find(|t| t.id == task) else {
-            return;
-        };
-        let size_changed = (t.rect.w, t.rect.h) != (r.w, r.h);
-        let old = t.rect;
-        t.rect = r;
-        t.max = false;
-        self.damage.extend([old, r]);
-        if size_changed {
-            self.settle(task);
-        }
-    }
-
-    pub fn close_task(&mut self, task: u32) {
-        self.close(task);
-    }
-
-    /// Tells a task's windows how big they are now, and draws them again.
-    fn settle(&mut self, task: u32) {
-        self.damage = vec![self.area];
-        let ids: Vec<ObjectId> = self
-            .surfs
-            .iter()
-            .filter(|s| s.1.is_window() && s.1.task == task)
-            .map(|s| s.0.clone())
-            .collect();
-        for id in ids {
-            self.configure(&id);
-        }
-    }
-
-    /// Pixels per unit of the apps, for another monitor.
-    pub fn set_scale(&mut self, k: f32) {
-        self.k = k.round().max(1.0) as i32;
-    }
     /// The device was turned, or has another monitor.
     pub fn set_size(&mut self, w: i32, h: i32) {
         self.size = (w, h);
@@ -800,7 +677,7 @@ impl State {
     fn describe(&self, o: &WlOutput) {
         let (w, h) = self.size;
         // About 150 dots an inch per step of scale, which is what one dp is.
-        let mm = |v: i32| v * 254 / (1600 * self.k);
+        let mm = |v: i32| (v as f64 * 25.4 / (160.0 * self.k.get())) as i32;
         o.geometry(
             0,
             0,
@@ -818,7 +695,7 @@ impl State {
             60_000,
         );
         if o.version() >= 2 {
-            o.scale(self.k);
+            o.scale(self.k.over());
         }
         if o.version() >= 4 {
             o.name("screen".into());
@@ -835,20 +712,24 @@ impl State {
 
     /// The window that gets keys: the topmost one of the app in front.
     fn refocus(&mut self) {
-        let top = self
-            .order
-            .iter()
-            .rev()
-            .find(|id| {
-                self.surfs.get(id).is_some_and(|s| {
-                    s.is_window() && Some(s.task) == self.front && s.buffer.is_some()
-                })
+        let desktop = self.desktop;
+        let gets = |id: &&ObjectId| {
+            self.surfs.get(id).is_some_and(|s| {
+                let here = if desktop {
+                    self.active.as_ref() == Some(id)
+                } else {
+                    Some(s.task) == self.front
+                };
+                s.is_window() && here && s.buffer.is_some()
             })
-            .cloned();
+        };
+        let top = self.order.iter().rev().find(gets).cloned();
         if top == self.focus {
             return;
         }
         let serial = self.serial();
+        self.held.clear();
+        let mods = self.mods;
         if let Some(s) = self.focus.take().and_then(|o| self.surfs.get(&o)) {
             for k in self
                 .keyboards
@@ -875,7 +756,7 @@ impl State {
                 .filter(|k| k.id().same_client_as(&s.res.id()))
             {
                 k.enter(serial, &s.res, vec![]);
-                k.modifiers(serial, 0, 0, 0, 0);
+                k.modifiers(serial, mods.0, 0, mods.1, 0);
             }
             for t in self
                 .texts
@@ -918,6 +799,7 @@ impl State {
                 d.selection(Some(&o));
             }
         }
+        self.offer_marked();
     }
 
     // --- where things are ----
@@ -927,15 +809,20 @@ impl State {
         let Some(s) = self.surfs.get(id).filter(|_| deep < 16) else {
             return (self.area.x, self.area.y);
         };
-        let (k, g, a) = (self.k, s.window(), self.box_of(s.task));
+        let a = if self.desktop {
+            self.box_on(id)
+        } else {
+            self.area
+        };
+        let (k, g) = (self.k, s.window());
         match &s.role {
             Role::Window {
                 parent: Some(_), ..
-            } => {
+            } if !self.desktop => {
                 // A dialog, in the middle.
                 (
-                    a.x + ((a.w - g.w * k) / 2).max(0) - g.x * k,
-                    a.y + ((a.h - g.h * k) / 2).max(0) - g.y * k,
+                    a.x + ((a.w - k.pixels(g.w)) / 2).max(0) - k.pixels(g.x),
+                    a.y + ((a.h - k.pixels(g.h)) / 2).max(0) - k.pixels(g.y),
                 )
             }
             Role::Popup {
@@ -945,44 +832,44 @@ impl State {
             } => {
                 let (x, y) = self.place(p, deep + 1);
                 let pg = self.surfs.get(p).map(|p| p.window()).unwrap_or_default();
-                (x + (pg.x + at.x - g.x) * k, y + (pg.y + at.y - g.y) * k)
+                (
+                    x + k.pixels(pg.x + at.x - g.x),
+                    y + k.pixels(pg.y + at.y - g.y),
+                )
             }
             Role::Part { parent, at } => {
                 let (x, y) = self.place(parent, deep + 1);
-                (x + at.0 * k, y + at.1 * k)
+                (x + k.pixels(at.0), y + k.pixels(at.1))
             }
-            _ => (a.x - g.x * k, a.y - g.y * k),
+            _ => (a.x - k.pixels(g.x), a.y - k.pixels(g.y)),
         }
     }
 
     /// Everything the app in front shows, bottom to top.
     fn stack(&self) -> Vec<ObjectId> {
-        let mut out = vec![];
-        fn with_parts(s: &State, id: &ObjectId, out: &mut Vec<ObjectId>, deep: u8) {
-            out.push(id.clone());
-            if let Some(x) = s.surfs.get(id).filter(|_| deep < 16) {
-                for p in &x.parts {
-                    with_parts(s, p, out, deep + 1);
-                }
-            }
+        if self.desktop {
+            return self.pile();
         }
-        let tasks: Vec<u32> = if self.desktop {
-            self.tasks
-                .iter()
-                .filter(|t| t.shown && !t.min)
-                .map(|t| t.id)
-                .collect()
-        } else {
-            self.front.into_iter().collect()
-        };
-        for task in tasks {
-            for id in &self.order {
-                if self.surfs.get(id).is_some_and(|s| s.task == task) {
-                    with_parts(self, id, &mut out, 0);
-                }
+        let mut out = vec![];
+        for id in &self.order {
+            if self
+                .surfs
+                .get(id)
+                .is_some_and(|s| Some(s.task) == self.front)
+            {
+                self.with_parts(id, &mut out, 0);
             }
         }
         out
+    }
+    /// A surface, and what is on it.
+    fn with_parts(&self, id: &ObjectId, out: &mut Vec<ObjectId>, deep: u8) {
+        out.push(id.clone());
+        if let Some(x) = self.surfs.get(id).filter(|_| deep < 16) {
+            for p in &x.parts {
+                self.with_parts(p, out, deep + 1);
+            }
+        }
     }
 
     /// The frame around it was drawn again, and with it the app's place.
@@ -995,7 +882,7 @@ impl State {
             && self
                 .tasks
                 .iter()
-                .any(|t| (self.desktop && !t.min || Some(t.id) == self.front) && t.shown)
+                .any(|t| Some(t.id) == self.front && t.shown)
     }
 
     /// Draws what changed, and says where that was.
@@ -1031,11 +918,8 @@ impl State {
             // Nothing below a picture that covers all of it without letting anything through needs drawing.
             let full = stack.iter().rposition(|(id, (x, y))| {
                 self.surfs.get(id).is_some_and(|s| {
-                    s.scale == self.k
-                        && s.buffer
-                            .as_ref()
-                            .and_then(|b| b.data::<Picture>())
-                            .is_some_and(|p| !p.alpha && Rect::new(*x, *y, p.w, p.h).clip(&d) == d)
+                    let (w, h, _) = s.extent(self.k);
+                    s.picture().is_some_and(|p| !p.alpha) && Rect::new(*x, *y, w, h).clip(&d) == d
                 })
             });
             if full.is_none() {
@@ -1048,68 +932,40 @@ impl State {
         damage
     }
 
-    /// One surface, cut to `d`.
-    fn blit_surf(&self, on: &mut Surface, d: Rect, id: &ObjectId, x: i32, y: i32) {
-        let Some(s) = self.surfs.get(id) else {
-            return;
-        };
-        let Some(p) = s.buffer.as_ref().and_then(|b| b.data::<Picture>()) else {
-            return;
-        };
-        if s.scale == self.k {
-            p.blit(on, d, x, y);
-        } else {
-            let mut own = Surface::new(p.w, p.h);
-            let all = own.bounds();
-            p.blit(&mut own, all, 0, 0);
-            let big = own.resized(p.w * self.k / s.scale, p.h * self.k / s.scale);
-            let part = Rect::new(d.x - x, d.y - y, d.w, d.h).clip(&big.bounds());
-            on.draw(&big, part, x + part.x, y + part.y, 1.0);
-        }
-    }
-
     /// What changed on the screen since last asked.
     pub fn take_damage(&mut self) -> Vec<Rect> {
         std::mem::take(&mut self.damage)
     }
 
-    /// Desktop mode: all of one app's windows, bottom to top, cut to `d`.
-    pub fn draw_task(&self, on: &mut Surface, d: Rect, task: u32) {
-        for id in self
-            .stack()
-            .into_iter()
-            .filter(|id| self.surfs.get(id).is_some_and(|s| s.task == task))
-        {
-            let (x, y) = self.place(&id, 0);
-            self.blit_surf(on, d, &id, x, y);
-        }
-    }
-
     /// Whether an app waits to be told that it may draw again.
     pub fn waiting(&self) -> bool {
         self.surfs
-            .values()
-            .any(|s| self.visible(s.task) && !s.frames.is_empty())
+            .iter()
+            .any(|(o, s)| !s.frames.is_empty() && self.moves_on(o))
     }
     pub fn frames_done(&mut self) {
         let t = now();
-        let shown: Vec<u32> = self
-            .tasks
+        let shown: Vec<ObjectId> = self
+            .surfs
             .iter()
-            .map(|t| t.id)
-            .filter(|t| self.visible(*t))
+            .filter(|(o, s)| !s.frames.is_empty() && self.moves_on(o))
+            .map(|(o, _)| o.clone())
             .collect();
-        for s in self.surfs.values_mut().filter(|s| shown.contains(&s.task)) {
-            for f in s.frames.drain(..) {
-                f.done(t);
+        for o in shown {
+            if let Some(s) = self.surfs.get_mut(&o) {
+                s.frames.drain(..).for_each(|f| f.done(t));
             }
         }
+    }
+    /// Whether a surface can be seen, so that it makes sense to draw the next picture of it.
+    fn moves_on(&self, id: &ObjectId) -> bool {
+        self.seen(id) || self.look.is(id)
     }
 
     // --- fingers and keys ----
 
     fn under(&self, x: f32, y: f32) -> Option<(ObjectId, (f32, f32))> {
-        let k = self.k as f32;
+        let k = self.k.get() as f32;
         self.stack().into_iter().rev().find_map(|id| {
             let s = self.surfs.get(&id)?;
             let (px, py) = self.place(&id, 0);
@@ -1124,8 +980,21 @@ impl State {
         })
     }
 
+    /// The same on the desktop, on this window.
+    pub fn finger_on(&mut self, win: u32, what: Touch, id: i32, x: f32, y: f32) {
+        self.aim = win;
+        self.finger(what, id, x, y);
+    }
     pub fn finger(&mut self, what: Touch, id: i32, x: f32, y: f32) {
-        let k = self.k as f64;
+        if self.dragging() && what != Touch::Down {
+            if what == Touch::Move {
+                self.dragged(x, y);
+            } else {
+                self.drops();
+            }
+            return;
+        }
+        let k = self.k.get();
         let (time, serial) = (now(), self.serial());
         if what == Touch::Down {
             let hit = self.under(x, y);
@@ -1136,7 +1005,8 @@ impl State {
                 .rev()
                 .find(|o| {
                     self.surfs.get(o).is_some_and(|s| {
-                        matches!(s.role, Role::Popup { .. }) && Some(s.task) == self.front
+                        matches!(s.role, Role::Popup { .. })
+                            && (self.desktop || Some(s.task) == self.front)
                     })
                 })
                 .cloned();
@@ -1185,12 +1055,24 @@ impl State {
     // --- the pointer ----
 
     /// The pointer is at x, y on the screen. Apps under it are told; over the shell's own parts nobody is.
+    /// On the desktop, `win` is the window that is under it, or 0.
+    pub fn pointer_on(&mut self, win: u32, x: f32, y: f32) {
+        self.aim = win;
+        self.pointer_to(x, y);
+    }
     pub fn pointer_to(&mut self, x: f32, y: f32) {
-        self.pos = (x, y);
-        let Some((id, at)) = self.under(x, y) else {
+        if self.dragged(x, y) {
+            return;
+        }
+        // While a button is down, everything is for the surface it went down on.
+        let held = self.over.clone().filter(|_| self.grab).map(|id| {
+            let (px, py) = self.place(&id, 0);
+            (id, (px as f32, py as f32))
+        });
+        let Some((id, at)) = held.or_else(|| self.under(x, y)) else {
             return self.pointer_away();
         };
-        let k = self.k as f64;
+        let k = self.k.get();
         let (lx, ly) = ((x - at.0) as f64 / k, (y - at.1) as f64 / k);
         let fresh = self.over.as_ref() != Some(&id);
         if fresh {
@@ -1213,6 +1095,10 @@ impl State {
             }
         }
         self.over = Some(id);
+        if fresh {
+            // Until the app says how it should look.
+            self.look.set(Shape::Arrow);
+        }
     }
 
     /// The pointer is over nothing of any app.
@@ -1232,21 +1118,20 @@ impl State {
         }
     }
 
-    /// A button of the mouse, by its kernel code. The window it is over comes to the front first.
+    /// A button of the mouse, by its kernel code.
     pub fn pointer_button(&mut self, button: u32, down: bool) {
         if down
             && self.desktop
-            && let Some(task) = self
-                .over
-                .as_ref()
-                .and_then(|o| self.surfs.get(o))
-                .map(|s| s.task)
-            && Some(task) != self.front
+            && let Some(o) = self.over.clone()
         {
-            self.raise(task);
-            let (x, y) = self.pos;
-            self.pointer_to(x, y);
+            // Menus of other windows close. The app closes its own.
+            let root = self.root(&o);
+            self.close_menus(Some(&root));
         }
+        if !down && self.drops() {
+            return;
+        }
+        self.grab = down;
         let serial = self.serial();
         let Some(s) = self.over.as_ref().and_then(|o| self.surfs.get(o)) else {
             return;
@@ -1285,7 +1170,13 @@ impl State {
                 (wl_pointer::Axis::HorizontalScroll, right),
             ] {
                 if v != 0.0 {
-                    p.axis(time, axis, v as f64 * 10.0);
+                    if p.version() >= 5 {
+                        p.axis_source(wl_pointer::AxisSource::Wheel);
+                        if v.fract() == 0.0 {
+                            p.axis_discrete(axis, v as i32);
+                        }
+                    }
+                    p.axis(time, axis, v as f64 * 15.0);
                 }
             }
             if p.version() >= 5 {
@@ -1369,6 +1260,13 @@ impl State {
         }
         if v > 1 {
             return; // apps repeat keys themselves
+        }
+        if v == 1 {
+            self.held.push(code);
+        } else if !self.held.contains(&code) {
+            return; // it went down for somebody else
+        } else {
+            self.held.retain(|k| *k != code);
         }
         let Some(f) = self
             .focus
@@ -1459,7 +1357,6 @@ impl State {
             return t.id;
         }
         // Started by something else. It gets a place of its own, but doesn't push itself to the front.
-        let rect = self.next_rect();
         let id = self.next;
         self.next += 1;
         self.tasks.insert(
@@ -1471,23 +1368,17 @@ impl State {
                 child: None,
                 ours: false,
                 shown: false,
-                rect,
-                min: false,
-                max: false,
             },
         );
         id
     }
 
     fn configure(&mut self, id: &ObjectId) {
+        if self.desktop {
+            return self.configure_win(id);
+        }
         let serial = self.serial();
-        let task = self.surfs.get(id).map(|s| s.task);
-        let (k, a) = (self.k, task.map_or(self.area, |t| self.box_of(t)));
-        let (desktop, front, max) = (
-            self.desktop,
-            task.is_some() && task == self.front,
-            task.is_some_and(|t| self.tasks.iter().any(|x| x.id == t && x.max)),
-        );
+        let (k, a) = (self.k, self.area);
         let Some(Surf {
             role:
                 Role::Window {
@@ -1510,14 +1401,11 @@ impl State {
         if parent.is_some() {
             top.configure(0, 0, states(&[xdg_toplevel::State::Activated]));
         } else {
-            let mut st = vec![];
-            if !desktop || max {
-                st.push(xdg_toplevel::State::Maximized);
-            }
-            if !desktop || front {
-                st.push(xdg_toplevel::State::Activated);
-            }
-            top.configure(a.w / k, a.h / k, states(&st));
+            let st = [
+                xdg_toplevel::State::Maximized,
+                xdg_toplevel::State::Activated,
+            ];
+            top.configure(k.fits(a.w), k.fits(a.h), states(&st));
         }
         xdg.configure(serial);
         *configured = true;
@@ -1525,8 +1413,8 @@ impl State {
 
     fn all_of(&self, id: &ObjectId) -> Rect {
         let (x, y) = self.place(id, 0);
-        let (w, h) = self.surfs.get(id).map_or((0, 0), |s| s.size());
-        Rect::new(x, y, w * self.k, h * self.k)
+        let (w, h, _) = (self.surfs.get(id)).map_or((0, 0, true), |s| s.extent(self.k));
+        Rect::new(x, y, w, h)
     }
 
     fn commit(&mut self, id: &ObjectId) {
@@ -1539,6 +1427,10 @@ impl State {
         if let Some(k) = p.scale {
             s.scale = k.max(1);
         }
+        let view = s.view;
+        s.view.from = p.from.unwrap_or(view.from);
+        s.view.size = p.size.unwrap_or(view.size);
+        let turned = s.view != view;
         if p.geometry.is_some() {
             s.geometry = p.geometry;
         }
@@ -1549,7 +1441,7 @@ impl State {
                 o.release();
             }
         }
-        let (has, task, scale, top) = (s.buffer.is_some(), s.task, s.scale, s.role != Role::None);
+        let (has, task, top) = (s.buffer.is_some(), s.task, s.role != Role::None);
         let fresh = match &s.role {
             Role::Window { configured, .. } | Role::Popup { configured, .. } => !configured && !has,
             _ => false,
@@ -1573,24 +1465,34 @@ impl State {
             return;
         }
         if !top {
+            self.look.drew(id);
             return;
         }
+        // Some apps draw in the scale of the screen that they are on, and wait to hear which one that is.
+        if has
+            && let Some(s) = self.surfs.get_mut(id)
+            && !std::mem::replace(&mut s.told, true)
+        {
+            for o in &self.outputs {
+                if o.id().same_client_as(id) {
+                    s.res.enter(o);
+                }
+            }
+        }
+        if self.desktop && has && self.surfs.get(id).is_some_and(|s| s.is_window()) {
+            self.follow(id);
+        }
         let after = self.all_of(id);
-        if Some(task) == self.front {
-            if had != has || before != after {
+        if self.seen(id) || had && !has {
+            if had != has || before != after || turned {
                 self.damage.extend([before, after]);
             } else if has {
-                let k = self.k;
-                for d in p.damage {
-                    // From the picture's own pixels to the screen's.
-                    let (x, y) = (d.x.max(0) * k / scale, d.y.max(0) * k / scale);
-                    let (w, h) = (
-                        (d.w.min(1 << 14) * k + scale - 1) / scale,
-                        (d.h.min(1 << 14) * k + scale - 1) / scale,
-                    );
-                    self.damage
-                        .push(Rect::new(after.x + x, after.y + y, w, h).clip(&after));
-                }
+                let part = |s: &Surf| -> Vec<Rect> {
+                    let one = |&(d, own): &(Rect, bool)| self.changed(s, d, own, after);
+                    p.damage.iter().map(one).collect()
+                };
+                let parts = self.surfs.get(id).map(part).unwrap_or_default();
+                self.damage.extend(parts);
             }
         }
         if had != has && self.surfs.get(id).is_some_and(|s| s.is_window()) {
@@ -1606,15 +1508,22 @@ impl State {
                     self.news.push(News::Ready(app));
                 }
             }
+            if self.desktop && has {
+                // A new window gets the keys.
+                self.activate(Some(id.clone()));
+            } else if self.active.as_ref() == Some(id) {
+                self.activate(None);
+            }
             self.refocus();
         }
     }
 
     fn forget(&mut self, id: &ObjectId) {
-        let r = self.all_of(id);
+        let (r, seen) = (self.all_of(id), self.seen(id));
         let Some(s) = self.surfs.remove(id) else {
             return;
         };
+        self.lost(id);
         self.order.retain(|o| o != id);
         if let Some(b) = &s.buffer {
             b.release();
@@ -1623,7 +1532,7 @@ impl State {
             x.parts.retain(|p| p != id);
         }
         self.fingers.retain(|_, f| f.0 != *id);
-        if Some(s.task) == self.front {
+        if seen {
             self.damage.push(r);
         }
         self.after_window(s.task);
@@ -1646,8 +1555,46 @@ impl State {
         }
     }
 
-    /// Where a menu goes: beside its anchor, and moved back onto the screen when it doesn't fit.
+    /// Where a menu goes: beside its anchor, on the other side when there is more room, and moved back onto the
+    /// screen when it doesn't fit there either.
     fn popup_at(&self, parent: &ObjectId, p: &Positioner) -> Rect {
+        let (r, out) = self.popup_side(parent, p);
+        if out == (false, false) {
+            return r;
+        }
+        let turn = |e: u32, (x, y): (bool, bool)| {
+            let e = match e {
+                1 if y => 2,
+                2 if y => 1,
+                3 if x => 4,
+                4 if x => 3,
+                5 => [[5, 6], [7, 8]][x as usize][y as usize],
+                6 => [[6, 5], [8, 7]][x as usize][y as usize],
+                7 => [[7, 8], [5, 6]][x as usize][y as usize],
+                8 => [[8, 7], [6, 5]][x as usize][y as usize],
+                e => e,
+            };
+            e as u32
+        };
+        // Only if the app wants that.
+        let may = (out.0 && p.adjust & 4 != 0, out.1 && p.adjust & 8 != 0);
+        let mut other = p.clone();
+        (other.edge, other.gravity) = (turn(p.edge, may), turn(p.gravity, may));
+        if may.0 {
+            other.offset.0 = -other.offset.0;
+        }
+        if may.1 {
+            other.offset.1 = -other.offset.1;
+        }
+        let (turned, still) = self.popup_side(parent, &other);
+        if still.0 as u8 + (still.1 as u8) < out.0 as u8 + out.1 as u8 {
+            turned
+        } else {
+            r
+        }
+    }
+    /// Beside its anchor, and whether it was too wide or too high for that.
+    fn popup_side(&self, parent: &ObjectId, p: &Positioner) -> (Rect, (bool, bool)) {
         let (a, g) = (p.anchor, p.gravity);
         let left = |e: u32| matches!(e, 3 | 5 | 6);
         let right = |e: u32| matches!(e, 4 | 7 | 8);
@@ -1688,23 +1635,20 @@ impl State {
             .map(|p| p.window())
             .unwrap_or_default();
         let k = self.k;
-        let (ox, oy) = ((px - self.area.x) / k + pg.x, (py - self.area.y) / k + pg.y);
-        let (w, h) = (self.area.w / k, self.area.h / k);
-        let x = (x + ox).min(w - p.size.0).max(0) - ox;
-        let y = (y + oy).min(h - p.size.1).max(0) - oy;
-        Rect::new(x, y, p.size.0, p.size.1)
+        let (ox, oy) = (
+            k.units(px - self.area.x) + pg.x,
+            k.units(py - self.area.y) + pg.y,
+        );
+        let (w, h) = (k.fits(self.area.w), k.fits(self.area.h));
+        let fx = (x + ox).min(w - p.size.0).max(0) - ox;
+        let fy = (y + oy).min(h - p.size.1).max(0) - oy;
+        let r = Rect::new(fx, fy, p.size.0, p.size.1);
+        (r, (fx != x, fy != y))
     }
 }
 
 // --- the protocol -------------------------------------------------------
 
-macro_rules! bind {
-    ($($i:ty),*) => { $(impl GlobalDispatch<$i, ()> for State {
-        fn bind(_: &mut State, _: &DisplayHandle, _: &Client, new: New<$i>, _: &(), init: &mut DataInit<'_, State>) {
-            init.init(new, ());
-        }
-    })* };
-}
 bind!(
     WlCompositor,
     WlSubcompositor,
@@ -1797,9 +1741,12 @@ impl Dispatch<WlCompositor, ()> for State {
                         buffer: None,
                         frames: vec![],
                         scale: 1,
+                        view: View::default(),
+                        told: false,
                         geometry: None,
                         parts: vec![],
                         task: 0,
+                        spot: Spot::default(),
                     },
                 );
             }
@@ -1834,20 +1781,19 @@ impl Dispatch<WlSurface, ()> for State {
                 width,
                 height,
             } => {
-                let k = x.pending.scale.unwrap_or(x.scale).max(1);
-                x.pending.damage.push(Rect::new(
-                    a.saturating_mul(k),
-                    b.saturating_mul(k),
-                    width.saturating_mul(k),
-                    height.saturating_mul(k),
-                ));
+                x.pending
+                    .damage
+                    .push((Rect::new(a, b, width, height), false));
             }
             wl_surface::Request::DamageBuffer {
                 x: a,
                 y: b,
                 width,
                 height,
-            } => x.pending.damage.push(Rect::new(a, b, width, height)),
+            } => x
+                .pending
+                .damage
+                .push((Rect::new(a, b, width, height), true)),
             wl_surface::Request::Frame { callback } => {
                 let c = init.init(callback, ());
                 x.pending.frames.push(c);
@@ -1917,7 +1863,7 @@ impl Dispatch<WlSubsurface, ObjectId> for State {
                     *at = (x, y);
                 }
                 let after = st.all_of(id);
-                if st.surfs.get(id).is_some_and(|s| Some(s.task) == st.front) {
+                if st.seen(id) {
                     st.damage.extend([before, after]);
                 }
             }
@@ -1937,15 +1883,15 @@ impl Dispatch<WlSubsurface, ObjectId> for State {
         }
     }
     fn destroyed(st: &mut State, _: ClientId, _: &WlSubsurface, id: &ObjectId) {
-        let r = st.all_of(id);
+        let (r, seen) = (st.all_of(id), st.seen(id));
         for x in st.surfs.values_mut() {
             x.parts.retain(|p| p != id);
         }
         if let Some(s) = st.surfs.get_mut(id) {
             s.role = Role::None;
-            if Some(s.task) == st.front {
-                st.damage.push(r);
-            }
+        }
+        if seen {
+            st.damage.push(r);
         }
     }
 }
@@ -2047,7 +1993,7 @@ impl Dispatch<WlSeat, ()> for State {
                     .filter(|s| s.res.id().same_client_as(&k.id()))
                 {
                     k.enter(st.serial, &s.res, vec![]);
-                    k.modifiers(st.serial, 0, 0, 0, 0);
+                    k.modifiers(st.serial, st.mods.0, 0, st.mods.1, 0);
                 }
                 st.keyboards.push(k);
             }
@@ -2080,14 +2026,27 @@ impl Dispatch<WlKeyboard, ()> for State {
 }
 impl Dispatch<WlPointer, ()> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
-        _: &WlPointer,
-        _: wl_pointer::Request,
+        p: &WlPointer,
+        r: wl_pointer::Request,
         _: &(),
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,
     ) {
+        if let wl_pointer::Request::SetCursor {
+            surface,
+            hotspot_x,
+            hotspot_y,
+            ..
+        } = r
+            && st.points(&p.id())
+        {
+            match surface {
+                Some(s) => st.look.picture(s.id(), (hotspot_x, hotspot_y)),
+                None => st.look.set(Shape::Hidden),
+            }
+        }
     }
     fn destroyed(st: &mut State, _: ClientId, p: &WlPointer, _: &()) {
         st.pointers.retain(|o| o != p);
@@ -2177,19 +2136,30 @@ impl Dispatch<WlDataDeviceManager, ()> for State {
 }
 impl Dispatch<WlDataSource, Mutex<Vec<String>>> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
-        _: &WlDataSource,
+        s: &WlDataSource,
         r: wl_data_source::Request,
         types: &Mutex<Vec<String>>,
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,
     ) {
-        if let (wl_data_source::Request::Offer { mime_type }, Ok(mut t)) = (r, types.lock()) {
-            t.push(mime_type);
+        match r {
+            wl_data_source::Request::Offer { mime_type } => {
+                if let Ok(mut t) = types.lock() {
+                    t.push(mime_type);
+                }
+            }
+            wl_data_source::Request::SetActions { dnd_actions } => {
+                if let Ok(a) = dnd_actions.into_result() {
+                    st.drag_allows(s, a);
+                }
+            }
+            _ => {}
         }
     }
     fn destroyed(st: &mut State, _: ClientId, s: &WlDataSource, _: &Mutex<Vec<String>>) {
+        st.source_gone(s);
         if matches!(&st.clipboard, Some(Copied::App(o)) if o == s) {
             st.clipboard = None;
         }
@@ -2205,6 +2175,9 @@ impl Dispatch<WlDataDevice, ()> for State {
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,
     ) {
+        if let wl_data_device::Request::StartDrag { source, origin, .. } = r {
+            return st.drag_starts(source, origin.id());
+        }
         if let wl_data_device::Request::SetSelection { source, .. } = r {
             // Only the app in front may change what was copied.
             if st.focus.as_ref().is_none_or(|f| !f.same_client_as(&d.id())) {
@@ -2226,9 +2199,9 @@ impl Dispatch<WlDataDevice, ()> for State {
 }
 impl Dispatch<WlDataOffer, Copied> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
-        _: &WlDataOffer,
+        o: &WlDataOffer,
         r: wl_data_offer::Request,
         src: &Copied,
         _: &DisplayHandle,
@@ -2236,6 +2209,8 @@ impl Dispatch<WlDataOffer, Copied> for State {
     ) {
         if let wl_data_offer::Request::Receive { mime_type, fd } = r {
             src.send(mime_type, fd);
+        } else {
+            st.drag_answer(o, r);
         }
     }
 }
@@ -2292,6 +2267,9 @@ impl Dispatch<XdgPositioner, Mutex<Positioner>> for State {
                 p.gravity = gravity.into_result().unwrap_or(Gravity::None) as u32
             }
             xdg_positioner::Request::SetOffset { x, y } => p.offset = (x, y),
+            xdg_positioner::Request::SetConstraintAdjustment {
+                constraint_adjustment: a,
+            } => p.adjust = a.into(),
             _ => {}
         }
     }
@@ -2320,9 +2298,13 @@ impl Dispatch<XdgSurface, ObjectId> for State {
                         configured: false,
                     };
                     s.task = task;
+                    s.spot = Spot::new(st.next);
+                    st.next += 1;
                     st.order.push(id.clone());
+                    st.able(id);
                 }
             }
+            xdg_surface::Request::AckConfigure { serial } => st.heard(id, serial),
             xdg_surface::Request::GetPopup {
                 id: new,
                 parent,
@@ -2372,14 +2354,17 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 impl State {
     /// The app took a window or menu away but may still use its surface.
     fn unrole(&mut self, id: &ObjectId) {
-        let r = self.all_of(id);
+        let (r, seen) = (self.all_of(id), self.seen(id));
         self.order.retain(|o| o != id);
+        if self.active.as_ref() == Some(id) {
+            self.activate(None);
+        }
         let Some(s) = self.surfs.get_mut(id) else {
             return;
         };
         s.role = Role::None;
         let task = s.task;
-        if Some(task) == self.front {
+        if seen {
             self.damage.push(r);
         }
         self.after_window(task);
@@ -2416,6 +2401,26 @@ impl Dispatch<XdgToplevel, ObjectId> for State {
                     *title = t;
                 }
             }
+            xdg_toplevel::Request::SetAppId { app_id } => {
+                if let Some(s) = st.spot(id) {
+                    s.class = app_id;
+                }
+            }
+            xdg_toplevel::Request::Move { .. } => st.carried(id, None),
+            xdg_toplevel::Request::Resize { edges, .. } => {
+                let edges = edges.into_result().map_or(0, |e| e as u32);
+                if edges != 0 {
+                    st.carried(id, Some(edges));
+                }
+            }
+            xdg_toplevel::Request::SetMinimized if st.desktop => {
+                let n = st.spot(id).map_or(0, |s| s.id);
+                st.minimize(n);
+            }
+            xdg_toplevel::Request::SetMaximized if st.desktop => st.set_max(id, true),
+            xdg_toplevel::Request::UnsetMaximized if st.desktop => st.set_max(id, false),
+            xdg_toplevel::Request::SetFullscreen { .. } if st.desktop => st.set_full(id, true),
+            xdg_toplevel::Request::UnsetFullscreen if st.desktop => st.set_full(id, false),
             // Apps fill the screen already; they only need an answer.
             xdg_toplevel::Request::SetMaximized
             | xdg_toplevel::Request::UnsetMaximized
@@ -2485,7 +2490,7 @@ impl Dispatch<XdgPopup, ObjectId> for State {
 
 impl Dispatch<ZxdgDecorationManagerV1, ()> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
         _: &ZxdgDecorationManagerV1,
         r: zxdg_decoration_manager_v1::Request,
@@ -2493,24 +2498,59 @@ impl Dispatch<ZxdgDecorationManagerV1, ()> for State {
         _: &DisplayHandle,
         init: &mut DataInit<'_, State>,
     ) {
-        if let zxdg_decoration_manager_v1::Request::GetToplevelDecoration { id, .. } = r {
-            init.init(id, ())
-                .configure(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        if let zxdg_decoration_manager_v1::Request::GetToplevelDecoration { id, toplevel } = r {
+            let on = toplevel.data::<ObjectId>().cloned();
+            let d = init.init(id, on.clone());
+            d.configure(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+            if let Some(s) = on.and_then(|o| st.surfs.get_mut(&o)) {
+                (s.spot.deco, s.spot.own_bar) = (Some(d), false);
+            }
         }
     }
 }
-impl Dispatch<ZxdgToplevelDecorationV1, ()> for State {
+impl Dispatch<ZxdgToplevelDecorationV1, Option<ObjectId>> for State {
     fn request(
-        _: &mut State,
+        st: &mut State,
         _: &Client,
         d: &ZxdgToplevelDecorationV1,
         r: zxdg_toplevel_decoration_v1::Request,
-        _: &(),
+        on: &Option<ObjectId>,
         _: &DisplayHandle,
         _: &mut DataInit<'_, State>,
     ) {
-        if !matches!(r, zxdg_toplevel_decoration_v1::Request::Destroy) {
-            d.configure(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        use zxdg_toplevel_decoration_v1::{Mode, Request};
+        let own = match r {
+            Request::SetMode { mode } => mode == WEnum::Value(Mode::ClientSide),
+            Request::UnsetMode => false,
+            _ => return,
+        };
+        let on = on.as_ref().and_then(|o| Some((o, st.surfs.get_mut(o)?)));
+        let Some((id, s)) = on.filter(|_| st.desktop) else {
+            // One app at a time has no title bar at all.
+            return d.configure(Mode::ServerSide);
+        };
+        s.spot.own_bar = own;
+        if matches!(
+            s.role,
+            Role::Window {
+                configured: true,
+                ..
+            }
+        ) {
+            st.configure(id);
+        } else {
+            d.configure(if own {
+                Mode::ClientSide
+            } else {
+                Mode::ServerSide
+            });
+        }
+    }
+    fn destroyed(st: &mut State, _: ClientId, d: &ZxdgToplevelDecorationV1, on: &Option<ObjectId>) {
+        if let Some(s) = on.as_ref().and_then(|o| st.surfs.get_mut(o))
+            && s.spot.deco.as_ref() == Some(d)
+        {
+            s.spot.deco = None;
         }
     }
 }

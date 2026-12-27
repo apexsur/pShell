@@ -32,6 +32,9 @@ impl Kind {
         }
     }
 
+    pub(super) fn named(key: &str) -> Option<Kind> {
+        KINDS.into_iter().find(|k| k.key() == key)
+    }
     fn title(self) -> &'static str {
         match self {
             Self::Clock => "Clock",
@@ -439,7 +442,11 @@ impl Launcher {
 
     /// Paints the pages again if there is such a widget.
     pub(super) fn widgets_show(&mut self, kind: Kind) {
-        if self.widgets.layout.iter().any(|w| w.kind == kind) {
+        if self.desk.on {
+            if self.desk_cards().iter().any(|c| c.0 == kind) {
+                self.desk_again();
+            }
+        } else if self.widgets.layout.iter().any(|w| w.kind == kind) {
             self.draw_pages();
         }
     }
@@ -468,8 +475,10 @@ impl Launcher {
     }
 
     pub(super) fn open_widget(&mut self, index: usize, at: Rect, y: f32) {
-        let tile = self.widgets.layout[index];
-        match tile.kind {
+        self.open_kind(self.widgets.layout[index].kind, at, y);
+    }
+    pub(super) fn open_kind(&mut self, kind: Kind, at: Rect, y: f32) {
+        match kind {
             Kind::Clock => self.launch_from("clock", at),
             Kind::Battery => self.settings_shortcut("About"),
             Kind::Music => {
@@ -495,7 +504,13 @@ impl Launcher {
     }
 
     pub(super) fn refresh_widgets(&mut self) -> bool {
-        if self.widgets.layout.is_empty() {
+        // Those that show: of the home screen, or the cards of the desktop.
+        let kinds: Vec<Kind> = if self.desk.on {
+            self.desk_cards().iter().map(|c| c.0).collect()
+        } else {
+            self.widgets.layout.iter().map(|w| w.kind).collect()
+        };
+        if kinds.is_empty() {
             return false;
         }
         let now = agenda::now()
@@ -504,9 +519,8 @@ impl Launcher {
             .with_nanosecond(0)
             .unwrap();
         let minute_changed = self.widgets.minute.replace(now) != Some(now);
-        let mut changed =
-            minute_changed && self.widgets.layout.iter().any(|w| w.kind == Kind::Clock);
-        if self.widgets.layout.iter().any(|w| w.kind == Kind::Agenda) {
+        let mut changed = minute_changed && kinds.contains(&Kind::Clock);
+        if kinds.contains(&Kind::Agenda) {
             let path = self.cfg.dir().join("apps/calendar.json");
             let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
             let updated = self.widgets.modified != modified;
@@ -565,7 +579,7 @@ impl Launcher {
         areas
     }
 
-    fn paint_widget(&mut self, layer: Id, kind: Kind, r: Rect, edit: Option<EditKind>) {
+    pub(super) fn paint_widget(&mut self, layer: Id, kind: Kind, r: Rect, edit: Option<EditKind>) {
         if r.w < 1 || r.h < self.px(18.0) {
             return;
         }

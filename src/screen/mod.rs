@@ -14,6 +14,7 @@ pub(crate) mod screenshot;
 pub mod session;
 #[cfg(target_os = "linux")]
 pub mod touch;
+pub mod trial;
 pub mod turn;
 #[cfg(target_os = "linux")]
 pub mod wl;

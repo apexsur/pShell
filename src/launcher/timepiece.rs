@@ -110,7 +110,7 @@ impl Launcher {
         if self.front() == Some(ID) && self.watch.tab == 2 && self.watch.start.is_some() {
             0.1
         } else {
-            self.host_wait().min(self.lock_wait())
+            self.host_wait().min(self.lock_wait()).min(self.desk_wait())
         }
     }
     pub(super) fn timepiece_tick(&mut self, t: f64) {

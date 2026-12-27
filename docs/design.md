@@ -65,6 +65,20 @@ turning. Without a sensor, `PSHELL_TURN=FILE` reads the quarter turns, 0 to 3, f
 Upright, the status bar goes around a camera cutout. Sideways, only a deep one, such as a notch, gets a strip
 of the screen to itself.
 
+## Desktop mode
+
+`src/launcher/desktop.rs` decides where windows are, what is on top and what the mouse is on. It answers with orders
+(`Mouse`) for the Wayland server, which knows only about other apps' windows. The shell's own apps each run in a small
+`Launcher` of their own (`src/launcher/pane.rs`) that draws into the window.
+
+The server (`src/screen/wl/`) gives apps frames from the shell, unless they draw their own title bar. It supports
+fractional scaling, cursor shapes, dragging between apps, the middle button's clipboard, modal dialogs and activation.
+A phone always has a whole scale, so apps draw exactly its pixels.
+
+To see how an app looks and behaves on Linux, without a display:
+
+    pshell --desktop --size 1440x900 --hand "run gtk4-widget-factory; wait 3; list" --picture window.png
+
 ## Built-in apps
 
 They run inside the shell. An app describes what it shows as a `View`: a title and a list of rows, cells,

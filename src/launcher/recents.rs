@@ -304,13 +304,9 @@ impl Launcher {
         } else {
             let r = self.recents.clear;
             steel::frost(&mut s, r, [r.h as f32 / 2.0; 4], &self.theme, k);
-            self.text.draw(
-                &mut s,
-                &l,
-                ((w - lw) / 2) as f32,
-                (r.y + self.px(27.0)) as f32,
-                0xff00_0000 | self.theme.text,
-            );
+            let (x, y) = (((w - lw) / 2) as f32, (r.y + self.px(27.0)) as f32);
+            let ink = 0xff00_0000 | self.theme.text;
+            self.text.draw(&mut s, &l, x, y, ink);
         }
         let c = &mut self.layers[Id::Cover as usize];
         c.opaque = true;
@@ -352,12 +348,8 @@ impl Launcher {
         let size = self.px(28.0);
         let f = self.face(&id).resized(size, size);
         let name = self.label(&id);
-        let l = self.text.line(
-            &name,
-            14.5 * self.k,
-            Weight::Medium,
-            (c.w - size - self.px(12.0)) as f32,
-        );
+        let max = (c.w - size - self.px(12.0)) as f32;
+        let l = self.text.line(&name, 14.5 * self.k, Weight::Medium, max);
         let x = c.x + (c.w - size - self.px(8.0) - l.width as i32) / 2;
         let s = &mut self.layers[Id::List as usize].s;
         s.draw(&f, f.bounds(), x, r.y - size - (10.0 * self.k) as i32, 1.0);

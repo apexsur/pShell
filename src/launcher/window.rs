@@ -49,6 +49,9 @@ impl Launcher {
     }
     /// The strip at the bottom: with the pill, where a swipe up goes home, with buttons, or without height.
     pub(super) fn nav(&self) -> i32 {
+        if self.pane || self.desk.on {
+            return 0;
+        }
         self.px(nav::strip(&self.cfg))
     }
 
@@ -56,6 +59,9 @@ impl Launcher {
     pub fn app_area(&self) -> Rect {
         if self.desk.on {
             return self.desk_area();
+        }
+        if self.pane {
+            return Rect::new(0, 0, self.w, self.h);
         }
         let keys = if self.keys.to == Typing::App {
             self.keys_height()
@@ -106,8 +112,14 @@ impl Launcher {
 
     /// `what`: something for one of our own apps to show.
     pub(super) fn open_with(&mut self, id: &str, from: Rect, what: &str) {
+        if self.desk.on {
+            return self.desk_open(id, what);
+        }
+        if self.pane && self.front().is_some_and(|f| f[1..] != *id) {
+            return self.passed.push(pane::Pass::Go(id.into(), what.into()));
+        }
         // On a tablet, Settings is its list beside a page.
-        let (id, what) = if id == "settings" && self.two_panes() {
+        let (id, what) = if id == "settings" && (self.pane || self.two_panes()) {
             ("prefs", if what.is_empty() { "Network" } else { what })
         } else {
             (id, what)
@@ -299,8 +311,8 @@ impl Launcher {
 
     /// The status bar above the app and the strip below it.
     pub(super) fn draw_frame(&mut self) {
-        // The desktop fills the whole screen itself.
-        if self.desk.on && self.window.is_none() {
+        // The desktop fills the whole screen itself, and a window has nothing of this.
+        if self.pane || self.desk.on && self.window.is_none() {
             return;
         }
         if (
@@ -384,6 +396,9 @@ impl Launcher {
     }
     /// The app ended by itself.
     pub fn window_gone(&mut self, id: &str) {
+        if self.pane {
+            return self.passed.push(pane::Pass::Close);
+        }
         if !id.starts_with('@') {
             self.forget(id);
         }
@@ -397,7 +412,7 @@ impl Launcher {
     fn icon_place(&self, id: &str) -> Option<Rect> {
         let id = id.trim_start_matches('@');
         let i = self.d.icon;
-        if let Some(n) = self.dock().iter().position(|d| d == id) {
+        if let Some(n) = self.dock_all().iter().position(|d| d == id) {
             let r = self.dock_cell(n);
             return Some(Rect::new(r.x + (r.w - i) / 2, r.y + self.px(8.0), i, i));
         }
