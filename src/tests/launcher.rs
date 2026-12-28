@@ -2932,6 +2932,32 @@ fn the_keyboard_has_a_page_of_emoji() {
     assert_eq!(a.l.query, "😀a");
 }
 
+/// Pulled down from the middle of the list and let go of at once, it goes back up. Its top came along on the way, and
+/// may not stay among the apps.
+#[test]
+fn a_list_that_was_nearly_closed_is_whole_again() {
+    for blur in [false, true] {
+        let mut a = launcher(412, 892, 90, &[("blur", blur.into())]);
+        a.swipe((206.0, 500.0), (206.0, 90.0));
+        a.wait(1.0);
+        a.l.roll.x = 300.0;
+        a.wait(0.5);
+        let sheet = |a: &Hand| a.l.layers[Id::Sheet as usize].s.clone();
+        let (was, seen) = (sheet(&a), picture(&mut a));
+        a.l.sheet.jump(800.0);
+        a.l.sheet.go(892.0, 0.0);
+        picture(&mut a);
+        assert!(a.l.stamped && sheet(&a) != was);
+        a.wait(1.0);
+        assert_eq!((a.l.sheet.x, a.l.roll.x), (892.0, 300.0));
+        assert!(
+            sheet(&a) == was,
+            "blur {blur}: the top is still in the list"
+        );
+        assert!(picture(&mut a) == seen);
+    }
+}
+
 #[test]
 fn the_keyboard_frost_follows_what_is_behind_it() {
     let mut a = launcher(412, 892, 0, &[("blur", true.into())]);
