@@ -281,6 +281,18 @@ impl Launcher {
         };
         let text =
             std::fs::read_to_string(self.cfg.dir().join("apps/calendar.json")).unwrap_or_default();
+        // What is to do today, once in the morning.
+        let nine = now.date().and_hms_opt(9, 0, 0).unwrap_or(now);
+        if since < nine && nine <= now {
+            let today = Some(now.date());
+            let all = native::tasks::left(self.cfg.dir()).unwrap_or_default();
+            let all: Vec<_> = (all.iter().filter(|t| t.due == today))
+                .filter_map(|t| t.text.lines().next())
+                .collect();
+            if !all.is_empty() {
+                self.local_note("Tasks", "tasks", "To do today", &all.join(", "));
+            }
+        }
         for (e, at) in
             native::agenda::due(&native::agenda::read(&text).unwrap_or_default(), since, now)
         {

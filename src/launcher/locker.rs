@@ -1061,6 +1061,23 @@ impl Launcher {
         self.lock.seen = self.clock;
         !self.lock.dark
     }
+    /// A hand is about to do something, and it is this late now. Without that a desk where nothing moved would take a
+    /// tap for a long press, and a screen would turn off while a mouse is in use. False for a mouse that only wakes
+    /// the screen: that must not press anything.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn hand_at(&mut self, t: f64, mouse: bool) -> bool {
+        self.clock = t;
+        if !self.lock.dark {
+            self.lock.seen = t;
+        } else if mouse {
+            // Not by letting go of it after the screen was turned off.
+            if t - self.lock.since > 1.5 {
+                self.set_screen(true);
+            }
+            return false;
+        }
+        true
+    }
     pub(super) fn wakes(&mut self, what: Touch) -> bool {
         if self.lock.dark && what == Touch::Down && self.cfg.on("tapToWake") {
             self.set_screen(true);

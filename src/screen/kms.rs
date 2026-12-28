@@ -4,7 +4,7 @@
 
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, LAYERS, Launcher, Put};
-use crate::screen::gpu::{self, Frame, Gpu, Part, Shared};
+use crate::screen::gpu::{self, Frame, Gpu, Live, Shared};
 use crate::screen::turn::{self, Spin, Turn};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
@@ -139,6 +139,11 @@ fn monitor(
 /// What [`Screen::open`] says when only a monitor is missing.
 const NONE: &str = "nothing is connected";
 
+/// Drivers that only write into the picture that the boot loader has set up: no chip draws there.
+fn left_by_firmware(driver: &str) -> bool {
+    ["simpledrm", "efidrm", "vesadrm", "ofdrm"].contains(&driver)
+}
+
 impl Screen {
     /// The same, but a device that starts before its monitor is on waits for that.
     pub fn wait(plugs: Option<&mut super::plugs::Plugs>) -> Result<Screen, String> {
@@ -158,15 +163,19 @@ impl Screen {
     }
     pub fn open() -> Result<Screen, String> {
         let mut last = "no screen found".to_string();
-        for i in 0..4 {
-            let Ok(f) = File::options()
-                .read(true)
-                .write(true)
-                .open(format!("/dev/dri/card{i}"))
-            else {
-                continue;
-            };
-            match Self::on(Card(f), None) {
+        let open = |i| {
+            let mut how = File::options();
+            let f = how.read(true).write(true);
+            f.open(format!("/dev/dri/card{i}")).ok().map(Card)
+        };
+        let mut cards: Vec<Card> = (0..4).filter_map(open).collect();
+        // The same screen can be there twice: as the boot loader left it, and with the driver of its chip.
+        cards.sort_by_key(|c| {
+            c.get_driver()
+                .is_ok_and(|d| left_by_firmware(&d.name().to_string_lossy()))
+        });
+        for card in cards {
+            match Self::on(card, None) {
                 Ok(s) => return Ok(s),
                 // Another card may fail for another reason, but a monitor can still come to this one.
                 Err(e) if last != NONE => last = e,
@@ -397,8 +406,8 @@ impl Screen {
     pub fn draws_apps(&self) -> bool {
         self.chip.is_some() && !self.layered
     }
-    /// What the app in front shows from now on instead of what is on its layer: where, on which colour, and what.
-    pub fn live(&mut self, what: Option<(Rect, u32, Vec<Part>)>) {
+    /// What the app in front shows from now on instead of what is on its layer.
+    pub fn live(&mut self, what: Option<Live>) {
         if let Some(c) = &self.chip {
             c.gpu.borrow_mut().live = what;
         }

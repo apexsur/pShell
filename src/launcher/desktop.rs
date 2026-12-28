@@ -60,6 +60,8 @@ pub enum Part {
     Notes,
     /// The signs beside it: the control centre.
     Control,
+    /// One of the dots for the desktops, in the bar at the top.
+    Space(u8),
     /// An icon, or a card, on the desktop itself.
     Icon(usize),
     Card(usize),
@@ -103,6 +105,9 @@ pub enum Show {
     /// Its open menus.
     Menus(u32),
 }
+
+/// How often the dock's glass follows a window that the chip draws. Each time the processor has to wait for the chip.
+const GLASS_AGAIN: f64 = 0.1;
 
 pub const LEFT: u32 = 0x110;
 pub const RIGHT: u32 = 0x111;
@@ -160,6 +165,10 @@ pub(super) struct Desk {
     others: Vec<Win>,
     pub own: Vec<Own>,
     order: Vec<u32>,
+    /// The desktop that is seen, which one each window is on, and the windows of those one doesn't see.
+    pub space: u8,
+    spaces: HashMap<u32, u8>,
+    pub far: Vec<Win>,
     pub next: u32,
     /// Which window is in front as far as the server knows.
     known: Option<u32>,
@@ -202,8 +211,18 @@ pub(super) struct Desk {
     stale: bool,
     /// Each window's frame, drawn once: what it was drawn for, and the picture.
     chrome: HashMap<u32, (String, Surface)>,
-    /// The glass of the dock, for where it is and how the wallpaper looks there.
+    /// The glass of the dock, for what is behind it now.
     glass: Option<Surface>,
+    /// What is behind the dock and around it: the lowest rows of the screen, without the dock.
+    under: Surface,
+    /// The glass under all apps or all windows, from how the desktop looked when they opened.
+    page: Option<Surface>,
+    /// The window that is left out of the picture, because the chip draws it below that.
+    hole: Option<u32>,
+    /// It is back in the picture: what lies over that has to look again.
+    back: bool,
+    /// When the dock's glass last showed what is in that window, and whether there is something newer.
+    seen_through: (f64, bool),
     /// The mouse pointer is drawn here, because the display has no layer for it. And which one that is.
     pub mark: bool,
     marked: Option<cursor::Shape>,
@@ -218,6 +237,9 @@ impl Default for Desk {
             others: vec![],
             own: vec![],
             order: vec![],
+            space: 0,
+            spaces: HashMap::new(),
+            far: vec![],
             next: 0,
             known: None,
             loading: false,
@@ -243,6 +265,11 @@ impl Default for Desk {
             stale: true,
             chrome: HashMap::new(),
             glass: None,
+            under: Surface::default(),
+            page: None,
+            hole: None,
+            back: false,
+            seen_through: (0.0, false),
             mark: false,
             marked: None,
             todo: vec![],
@@ -287,7 +314,7 @@ impl Launcher {
         self.desk.on
     }
     /// Something other than the desktop has the screen.
-    fn desk_covered(&self) -> bool {
+    pub(super) fn desk_covered(&self) -> bool {
         self.window.is_some() || self.lock.menu || self.locked() || self.edit.on
     }
     /// The mouse acts as a finger: there are no windows to point at, or something lies over them.
@@ -377,6 +404,7 @@ impl Launcher {
     /// What is behind the windows looks different now.
     pub(super) fn desk_again(&mut self) {
         (self.desk.stale, self.desk.all, self.desk.glass) = (true, true, None);
+        self.desk.page = None;
         self.desk.chrome.clear();
         self.desk.marked = None;
         if self.desk.panel != Panel::None {
@@ -449,8 +477,10 @@ impl Launcher {
     pub(super) fn dock_list(&self) -> Vec<Dock> {
         let mut out = vec![Dock::All, Dock::Tasks];
         let of = |id: &str| {
-            let w = self.desk.wins.iter().rev().find(|w| same_app(&w.app, id));
-            w.map(|w| w.task)
+            let here = self.desk.wins.iter().rev();
+            here.chain(self.desk.far.iter().rev())
+                .find(|w| same_app(&w.app, id))
+                .map(|w| w.task)
         };
         let pinned: Vec<String> = self
             .cfg
@@ -464,7 +494,7 @@ impl Launcher {
             out.push(Dock::App(a.clone(), t));
         }
         // Then those that are open and have no place of their own, in the order they came.
-        let mut wins: Vec<&Win> = self.desk.wins.iter().collect();
+        let mut wins: Vec<&Win> = self.desk.wins.iter().chain(&self.desk.far).collect();
         wins.sort_by_key(|w| (w.task & (OWN - 1), w.task));
         let mut more: Vec<&str> = vec![];
         for w in wins {
@@ -602,7 +632,7 @@ impl Launcher {
             .map_while(|k| {
                 let h = self.px(match k {
                     widgets::Kind::Clock => 132.0,
-                    widgets::Kind::Agenda => 156.0,
+                    widgets::Kind::Agenda | widgets::Kind::Tasks => 156.0,
                     _ => 84.0,
                 });
                 let r = Rect::new(self.w - w - self.px(20.0), y, w, h);
@@ -631,7 +661,9 @@ impl Launcher {
             return Part::Content(w.task);
         }
         if bars {
-            return if on_bar(notes) {
+            return if let Some(i) = self.space_dots().iter().position(|r| on_bar(*r)) {
+                Part::Space(i as u8)
+            } else if on_bar(notes) {
                 Part::Notes
             } else if on_bar(control) {
                 Part::Control
@@ -716,6 +748,7 @@ impl Launcher {
             Part::Search => self.search_rect(),
             Part::Notes => self.ends().0,
             Part::Control => self.ends().1,
+            Part::Space(_) => Rect::new(0, 0, self.w, self.desk_top()),
             // The name shows above it.
             Part::Dock(i) => self.dock_row().get(i).map_or(none, |(_, r)| {
                 let m = self.px(90.0);
@@ -780,6 +813,12 @@ impl Launcher {
             let t = front.unwrap_or(0);
             self.desk.order.retain(|o| *o != t);
             self.desk.order.push(t);
+            // An app that comes forward by itself is shown, wherever it is. One that was in front before has only
+            // not heard yet that its desktop was left.
+            let was = self.desk.others.iter().any(|o| o.task == t && o.front);
+            if let Some(n) = self.desk.spaces.get(&t).filter(|_| !was) {
+                self.desk.space = *n;
+            }
         }
         self.desk.known = front;
         self.desk.others = wins;
@@ -806,6 +845,30 @@ impl Launcher {
         self.desk
             .order
             .retain(|t| wins.iter().any(|w| w.task == *t));
+        // Those of the other desktops wait. What a window opens is where that is.
+        let last = self.spaces() - 1;
+        self.desk.space = self.desk.space.min(last);
+        let (space, spaces) = (self.desk.space, &mut self.desk.spaces);
+        spaces.retain(|t, _| wins.iter().any(|w| w.task == *t));
+        for w in &wins {
+            let new = spaces.get(&w.parent).copied().unwrap_or(space);
+            let of = spaces.entry(w.task).or_insert(new);
+            *of = (*of).min(last);
+        }
+        let at = |w: &Win| spaces.get(&w.parent).or(spaces.get(&w.task)).copied();
+        let (mut wins, far): (Vec<Win>, Vec<Win>) =
+            wins.into_iter().partition(|w| at(w) == Some(space));
+        let others = std::mem::replace(&mut self.desk.far, far);
+        if others.len() != self.desk.far.len() {
+            // The dock and the dots show them too.
+            self.dirty(Rect::new(0, 0, self.w, self.desk_top()));
+            self.dirty(Rect::new(
+                0,
+                self.h - self.taskbar(),
+                self.w,
+                self.taskbar(),
+            ));
+        }
         let mut top = wins.iter().rev().find(|w| !w.min).map(|w| w.task);
         // A question goes before the window that asks it.
         for _ in 0..4 {
@@ -851,9 +914,7 @@ impl Launcher {
         if old.iter().any(|w| w.full) != new.iter().any(|w| w.full) {
             self.desk.all = true;
         }
-        self.desk
-            .snapped
-            .retain(|t, _| new.iter().any(|w| w.task == *t));
+        self.desk.snapped.retain(|t, _| self.desk.order.contains(t));
         if self.desk.panel == Panel::Tasks && moved {
             self.panel_stale();
         }
@@ -868,7 +929,48 @@ impl Launcher {
         std::mem::take(&mut self.desk.todo)
     }
 
+    /// How many desktops there are.
+    pub(super) fn spaces(&self) -> u8 {
+        self.cfg.int("deskSpaces", 1, 6) as u8
+    }
+    /// How many windows are on one of them.
+    pub(super) fn space_holds(&self, n: u8) -> usize {
+        let all = self.desk.wins.iter().chain(&self.desk.far);
+        all.filter(|w| w.parent == 0 && self.desk.spaces.get(&w.task) == Some(&n))
+            .count()
+    }
+    /// Another desktop, with its own windows.
+    pub(super) fn desk_go(&mut self, n: u8) {
+        if n >= self.spaces() || n == self.desk.space {
+            return;
+        }
+        (self.desk.drag, self.desk.hint, self.desk.finger) = (None, None, None);
+        self.desk.space = n;
+        self.desk.view.put_away.clear();
+        self.desk.all = true;
+        self.desk_merge();
+    }
+    /// Puts a window on another desktop, with what it opened.
+    pub(super) fn desk_send(&mut self, task: u32, n: u8) {
+        if n < self.spaces() {
+            self.desk.spaces.insert(task, n);
+            self.desk_merge();
+        }
+    }
+    /// The dots for them, in the middle of the bar at the top.
+    pub(super) fn space_dots(&self) -> Vec<Rect> {
+        let (n, h, w) = (self.spaces() as i32, self.desk_top(), self.px(20.0));
+        if n < 2 || h == 0 || self.w < self.px(640.0) {
+            return vec![];
+        }
+        let x = (self.w - n * w) / 2;
+        (0..n).map(|i| Rect::new(x + i * w, 0, w, h)).collect()
+    }
+
     pub(super) fn desk_raise(&mut self, task: u32) {
+        if let Some(n) = self.desk.spaces.get(&task).copied() {
+            self.desk_go(n);
+        }
         self.desk.order.retain(|t| *t != task);
         self.desk.order.push(task);
         if let Some(o) = self.own_mut(task) {
@@ -1293,6 +1395,7 @@ impl Launcher {
             Part::Search => self.desk_show(Panel::All),
             Part::Notes => self.desk_shade(shade::Side::Notes),
             Part::Control => self.desk_shade(shade::Side::Controls),
+            Part::Space(n) => self.desk_go(n),
             Part::Dock(i) => self.dock_press(i),
             Part::Icon(i) => {
                 if let Some((id, r)) = self.desk_icons().get(i).cloned() {
@@ -1604,6 +1707,22 @@ impl Launcher {
                     self.desk_show(Panel::Tasks);
                 }
             }
+            // With Ctrl to the desktop beside this one, with Shift too the window comes along.
+            (105 | 106, _) if self.desk.keys.0 => {
+                let by = if code == 105 { -1 } else { 1 };
+                let to = self.desk.space as i32 + by;
+                if !(0..self.spaces() as i32).contains(&to) {
+                    return;
+                }
+                let along = front.filter(|_| self.keys.hard.0);
+                if let Some(t) = along {
+                    self.desk_send(t, to as u8);
+                }
+                self.desk_go(to as u8);
+                if let Some(t) = along {
+                    self.desk_raise(t);
+                }
+            }
             // The arrows: left, right, up and down.
             (105, Some(w)) => self.desk_snap(w.task, HALF[0]),
             (106, Some(w)) => self.desk_snap(w.task, HALF[1]),
@@ -1782,7 +1901,15 @@ impl Launcher {
 
     /// Time until something here has to be looked at again.
     pub(super) fn desk_wait(&self) -> f64 {
-        if self.desk.on { self.panes_wait() } else { 1.0 }
+        if !self.desk.on {
+            return 1.0;
+        }
+        let glass = if self.desk.seen_through.1 {
+            GLASS_AGAIN
+        } else {
+            1.0
+        };
+        self.panes_wait().min(glass)
     }
 
     // --- the pointer -----------------------------------------------------------------

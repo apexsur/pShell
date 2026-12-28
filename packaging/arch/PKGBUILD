@@ -25,6 +25,7 @@ optdepends=('mesa: drawing on the graphics chip'
 	'libpulse: a volume for each app'
 	'mpv: watching videos'
 	'pipewire-pulse: sound in Android apps'
+	'gst-plugin-pipewire: cameras of phones, with gstreamer, gst-plugins-base and pipewire-libcamera'
 	'waydroid: Android apps')
 backup=('etc/pam.d/pshell')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

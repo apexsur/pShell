@@ -118,9 +118,13 @@ kit_app! {
 pub mod agenda;
 mod calendar;
 mod camera;
+mod contacts;
+pub mod converter;
+mod editor;
 mod files;
 mod flick;
 mod gallery;
+mod mines;
 mod monitor;
 mod music;
 mod notes;
@@ -130,6 +134,8 @@ mod prefs;
 mod recorder;
 mod setup;
 pub mod storage;
+pub mod tasks;
+pub mod weather;
 
 #[cfg(test)]
 pub const PREFS: [&str; 19] = prefs::PAGES;
@@ -143,6 +149,12 @@ pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
         ),
         "call" => ("@call", Box::<phone::Calling>::default()),
         "camera" => ("@camera", Box::<camera::Cam>::default()),
+        "contacts" => ("@contacts", Box::<contacts::Contacts>::default()),
+        "converter" => ("@converter", Box::<converter::Converter>::default()),
+        "editor" => ("@editor", Box::<editor::Editor>::default()),
+        "mines" => ("@mines", Box::<mines::Mines>::default()),
+        "tasks" => ("@tasks", Box::<tasks::Tasks>::default()),
+        "weather" => ("@weather", Box::<weather::Weather>::default()),
         "files" => ("@files", Box::<files::Files>::default()),
         "gallery" => ("@gallery", Box::<gallery::Gallery>::default()),
         "messages" => ("@messages", Box::<phone::Messages>::default()),

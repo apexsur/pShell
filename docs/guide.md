@@ -44,6 +44,11 @@ screens. Every app gets a window, the shell's own too.
 - **Bars:** one at the top and one at the bottom, or everything at the bottom. The dock can hide behind windows.
 - **Windows:** drag one to a side or a corner to snap it, or to the top to make it as large as the screen. Rest on the
   large button in its title bar to choose from more layouts. Two windows side by side share the edge between them.
+- **Desktops:** there are four, each with its own windows. The dots in the middle of the bar at the top show them and
+  change between them, and so does **All windows**. The menu of a title bar sends a window to another one. **Settings >
+  Desktop and tablet** has their number.
+- **Cards** on the desktop show the time, the weather, tasks, the agenda or music. Click the desktop with the right
+  button to choose.
 - **Notifications** are at the left end of the bar, **quick settings** at the right.
 - A finger that rests is the right button.
 
@@ -51,6 +56,7 @@ screens. Every app gets a window, the shell's own too.
 | --- | --- |
 | Logo | Start menu; type to search |
 | Logo + arrow | Snap left or right, make larger, make smaller |
+| Logo + Ctrl + left or right | The desktop beside this one; with Shift the window comes along |
 | Alt + Tab, Logo + Tab | Choose a window |
 | Logo + 1 to 9 | The apps in the dock |
 | Logo + D | Show the desktop, and the windows again |
@@ -70,13 +76,13 @@ turn it off. Qt Widgets apps need `qt6ct`.
 
 ## Home widgets
 
-Hold the wallpaper, choose **Widgets**, then select **Clock** or **Calendar Agenda**. Hold a
+Hold the wallpaper, choose **Widgets**, then select one: clock, agenda, weather, tasks, battery or music. Hold a
 widget to move, resize or remove it. Drag it by its body to move it, or choose **Resize** and
 drag or tap the new bottom-right cell. Hold a moving widget by a side of the screen to change
 pages. A highlighted rectangle shows a valid destination. Tap outside the grid to cancel.
 
 The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
-the selected event on tap. Positions and sizes are saved per user. If rotation temporarily
+the selected event on tap. Weather asks for news now and then while it is shown. Positions and sizes are saved per user. If rotation temporarily
 leaves less room, the widgets fit the available grid and recover their saved layout when you
 rotate back.
 
@@ -90,11 +96,32 @@ Hold the wallpaper and choose **Icons**. The panel changes the icons above it as
 - **Colours:** the original ones, dark, clear or tinted. Clear icons are glass, with the wallpaper frosted behind
   them where the shell blurs. The two sliders choose a tint, from light to dark, with plain steel at the left end.
 
+More than 200 well-known apps, such as browsers, mail, office, games and chats, also get a picture in the carved, glass or
+line style. It shows what they are for, in a colour of their own. **Settings > Icons > Known apps in this style too**
+turns that off.
+
 Colours also apply to the icons of other apps. **Settings > Icons** has the same, with shape, size and an icon for
 one app.
 
-Nine wallpapers are made for these icons, each in a tall version for phones and a wide one for tablets and
-desktops. The one that fits is shown, also after turning the device.
+Fourteen wallpapers are made for these icons, each in a tall version for phones and a wide one for tablets and
+desktops. The one that fits is shown, also after turning the device. **Settings > Wallpaper and colour >
+Another one each day** lets them take turns.
+
+## Search
+
+The search in the app drawer and in desktop mode's start menu finds apps. It also calculates, `12 * 3.5`, and converts,
+`5 km in miles`. Enter goes on with the result.
+
+## Weather, Tasks, Contacts, Editor, Converter and Mines
+
+- **Weather:** the next hours and days for places you look up. The forecast comes from [Open-Meteo](https://open-meteo.com),
+  which gets the coordinates of the place. Nothing is asked before you add one.
+- **Tasks:** with a day and a star. Those for today are listed in a notification at nine in the morning.
+- **Contacts:** the same people Phone and Messages know, with an email address and a note. It reads and writes vCards
+  (`.vcf`).
+- **Editor:** for text files up to 256 KB. Files opens them in it.
+- **Converter:** length, weight, temperature, volume, area, speed, time, data, energy and pressure.
+- **Mines:** the game, in three sizes. Hold a place to put a flag.
 
 ## Camera, Recorder and Monitor
 
@@ -130,10 +157,11 @@ and the shell hides what's missing:
 | Wi-Fi, calls, SMS | NetworkManager, ModemManager |
 | Fingerprint unlock | fprintd |
 | Vibration and sounds | feedbackd, or `pw-play` and a sound theme |
-| Camera | A webcam, or a phone's camera whose driver gives finished pictures; an account in the group `video` |
+| Camera | For webcams, an account in the group `video`. For the cameras of phones: PipeWire with libcamera, `pw-dump`, and GStreamer's `gst-launch-1.0` with the plugin for PipeWire (on Debian `libspa-0.2-libcamera`, `pipewire-bin`, `gstreamer1.0-tools`, `gstreamer1.0-plugins-base` and `gstreamer1.0-pipewire`) |
 | Recorder | `pw-record`, `parecord` or `arecord` |
 | Drawing on the graphics chip, also for apps | Mesa: `libegl1`, `libgles2` and `libgbm1` on Debian |
 | Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
+| Weather | `curl` |
 | Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
 | A volume for each app | `pactl` |
 | Emoji in colour | Noto Color Emoji |

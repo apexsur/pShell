@@ -260,10 +260,10 @@ mod tests {
         );
         assert!(v.change("", Method::Password, "wrong").is_err() && !v.secure());
         v.change("", Method::Pin, "1234").unwrap();
-        assert!(
-            load().method() == Method::Pin
-                && !std::fs::read_to_string(&f).unwrap().contains("1234")
-        );
+        let kept = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(load().method(), Method::Pin, "{kept}");
+        // Not without the quotes: the hash may have these four digits in a row.
+        assert!(!kept.contains("\"1234\""), "{kept}");
         assert!(v.verify("1234", false) && v.verify("secret", true) && !v.verify("1234", true));
         assert!(v.change("9999", Method::Swipe, "").is_err() && v.secure());
         for _ in 0..4 {

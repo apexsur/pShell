@@ -225,6 +225,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             &[
                 Head("Wallpaper"),
                 Wallpapers,
+                Switch(
+                    "wallpaperDaily",
+                    "event",
+                    "Another one each day",
+                    "Ours take turns, and the colours follow",
+                ),
                 Pick(
                     "wallpaperInk",
                     "Text on the wallpaper",
@@ -300,6 +306,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Hide the dock behind windows",
                     "It comes back when the pointer is at the lower edge",
                 ),
+                Range("deskSpaces", "Desktops", 1.0, 6.0, 1.0, Plain),
                 Head("Tablet"),
                 Switch(
                     "dockRecent",
@@ -469,6 +476,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 ),
                 Range("iconHue", "Tint", 0.0, 390.0, 5.0, Plain),
                 Range("iconDeep", "Depth of the tint", 0.0, 100.0, 5.0, Plain),
+                Switch(
+                    "iconFamily",
+                    "star",
+                    "Known apps in this style too",
+                    "Browsers, mail, office, games and more. Off shows the icons they come with.",
+                ),
                 Pick(
                     "iconShape",
                     "Shape",
@@ -1800,6 +1813,9 @@ impl App for Prefs {
                 {
                     cx.set("seed", format!("#{c:06x}"));
                 }
+                // One that was chosen stays at least for today.
+                let today = agenda::now().date().to_string();
+                cx.set("wallpaperDay", today);
                 self.set("wallpaper", v, cx);
             }
             TILE => {

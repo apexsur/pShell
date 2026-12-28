@@ -357,8 +357,15 @@ impl Launcher {
             return s.clone();
         }
         let mut s = Surface::new(at.w, at.h);
-        if self.blurs() && (self.wall.w, self.wall.h) == (self.w, self.h) {
-            s = self.behind_glass(&self.wall, at, Pane::Back, 0.0);
+        // On a desktop there are windows behind it.
+        let desk = &self.layers[Id::App as usize].s;
+        let behind = if self.desk.on && !self.desk_covered() {
+            desk
+        } else {
+            &self.wall
+        };
+        if self.blurs() && (behind.w, behind.h) == (self.w, self.h) {
+            s = self.behind_glass(behind, at, Pane::Back, 0.0);
         } else {
             steel::page(
                 &mut s,

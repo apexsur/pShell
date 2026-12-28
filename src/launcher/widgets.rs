@@ -3,7 +3,7 @@
 
 use super::shade::solid;
 use super::*;
-use crate::native::agenda;
+use crate::native::{agenda, tasks, weather};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use serde_json::{Value, json};
 
@@ -18,9 +18,19 @@ pub(super) enum Kind {
     Battery,
     /// What is playing.
     Music,
+    Weather,
+    /// What is to do.
+    Tasks,
 }
 
-const KINDS: [Kind; 4] = [Kind::Clock, Kind::Agenda, Kind::Battery, Kind::Music];
+const KINDS: [Kind; 6] = [
+    Kind::Clock,
+    Kind::Agenda,
+    Kind::Weather,
+    Kind::Tasks,
+    Kind::Battery,
+    Kind::Music,
+];
 
 impl Kind {
     fn key(self) -> &'static str {
@@ -29,6 +39,8 @@ impl Kind {
             Self::Agenda => "agenda",
             Self::Battery => "battery",
             Self::Music => "music",
+            Self::Weather => "weather",
+            Self::Tasks => "tasks",
         }
     }
 
@@ -41,6 +53,8 @@ impl Kind {
             Self::Agenda => "Calendar Agenda",
             Self::Battery => "Battery",
             Self::Music => "Now playing",
+            Self::Weather => "Weather",
+            Self::Tasks => "Tasks",
         }
     }
 
@@ -50,6 +64,8 @@ impl Kind {
             Self::Agenda => "event",
             Self::Battery => "bolt",
             Self::Music => "music_note",
+            Self::Weather => "light_mode",
+            Self::Tasks => "check",
         }
     }
 
@@ -57,7 +73,8 @@ impl Kind {
     fn size(self) -> (usize, usize) {
         match self {
             Self::Clock | Self::Battery => (2, 1),
-            Self::Agenda => (3, 2),
+            Self::Agenda | Self::Tasks => (3, 2),
+            Self::Weather => (3, 1),
             Self::Music => (4, 1),
         }
     }
@@ -141,6 +158,9 @@ pub(super) struct Widgets {
     modified: Option<std::time::SystemTime>,
     events: Vec<agenda::Event>,
     upcoming: Vec<(NaiveDate, agenda::Event)>,
+    weather: Option<weather::Glance>,
+    /// What is left to do, the first first.
+    tasks: Vec<tasks::Task>,
 }
 
 /// Keep the preferred grid positions unchanged when a different grid is in use.
@@ -481,6 +501,8 @@ impl Launcher {
         match kind {
             Kind::Clock => self.launch_from("clock", at),
             Kind::Battery => self.settings_shortcut("About"),
+            Kind::Weather => self.launch_from("weather", at),
+            Kind::Tasks => self.launch_from("tasks", at),
             Kind::Music => {
                 let x = self.down.0;
                 let hit = self.music_buttons(at).into_iter().find(|b| b.0.has(x, y));
@@ -520,6 +542,18 @@ impl Launcher {
             .unwrap();
         let minute_changed = self.widgets.minute.replace(now) != Some(now);
         let mut changed = minute_changed && kinds.contains(&Kind::Clock);
+        if kinds.contains(&Kind::Weather) {
+            weather::freshen(self.cfg.dir());
+            let now = weather::glance(self.cfg.dir());
+            changed |= self.widgets.weather != now;
+            self.widgets.weather = now;
+        }
+        if kinds.contains(&Kind::Tasks) {
+            let now = tasks::left(self.cfg.dir()).unwrap_or_default();
+            // "Today" is another day after midnight.
+            changed |= self.widgets.tasks != now || minute_changed && !now.is_empty();
+            self.widgets.tasks = now;
+        }
         if kinds.contains(&Kind::Agenda) {
             let path = self.cfg.dir().join("apps/calendar.json");
             let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -614,6 +648,8 @@ impl Launcher {
                 Kind::Agenda => self.paint_agenda(&mut s),
                 Kind::Battery => self.paint_battery(&mut s),
                 Kind::Music => self.paint_music(&mut s),
+                Kind::Weather => self.paint_weather(&mut s),
+                Kind::Tasks => self.paint_tasks(&mut s),
             }
         }
         self.layers[layer as usize].s.draw(&s, all, r.x, r.y, 1.0);
@@ -764,6 +800,75 @@ impl Launcher {
                 (80.0 * k, base),
                 t.text,
             );
+        }
+    }
+
+    /// The sky, how warm it is, and where.
+    fn paint_weather(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let (h, mid) = (s.h as f32, s.h as f32 / 2.0);
+        let Some(g) = self.widgets.weather.clone() else {
+            let at = (16.0 * k, mid + 5.0 * k);
+            self.put(
+                s,
+                "Weather: tap to choose a place",
+                14.0,
+                Weight::Medium,
+                at,
+                t.text_dim,
+            );
+            return;
+        };
+        let px = (h - 20.0 * k).clamp(8.0, 56.0 * k) as i32;
+        let pic = weather::picture(g.sky, px).0;
+        s.draw(&pic, pic.bounds(), (12.0 * k) as i32, (s.h - px) / 2, 1.0);
+        let x = 12.0 * k + px as f32 + 12.0 * k;
+        let at = (x, mid + 10.0 * k);
+        let w = self.put(s, &g.warm, 30.0, Weight::Strong, at, t.text);
+        let x = x + w + 14.0 * k;
+        if s.w as f32 - x < 60.0 * k {
+            return;
+        }
+        let at = (x, mid - 3.0 * k);
+        self.put(s, &g.place, 14.0, Weight::Medium, at, t.text);
+        let text = format!("{}  {}", g.words, g.range);
+        let at = (x, mid + 15.0 * k);
+        self.put(s, &text, 12.5, Weight::Regular, at, t.text_dim);
+    }
+
+    /// The first things to do, as the agenda has its events.
+    fn paint_tasks(&mut self, s: &mut Surface) {
+        let (k, t) = (self.k, self.theme.clone());
+        let today = self.widgets.minute.unwrap_or_else(agenda::now).date();
+        let n = self.widgets.tasks.len();
+        let y = (30.0 * k).min(s.h as f32 / 2.0 + 5.0 * k);
+        let w = self.put(s, "To do", 15.0, Weight::Strong, (16.0 * k, y), t.text);
+        let rows = self.agenda_rows(s.bounds());
+        let text = match n {
+            0 => "Nothing left".into(),
+            n => n.to_string(),
+        };
+        let at = (24.0 * k + w, y);
+        self.put(s, &text, 13.0, Weight::Regular, at, t.text_dim);
+        let shown: Vec<_> = self.widgets.tasks.iter().take(rows).cloned().collect();
+        for (i, task) in shown.into_iter().enumerate() {
+            let y = (AGENDA.0 + i as f32 * AGENDA.1) * k;
+            let d = (13.0 * k).round() as i32;
+            let ring = Rect::new((16.0 * k) as i32, (y + 6.0 * k) as i32, d, d);
+            let late = task.due.is_some_and(|d| d <= today);
+            let ink = if late { t.primary } else { t.text_dim };
+            s.round(ring, d as f32 / 2.0, solid(ink));
+            let m = (1.6 * k).max(1.0).round() as i32;
+            let hole = Rect::new(ring.x + m, ring.y + m, d - 2 * m, d - 2 * m);
+            s.round(hole, hole.w as f32 / 2.0, solid(t.container));
+            let base = y + 17.0 * k;
+            let mut x = 38.0 * k;
+            if let Some(d) = task.due {
+                let when = tasks::when(d, today);
+                x += 8.0 * k + self.put(s, &when, 12.5, Weight::Regular, (x, base), t.text_dim);
+            }
+            let line = task.text.lines().next().unwrap_or("").to_owned();
+            self.put(s, &line, 13.5, Weight::Medium, (x, base), t.text);
         }
     }
 

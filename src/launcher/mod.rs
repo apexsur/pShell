@@ -1658,7 +1658,10 @@ impl Launcher {
         self.letters.clear();
         if self.listed.is_empty() {
             let l = self.text.line(
-                "No apps found",
+                match calculator::answer(&self.query) {
+                    Some(_) => "Enter goes on with the result",
+                    None => "No apps found",
+                },
                 15.0 * self.k,
                 Weight::Regular,
                 self.w as f32,
@@ -1807,6 +1810,10 @@ impl Launcher {
         };
         let (size, max) = (15.5 * self.k, (bar.w - self.px(110.0)) as f32);
         let hint = self.text.line(words, size, Weight::Regular, max);
+        let answer = calculator::answer(&self.query).map(|a| {
+            let room = max - hint.width - 12.0 * self.k;
+            (self.text).line(&format!("= {a}"), size, Weight::Strong, room.max(1.0))
+        });
         let (caret, bright) = (0xff00_0000 | t.primary, 0xff00_0000 | t.text);
         let clear = asked.then(|| icons::glyph("close", self.px(20.0), ic));
         let grip = Rect::new(
@@ -1834,6 +1841,10 @@ impl Launcher {
         s.draw(&g, g.bounds(), gx, bar.y + (bar.h - g.h) / 2, 1.0);
         self.text
             .draw(s, &hint, tx, ty, if asked { bright } else { dim });
+        if let Some(a) = answer {
+            let x = (bar.x + bar.w - bar.h) as f32 - 4.0 * self.k - a.width;
+            self.text.draw(s, &a, x, ty, caret);
+        }
         if typing {
             let (cw, ch) = (((1.5 * self.k) as i32).max(2), (20.0 * self.k) as i32);
             s.fill(
@@ -2401,13 +2412,6 @@ impl Launcher {
                 self.drew(id, r);
             }
         }
-    }
-
-    /// What time it is, before a hand does something on the desktop. It stood still while nothing moved, and then a
-    /// tap would look like a long press.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn wakes_at(&mut self, t: f64) {
-        self.clock = t;
     }
 
     /// Any finger on the screen. Typing and apps use them all, the shell itself only the first.
@@ -3166,8 +3170,48 @@ impl Launcher {
             .to_owned()
     }
 
+    /// Another of our wallpapers each day, if someone wants that. The colours follow it, as when it is chosen.
+    fn new_paper(&mut self) {
+        if self.pane || !self.cfg.on("wallpaperDaily") {
+            return;
+        }
+        let day = crate::native::agenda::now().date().to_string();
+        if self.cfg.str("wallpaperDay") == day || !self.calm() {
+            return;
+        }
+        let mut all: Vec<_> = (wallpaper_folders().iter())
+            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter_map(|p| {
+                let name = p
+                    .file_name()?
+                    .to_str()?
+                    .strip_suffix("-tall.jpg")?
+                    .to_owned();
+                Some((format!("picture:{name}"), p))
+            })
+            .collect();
+        all.sort();
+        all.dedup_by(|a, b| a.0 == b.0);
+        let now = self.cfg.str("wallpaper");
+        let next = (all.iter().position(|p| p.0 == now)).map_or(0, |i| (i + 1) % all.len());
+        self.cfg.all.insert("wallpaperDay".into(), day.into());
+        let mut keys = vec!["wallpaperDay"];
+        if let Some((name, file)) = all.into_iter().nth(next) {
+            self.cfg.all.insert("wallpaper".into(), name.into());
+            keys.push("wallpaper");
+            if let Some(c) = crate::draw::theme::seed_of(&file) {
+                (self.cfg.all).insert("seed".into(), format!("#{c:06x}").into());
+                keys.push("seed");
+            }
+        }
+        self.actions.push(Action::Save(keys));
+        self.reload();
+    }
+
     pub fn set_time(&mut self, time: &str, day: &str, date: &str) {
         self.activity();
+        self.new_paper();
         self.night_falls(chrono::Timelike::hour(&crate::native::agenda::now()));
         if self.refresh_widgets() {
             if self.desk.on {

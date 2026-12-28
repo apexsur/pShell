@@ -80,6 +80,65 @@ float solid(float3 p, thread int& m) {
     PUT(rb(q, float2(0, .02), float2(.72, .56), .17), .06, .05, .028, A)
     float w = min(min(seg(q, float2(-.52, -.04), float2(-.27, -.04)), seg(q, float2(-.27, -.04), float2(-.11, .32))), min(seg(q, float2(-.11, .32), float2(.11, -.29)), min(seg(q, float2(.11, -.29), float2(.25, .02)), seg(q, float2(.25, .02), float2(.52, .02)))));
     PUT(w - .050, .125, .030, .020, B)
+#elif ICON == 18 // weather
+    PUT(length(q - float2(.27, .27)) - .31, .05, .055, .045, P) PUT(cloud(q - float2(-.06, -.14)), .16, .075, .055, A)
+#elif ICON == 19 // contacts
+    for (int i = 0; i < 3; i++) PUT(rb(q, float2(.58, .36 - .36 * i), float2(.12, .12), .06), .04, .040, .02, i == 0 ? P : B)
+    PUT(rb(q, float2(-.04, 0), float2(.58, .69), .16), .09, .055, .03, A) PUT(person(q - float2(-.04, .02)), .155, .030, .022, B)
+#elif ICON == 20 // tasks
+    PUT(length(q) - .70, .06, .06, .04, A) PUT(tick(q, 1.05) - .088, .145, .040, .026, B)
+#elif ICON == 21 // editor
+    PUT(letter(q) - .092, .10, .075, .040, A) PUT(seg(q, float2(.52, -.50), float2(.52, .54)) - .062, .10, .065, .035, B)
+#elif ICON == 22 // converter
+    PUT(arrow(q, float2(-.50, .28), float2(.50, .28), .26) - .088, .11, .070, .038, A) PUT(arrow(q, float2(.50, -.28), float2(-.50, -.28), .26) - .088, .11, .070, .038, B)
+#elif ICON == 23 // mines
+    PUT(burst(q, .44, .062), .10, .085, .055, A) PUT(length(q) - .20, .185, .030, .02, B) PUT(length(q - float2(-.22, .24)) - .070, .185, .014, .010, P)
+#elif ICON == 24 // browser
+    PUT(length(q) - .70, .06, .06, .045, A) PUT(globe(q, .66) - .030, .125, .022, .014, B)
+#elif ICON == 25 // mail
+    PUT(rb(q, float2(0, 0), float2(.70, .50), .15), .06, .055, .03, A)
+    PUT(max(smn(seg(q, float2(-.60, .40), float2(0, -.06)), seg(q, float2(.60, .40), float2(0, -.06)), .06) - .056, rb(q, float2(0), float2(.70, .50), .15)), .125, .030, .02, B)
+#elif ICON == 26 // video
+    PUT(rb(q, float2(0, -.20), float2(.68, .42), .12), .06, .055, .03, A) PUT(tri(q, float2(-.12, -.03), float2(-.12, -.37), float2(.18, -.20)) - .045, .125, .022, .014, D)
+    float2 t = ro(q - float2(-.66, .28), -9.); float b = rb(t, float2(.66, .11), float2(.67, .115), .05); PUT(b, .08, .055, .025, B)
+    for (int i = 0; i < 3; i++) PUT(max(abs((t.x - .28 - .42 * i) - (t.y - .11) * .7) * .82 - .075, b + .004), .138, .012, .006, D)
+#elif ICON == 27 || ICON == 28 // writer, sheet
+    PUT(page(q), .06, .05, .024, A) PUT(fold(q), .118, .020, .012, B)
+#if ICON == 27
+    for (int i = 0; i < 4; i++) PUT(seg(q, float2(-.32, .14 - .18 * i), float2(i == 3 ? .06 : .32, .14 - .18 * i)) - .034, .112, .014, .009, D)
+    PUT(rb(q, float2(-.18, .39), float2(.15, .09), .04), .112, .016, .010, B)
+#else
+    for (int i = 0; i < 9; i++) PUT(rb(q, float2(-.27 + .27 * (i % 3), .12 - .21 * (i / 3)), float2(.115, .082), .028), .112, .015, .009, i < 3 ? B : D)
+#endif
+#elif ICON == 29 // slides
+    PUT(min(seg(q, float2(-.10, -.40), float2(-.26, -.66)), seg(q, float2(.10, -.40), float2(.26, -.66))) - .048, .04, .035, .02, B)
+    PUT(rb(q, float2(0, .12), float2(.72, .48), .12), .08, .055, .03, A)
+    for (int i = 0; i < 3; i++) { float h = i == 0 ? .10 : i == 1 ? .18 : .27; PUT(rb(q, float2(-.32 + .32 * i, -.20 + h), float2(.095, h), .035), .145, .022, .014, i == 2 ? P : B) }
+#elif ICON == 30 // store
+    { float2 u = q - float2(0, .32); float a = max(abs(length(u) - .27) - .050, -u.y - .06); PUT(a, .06, .045, .028, B) }
+    PUT(rb(q, float2(0, -.17), float2(.60, .50), .16), .09, .070, .038, A)
+    { float2 u = q - float2(0, -.02); PUT(max(abs(length(u) - .25) - .044, u.y + .03), .168, .018, .012, B) }
+#elif ICON == 31 // games
+    PUT(gamepad(q), .09, .080, .055, A) PUT(min(rb(q, float2(-.34, .08), float2(.165, .055), .03), rb(q, float2(-.34, .08), float2(.055, .165), .03)), .180, .020, .012, D)
+    PUT(length(q - float2(.27, .00)) - .080, .180, .022, .014, B) PUT(length(q - float2(.45, .16)) - .080, .180, .022, .014, P)
+#elif ICON == 32 // paint
+    PUT(palette(q), .08, .060, .035, A)
+    for (int i = 0; i < 4; i++) { float a = rad(200. - 48. * i); PUT(length(q - float2(-.02, .02) - .42 * float2(cos(a), sin(a))) - .105, .150, .030, .024, i == 0 ? D : i == 1 ? B : i == 2 ? P : D) }
+#elif ICON == 33 // code
+    float2 t = float2(abs(q.x), q.y); PUT(min(seg(t, float2(.36, .32), float2(.64, 0)), seg(t, float2(.64, 0), float2(.36, -.32))) - .085, .10, .070, .038, A)
+    PUT(seg(q, float2(-.13, -.42), float2(.13, .42)) - .075, .10, .065, .035, B)
+#elif ICON == 34 // books
+    PUT(rb(q, float2(0, -.08), float2(.74, .50), .10), .035, .030, .02, B)
+    PUT(min(leaf(q, 1.), leaf(q, -1.)), .10, .055, .032, A) PUT(max(rb(q, float2(.44, .22), float2(.085, .34), .02), -(q.y + .02 - abs(q.x - .44) * .8)), .155, .018, .010, P)
+#elif ICON == 35 // key
+    float2 t = ro(q - float2(-.20, .20), -45.); float k = min(max(length(t) - .36, .15 - length(t)), rb(t, float2(.62, 0), float2(.38, .085), .05));
+    k = min(k, min(rb(t, float2(.90, -.12), float2(.065, .16), .035), rb(t, float2(.68, -.10), float2(.065, .13), .035))); PUT(k, .11, .075, .04, A)
+#elif ICON == 36 // maps
+    { float w = rb(q, float2(0, -.22), float2(.70, .40), .10); PUT(w, .04, .035, .02, B) for (int i = 0; i < 2; i++) PUT(max(abs(q.x + (i ? -.24 : .24)) - .014, w + .02), .080, .008, .004, D) }
+    PUT(pin(q - float2(0, .06)), .16, .070, .045, A) PUT(length(q - float2(0, .30)) - .145, .230, .016, .012, D)
+#elif ICON == 37 // download
+    PUT(arrow(q, float2(0, .56), float2(0, -.14), .30) - .092, .12, .070, .038, A)
+    PUT(min(seg(q, float2(-.56, -.56), float2(.56, -.56)), min(seg(q, float2(-.56, -.56), float2(-.56, -.30)), seg(q, float2(.56, -.56), float2(.56, -.30)))) - .080, .10, .060, .035, B)
 #elif ICON == 14 // settings
     float r = length(q), k = rad(36.), a = atan2(q.y, q.x) + k * .5 + 6.2831853; a = fmod(a, k) - k * .5; float2 t = r * float2(cos(a), sin(a));
     float tooth = max(abs(t.y) - (.098 - .20 * (t.x - .62)), abs(t.x - .60) - .125) * .95 - .012;

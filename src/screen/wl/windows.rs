@@ -60,7 +60,7 @@ impl Spot {
 }
 
 impl State {
-    fn win(&self, id: u32) -> Option<ObjectId> {
+    pub(super) fn win(&self, id: u32) -> Option<ObjectId> {
         let mut all = self.surfs.iter();
         all.find(|(_, s)| s.is_window() && s.spot.id == id)
             .map(|(o, _)| o.clone())

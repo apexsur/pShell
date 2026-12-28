@@ -169,6 +169,18 @@ pub struct Part {
     pub to: Rect,
 }
 
+/// What the app in front shows, drawn from its own buffers.
+#[derive(Clone)]
+pub struct Live {
+    /// Where on the screen.
+    pub area: Rect,
+    /// On which colour.
+    pub back: u32,
+    pub parts: Vec<Part>,
+    /// Below the layer of the apps, which has a hole for it, and not over that.
+    pub below: bool,
+}
+
 struct Held {
     of: Weak<Foreign>,
     image: Ptr,
@@ -255,8 +267,7 @@ pub struct Gpu {
     swapped: c_uint,
     /// To draw for the processor to read: the target, its texture, and how large that is.
     aside: (c_uint, c_uint, (i32, i32)),
-    /// What the app in front shows, drawn over its layer: where on the screen, on which colour, and the parts.
-    pub live: Option<(Rect, u32, Vec<Part>)>,
+    pub live: Option<Live>,
     // The last to go: the driver uses it.
     _card: OwnedFd,
 }
@@ -652,9 +663,14 @@ impl Gpu {
         // SAFETY: the context is current.
         unsafe { (self.gl.clear)(0x4000) };
         for p in scene {
-            self.blends(!l.solid(p.id), 1.0);
+            let live = p.id == Id::App && p.from == p.to;
+            let below = live && self.live.as_ref().is_some_and(|v| v.below);
+            if below {
+                self.show_live(turn);
+            }
+            self.blends(below || !l.solid(p.id), 1.0);
             self.put(turn, p);
-            if p.id == Id::App && p.from == p.to {
+            if live && !below {
                 self.show_live(turn);
             }
         }
@@ -874,9 +890,10 @@ impl Gpu {
     }
 
     fn show_live(&mut self, turn: &Turn) {
-        let Some((area, back, parts)) = self.live.take() else {
+        let Some(live) = self.live.take() else {
             return;
         };
+        let (area, back) = (live.area, live.back);
         let (a, b) = (
             on_panel(turn, area.x as f32, area.y as f32),
             on_panel(turn, (area.x + area.w) as f32, (area.y + area.h) as f32),
@@ -891,7 +908,7 @@ impl Gpu {
             (self.gl.colour)(c(16), c(8), c(0), 1.0);
             (self.gl.clear)(0x4000);
         }
-        for p in &parts {
+        for p in &live.parts {
             let Some(texture) = self.foreign(&p.buffer) else {
                 continue;
             };
@@ -907,7 +924,7 @@ impl Gpu {
             (self.gl.disable)(SCISSOR);
             (self.gl.colour)(0.0, 0.0, 0.0, 1.0);
         }
-        self.live = Some((area, back, parts));
+        self.live = Some(live);
     }
 
     /// The part `from` of an app's buffer for the processor, `w` by `h` large. It waits until the app's drawing is
@@ -1330,7 +1347,12 @@ mod tests {
             crate::screen::turn::turned(&want, want.bounds(), turn, |x, y, px| {
                 turned.px[(y * on.0 + x) as usize..][..px.len()].copy_from_slice(px)
             });
-            g.live = Some((area, back, parts.to_vec()));
+            g.live = Some(Live {
+                area,
+                back,
+                parts: parts.to_vec(),
+                below: false,
+            });
             // SAFETY: the context is current.
             unsafe { (g.gl.clear)(0x4000) };
             g.show_live(&turn);

@@ -74,7 +74,7 @@ row apps 380 46 settings clock calculator keypad files
 row tablet 1000 24 tablet1 tablet2
 row desktop 1000 14 desk1 desk2
 i=0
-for n in plumage andes andes-day southern-cross lenses mosaic dunes terraces sol; do
+for n in plumage andes andes-day southern-cross lenses mosaic dunes terraces sol tide leaves dahlia arcs moonrise; do
     magick "data/wallpapers/$n-tall.jpg" "$tmp/wall$((i += 1)).png"
 done
-row wallpapers 210 28 wall{1..9}
+COLS=7 row wallpapers 270 32 wall{1..14}

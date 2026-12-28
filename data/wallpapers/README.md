@@ -1,6 +1,6 @@
 Our own, rendered with [`tools/render/walls.sh`](../../tools/render/walls.sh), AGPL-3.0-or-later: plumage, andes,
-andes-day, southern-cross, lenses, mosaic, dunes, terraces and sol. Each is there twice: `-tall` for screens that
-are taller, `-wide` for those that are wider. The shell takes the one that fits, also when the device is turned.
+andes-day, southern-cross, lenses, mosaic, dunes, terraces, sol, tide, leaves, dahlia, arcs and moonrise. Each is
+there twice: `-tall` for screens that are taller, `-wide` for those that are wider. The shell takes the one that fits, also when the device is turned.
 
 The others are photos and pictures by others, scaled down to 1920 pixels or less. The arctic fox is also cropped.
 

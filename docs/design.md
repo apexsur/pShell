@@ -15,13 +15,16 @@ most three show at a time. A layer is drawn once, and after that an animation on
 - Without either, the CPU puts the same layers together, row by row, straight into the display's memory.
 
 Text, icons, blur and pages are always drawn by the CPU, once. The shell isn't linked to Mesa: it looks for it when it starts, and goes on without it when it is
-missing, fails, or only pretends to be a chip (llvmpipe). One static file can't load it at all. `PSHELL_GPU=0` never
+missing, fails, or only pretends to be a chip (llvmpipe). Of several cards, those that only write into the boot loader's
+picture (simpledrm) are tried last. One static file can't load it at all. `PSHELL_GPU=0` never
 uses the chip, `PSHELL_GPU=1` always, even before planes. The ignored test `on_a_card` compares what both draw.
 
 Other apps may draw with the chip too, and hand over the buffer itself (linux-dmabuf, `src/screen/wl/chip.rs`). While
 such an app fills its place and nothing of the shell moves, the chip draws its buffers straight to the screen. For all
-else the picture is copied to the app's layer: as soon as a finger comes down, for a screenshot, on the desktop, and on
-planes. Frames that come through shared memory are drawn by the CPU, as before. The chip is looked for when the first
+else the picture is copied to the app's layer: as soon as a finger comes down, for a screenshot, and on planes. On the
+desktop the window over all others is drawn that way: the desktop's picture has a hole there, and the chip draws the
+window below it, so round corners and menus stay right. An open panel needs the picture, and the glass of the dock
+takes a look at it ten times a second. The other windows are copied. Frames that come through shared memory are drawn by the CPU, as before. The chip is looked for when the first
 app starts, and only real ones are offered. What is not a plain 32-bit format is refused.
 
 After a moment without movement, pictures that only the last movement needed are given back.

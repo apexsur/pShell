@@ -6,7 +6,7 @@ use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
 use crate::screen::demo::{Demo, Meter};
-use crate::screen::gpu::Part;
+use crate::screen::gpu::Live;
 use crate::screen::kms::Screen;
 use crate::screen::plugs::Plugs;
 use crate::screen::screenshot;
@@ -73,9 +73,11 @@ struct Session<'a> {
     /// The server for other apps. The login screen has none: nobody is logged in yet.
     apps: Option<Server>,
     /// What the chip shows of the app in front, straight from the app's own memory. Its layer has an older picture then.
-    live: Option<(Rect, u32, Vec<Part>)>,
+    live: Option<Live>,
     /// The app whose picture is on the layer, all of it.
     copied: Option<String>,
+    /// It was started as a desktop, whatever the settings say, and nobody turned that off since.
+    as_desktop: bool,
     device: Device,
     inputs: Inputs,
     events: Vec<Event>,
@@ -146,7 +148,12 @@ impl<'a> Session<'a> {
         let scale = o.display_scale(screen.w, screen.h, screen.mm);
         let mut l = Launcher::new(screen.w, screen.h, scale, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
-        let desktop = !o.greeter && (o.desktop || l.cfg.on("desktop"));
+        let as_desktop = o.desktop && !o.greeter;
+        if as_desktop {
+            // As if it were set, so that the switch shows it and turns it off.
+            l.cfg.all.insert("desktop".into(), true.into());
+        }
+        let desktop = !o.greeter && l.cfg.on("desktop");
         if desktop {
             l.set_desktop(true);
         }
@@ -201,6 +208,7 @@ impl<'a> Session<'a> {
             apps,
             live: None,
             copied: None,
+            as_desktop,
             device,
             inputs: Inputs::new(),
             events: vec![],
@@ -241,7 +249,7 @@ impl<'a> Session<'a> {
             .ok()
     }
     fn wants_desktop(&self) -> bool {
-        !self.o.greeter && (self.o.desktop || self.l.cfg.on("desktop"))
+        !self.o.greeter && self.l.cfg.on("desktop")
     }
 
     /// Everything there is to do now.
@@ -301,7 +309,10 @@ impl<'a> Session<'a> {
     /// Another program wrote the settings file.
     fn settings_changed(&mut self) {
         self.saved = self.written();
-        let new = Config::load(&self.file);
+        let mut new = Config::load(&self.file);
+        if self.as_desktop {
+            new.all.insert("desktop".into(), true.into());
+        }
         let repaint = self.l.cfg.redraw_needed(&new);
         self.l.cfg = new;
         self.follow_desktop();
@@ -449,7 +460,9 @@ impl<'a> Session<'a> {
         for e in std::mem::take(&mut self.events) {
             // It may be the start of something that moves the app or keeps a small picture of it.
             use Event::{Go, Home, Power, Touch as Finger};
-            if matches!(e, Finger(Touch::Down, ..) | Home(_) | Go(_) | Power(_)) {
+            if matches!(e, Finger(Touch::Down, ..) | Home(_) | Go(_) | Power(_))
+                && !self.l.desktop()
+            {
                 self.settle();
             }
             self.dirty |= self.hand(e, t);
@@ -461,7 +474,14 @@ impl<'a> Session<'a> {
         // Without windows the mouse is a finger, and a ring shows where.
         let taps = self.l.mouse_taps();
         let l = &mut self.l;
-        l.wakes_at(t);
+        // Only a mouse wakes a dark screen by itself. For fingers there is a setting, and keys see to it themselves.
+        let mouse = matches!(
+            e,
+            Event::Move(..) | Event::Click(..) | Event::Wheel(..) | Event::Pointer(..)
+        );
+        if !l.hand_at(t, mouse) {
+            return true;
+        }
         match e {
             Event::Touch(..) if self.spin.is_some() => {}
             Event::Touch(what, id, x, y) if !taps && !self.absolute => {
@@ -679,6 +699,8 @@ impl<'a> Session<'a> {
                     theme_others(&self.l);
                 }
                 crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
+                // Whoever turned it off meant it, however it was started.
+                self.as_desktop &= self.l.cfg.on("desktop");
                 self.follow_desktop();
                 act(&self.l, a, self.o.dry);
                 self.saved = self.written();
@@ -774,7 +796,24 @@ impl<'a> Session<'a> {
             let mut idle = !live;
             if l.desktop() {
                 l.desk_windows(s.s.windows());
-                let damage = s.s.take_damage();
+                let over = l
+                    .desk_live()
+                    .filter(|_| self.screen.draws_apps())
+                    .and_then(|(id, area)| Some((id, area, s.s.window_parts(id)?)));
+                l.desk_leave_out(over.as_ref().map(|o| o.0));
+                if self.meter.talk && over.is_some() != self.live.is_some() {
+                    eprintln!("the chip draws the window in front: {}", over.is_some());
+                }
+                self.live = over.map(|(_, area, parts)| Live {
+                    area,
+                    back: l.background(),
+                    parts,
+                    below: true,
+                });
+                self.screen.live(self.live.clone());
+                let mut damage = s.s.take_damage();
+                self.dirty |= self.live.is_some() && !damage.is_empty();
+                damage = l.desk_beyond(damage, t);
                 let mut draw = |on: &mut Surface, r, what| s.s.draw_show(on, r, what);
                 self.dirty |= l.desk_paint(&damage, &mut draw).is_some();
             } else if l.front().is_some()
@@ -801,6 +840,11 @@ impl<'a> Session<'a> {
 
     /// Shows what the app in front has drawn without copying it, where that is possible. True for something new.
     fn show_live(&mut self) -> bool {
+        // The desktop sees to it itself, once it knows where its windows are.
+        if self.l.desktop() && self.l.desk_hole().is_some() == self.live.is_some() {
+            self.copied = None;
+            return false;
+        }
         let Some(s) = &mut self.apps else {
             return false;
         };
@@ -827,18 +871,38 @@ impl<'a> Session<'a> {
         if self.meter.talk && self.live.is_none() {
             eprintln!("the app's own buffers are on the screen");
         }
-        self.live = Some((area_of(&self.l), self.l.background(), parts));
+        self.live = Some(Live {
+            area: area_of(&self.l),
+            back: self.l.background(),
+            parts,
+            below: false,
+        });
         self.screen.live(self.live.clone());
         self.dirty = true;
         true
     }
     /// Copies what the chip shows of the app to its layer, for all that needs it there.
     fn settle(&mut self) {
-        let Some((area, _, parts)) = self.live.take() else {
+        let Some(Live {
+            area, parts, below, ..
+        }) = self.live.take()
+        else {
             return;
         };
         self.screen.live(None);
+        if below {
+            // The window comes back into the picture.
+            self.l.desk_leave_out(None);
+        }
         let Some(a) = &self.apps else { return };
+        if below {
+            if self.l.desktop() {
+                let mut draw = |on: &mut Surface, r, what| a.s.draw_show(on, r, what);
+                self.l.desk_paint(&[], &mut draw);
+            }
+            self.dirty = true;
+            return;
+        }
         // The app may be drawing into the older ones already.
         let same = a.s.front_app() == self.l.front();
         let parts = same.then(|| a.s.parts()).flatten().unwrap_or(parts);
@@ -924,7 +988,12 @@ impl<'a> Session<'a> {
         };
         self.moving = self.l.tick(t, dt);
         self.last = t;
-        if self.live.is_some() && !self.l.app_rests() {
+        let rests = if self.live.as_ref().is_some_and(|v| v.below) {
+            self.l.desk_live().map(|w| w.0) == self.l.desk_hole()
+        } else {
+            self.l.app_rests()
+        };
+        if self.live.is_some() && !rests {
             self.settle();
         }
         self.take_shot();

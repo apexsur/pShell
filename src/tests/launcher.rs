@@ -3657,7 +3657,17 @@ fn a_phone_at_rest_keeps_little() {
 #[test]
 fn apps_open_without_what_they_need() {
     for (w, h) in [(412, 869), (1280, 800), (869, 412)] {
-        for id in ["camera", "recorder", "monitor"] {
+        for id in [
+            "camera",
+            "recorder",
+            "monitor",
+            "weather",
+            "contacts",
+            "tasks",
+            "editor",
+            "converter",
+            "mines",
+        ] {
             let mut a = launcher(w, h, 0, &[]);
             a.l.show(id, "");
             a.wait(1.0);
@@ -3691,4 +3701,36 @@ fn corners_are_those_of_the_page() {
     let now = at(&a.l);
     a.l.host_again();
     assert_eq!(now, at(&a.l), "{now:x}");
+}
+
+/// The answer stands in the field, and Enter goes on with it.
+#[test]
+fn the_drawer_calculates() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.query = "5 km in m".into();
+    a.l.search();
+    assert!(a.l.listed.is_empty());
+    a.l.launch_first_result();
+    assert_eq!(a.l.query, "5000 m");
+}
+
+#[test]
+fn weather_and_tasks_on_the_home_screen() {
+    let d = std::env::temp_dir().join(format!("pshell-cards-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mut a = launcher(720, 1440, 0, &[]);
+    a.l.cfg.0.file = d.join("settings.json");
+    a.l.add_widget(widgets::Kind::Tasks);
+    a.l.add_widget(widgets::Kind::Weather);
+    let list = format!(
+        r#"[{{"text": "Water the plants", "due": "{}"}}, {{"text": "old", "done": true}}]"#,
+        crate::native::agenda::now().date()
+    );
+    crate::native::write(&d.join("apps/tasks.json"), list.as_bytes()).unwrap();
+    let before = a.l.layers[Id::Pages as usize].s.px.clone();
+    assert!(a.l.refresh_widgets(), "there is something new");
+    a.l.draw_pages();
+    assert!(before != a.l.layers[Id::Pages as usize].s.px);
+    assert!(!a.l.refresh_widgets(), "and now there isn't");
+    let _ = std::fs::remove_dir_all(&d);
 }

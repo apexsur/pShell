@@ -627,7 +627,21 @@ pub fn act(l: &Launcher, a: Action, dry: bool) {
     }
 }
 
+/// Has freed memory go back to the system. The C library keeps it, for each thread on its own, which is ten megabytes
+/// with the driver of a graphics chip.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn thrifty() {
+    // SAFETY: only sets numbers, before there are other threads.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 1 << 16);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 16);
+    }
+}
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    thrifty();
     // Only threads that work for an app may fail. Anything else ends the shell, so that it is started again.
     let say = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {

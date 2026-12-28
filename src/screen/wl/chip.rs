@@ -120,9 +120,18 @@ impl State {
 
     /// What the app in front shows, if all of it is in the chip's memory.
     pub fn parts(&self) -> Option<Vec<Part>> {
+        self.parts_of(self.stack())
+    }
+    /// The same for a window of the desktop.
+    pub fn window_parts(&self, id: u32) -> Option<Vec<Part>> {
+        let mut all = vec![];
+        self.with_parts(&self.win(id)?, &mut all, 0);
+        self.parts_of(all)
+    }
+    fn parts_of(&self, all: Vec<ObjectId>) -> Option<Vec<Part>> {
         self.chip.as_ref()?;
         let mut out = vec![];
-        for id in self.stack() {
+        for id in all {
             let s = self.surfs.get(&id)?;
             let Some(p) = s.picture() else { continue };
             let Source::Chip(b) = &p.source else {

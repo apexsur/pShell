@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Cameras that the kernel offers as Video4Linux devices: webcams, and those in phones whose driver gives finished
-//! pictures. A thread of its own takes them, so the shell never waits for one.
+//! Cameras that the kernel offers as Video4Linux devices, which give finished pictures as webcams do, and those of
+//! phones through PipeWire. A thread of its own takes the pictures, so the shell never waits for one.
+
+mod pipe;
 
 use crate::draw::surface::Surface;
 use std::path::PathBuf;
@@ -22,6 +24,8 @@ pub struct Camera {
     pub facing: Facing,
     /// Quarter turns clockwise that make its pictures upright.
     pub turns: u8,
+    /// Set for one that PipeWire has. The others are the kernel's.
+    node: Option<pipe::Node>,
 }
 
 /// How the bytes of a picture are laid out.
@@ -31,6 +35,8 @@ pub enum Format {
     Yuyv,
     Uyvy,
     Nv12,
+    /// Light, then the two colours, each a quarter as large.
+    I420,
     Rgb,
     Bgr,
 }
@@ -74,7 +80,7 @@ impl Raw<'_> {
         let (w, h) = (self.w / step, self.h / step);
         let (each, rows) = match self.format {
             Format::Rgb | Format::Bgr => (3, self.h),
-            Format::Nv12 => (1, self.h + self.h / 2),
+            Format::Nv12 | Format::I420 => (1, self.h + self.h / 2),
             _ => (2, self.h),
         };
         if w == 0 || h == 0 || self.stride < self.w * each || self.data.len() < self.stride * rows {
@@ -90,6 +96,16 @@ impl Raw<'_> {
                     for (x, o) in out.iter_mut().enumerate() {
                         let x = x * step;
                         *o = colour(row[x], uv[x & !1], uv[(x & !1) + 1]);
+                    }
+                }
+                Format::I420 => {
+                    let half = self.stride / 2;
+                    let u = self.h * self.stride + y / 2 * half;
+                    let v = u + self.h / 2 * half;
+                    let (u, v) = (&self.data[u..][..half], &self.data[v..][..half]);
+                    for (x, o) in out.iter_mut().enumerate() {
+                        let x = x * step;
+                        *o = colour(row[x], u[x / 2], v[x / 2]);
                     }
                 }
                 Format::Rgb | Format::Bgr => {
@@ -160,6 +176,38 @@ fn save(s: &Surface, to: &std::path::Path) -> Result<(), String> {
     crate::native::write(to, &data).map_err(|e| e.to_string())
 }
 
+/// Gives a picture to whoever waits for one, for the screen or as a photo. True when somebody looks.
+fn hand_on(
+    raw: &Raw,
+    bad: bool,
+    cam: &Camera,
+    step: usize,
+    shared: &Mutex<Shared>,
+) -> Result<bool, String> {
+    let (free, shoot) = {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        // With a bad one, the photo waits for the next.
+        let shoot = if bad { None } else { s.shoot.take() };
+        (s.seen.is_none(), shoot)
+    };
+    if let Some(to) = shoot {
+        // As others see it, also from the front.
+        let r = (raw.surface(1).ok_or("the picture is broken".to_owned()))
+            .and_then(|s| save(&turned(s, cam.turns, false), &to))
+            .map(|()| to);
+        shared.lock().map_err(|e| e.to_string())?.shot = Some(r);
+    }
+    // One that nobody would see isn't worth the work.
+    if free
+        && !bad
+        && let Some(s) = raw.surface(step)
+    {
+        let s = turned(s, cam.turns, cam.facing == Facing::Front);
+        shared.lock().map_err(|e| e.to_string())?.seen = Some(s);
+    }
+    Ok(free)
+}
+
 #[derive(Default)]
 struct Shared {
     /// The newest picture for the screen, until it is taken.
@@ -186,8 +234,9 @@ impl Stream {
         };
         let cam = cam.clone();
         let work = move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                device::run(&cam, side, &shared, &on)
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &cam.node {
+                Some(n) => pipe::run(&cam, n, side, &shared, &on),
+                None => device::run(&cam, side, &shared, &on),
             }));
             let r = r.unwrap_or_else(|_| Err("Its pictures can't be read".into()));
             on.store(false, Relaxed);
@@ -228,6 +277,10 @@ impl Drop for Stream {
 /// Every camera there is, the one at the back first.
 pub fn all() -> Vec<Camera> {
     let mut all = device::all();
+    // libcamera has webcams as well: those are here already.
+    let webcams = !all.is_empty();
+    let theirs = pipe::all().into_iter();
+    all.extend(theirs.filter(|c| !webcams || c.facing != Facing::Unknown));
     all.sort_by_key(|c| (c.facing == Facing::Front, c.path.clone()));
     all
 }
@@ -436,7 +489,9 @@ mod device {
         ask(&f, 2, 0, &mut c).ok()?;
         // A device has several nodes, and says for each what that one can.
         let can = if c.all >> 31 == 1 { c.here } else { c.all };
-        if can & 1 == 0 || can & 0x0400_0000 == 0 || formats(&f).is_empty() {
+        // With 0x2000_0000 the driver only moves what a sensor sends: libcamera knows how to set such a one up.
+        let parts = can & 0x2000_0000 != 0;
+        if parts || can & 1 == 0 || can & 0x0400_0000 == 0 || formats(&f).is_empty() {
             return None;
         }
         let control = |id| {
@@ -455,6 +510,7 @@ mod device {
             name: words(&c.card),
             facing,
             turns,
+            node: None,
         })
     }
 
@@ -608,13 +664,6 @@ mod device {
                 }
                 Err(e) => return Err(say("The camera stopped")(e)),
             }
-            let (free, shoot) = {
-                let mut s = shared.lock().map_err(|e| e.to_string())?;
-                (s.seen.is_none(), s.shoot.take())
-            };
-            if free {
-                looked = Instant::now();
-            }
             let bad = b.flags & 0x40 != 0;
             let (at, len) = *(maps.0.get(b.index as usize)).ok_or("The camera stopped")?;
             // SAFETY: the kernel doesn't write to this buffer until it is given back below.
@@ -631,25 +680,8 @@ mod device {
                 stride: pic.stride as usize,
                 data: &data[..used],
             };
-            if let Some(to) = shoot {
-                if bad {
-                    // The next one, then.
-                    shared.lock().map_err(|e| e.to_string())?.shoot = Some(to);
-                } else {
-                    // As others see it, also from the front.
-                    let r = (raw.surface(1).ok_or("the picture is broken".to_owned()))
-                        .and_then(|s| save(&turned(s, cam.turns, false), &to))
-                        .map(|()| to);
-                    shared.lock().map_err(|e| e.to_string())?.shot = Some(r);
-                }
-            }
-            // One that nobody would see isn't worth the work.
-            if free
-                && !bad
-                && let Some(s) = raw.surface(step)
-            {
-                let s = turned(s, cam.turns, cam.facing == Facing::Front);
-                shared.lock().map_err(|e| e.to_string())?.seen = Some(s);
+            if hand_on(&raw, bad, cam, step, shared)? {
+                looked = Instant::now();
             }
             ask(&f, 3, 15, &mut b).map_err(say("The camera stopped"))?;
         }
@@ -736,6 +768,11 @@ mod tests {
                 Format::Nv12,
                 4,
                 [[81; 4], [81; 4], [90, 240, 90, 240]].concat(),
+            ),
+            (
+                Format::I420,
+                4,
+                [[81; 4], [81; 4], [90, 90, 240, 240]].concat(),
             ),
             (Format::Rgb, 12, [[255, 0, 0]; 8].concat()),
             (Format::Bgr, 12, [[0, 0, 255]; 8].concat()),

@@ -72,7 +72,7 @@ pub struct Keys {
     shift_at: f64,
     page: usize,
     /// Shift and Caps Lock of a real keyboard.
-    hard: (bool, bool),
+    pub(super) hard: (bool, bool),
     down: Vec<(i32, usize, f64)>, // finger, key, when it does its thing again
     /// A number pad instead of letters, for a PIN.
     pub digits: bool,
@@ -673,10 +673,13 @@ impl Launcher {
         }
     }
 
-    fn launch_first_result(&mut self) {
+    pub(super) fn launch_first_result(&mut self) {
         if let Some(&i) = self.listed.first().filter(|_| !self.query.is_empty()) {
             let id = self.apps[i].id.clone();
             self.launch_from(&id, self.slot(0));
+        } else if let Some(a) = super::calculator::answer(&self.query) {
+            self.query = a;
+            self.search();
         } else {
             self.hide_keys(false);
         }

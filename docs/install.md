@@ -154,20 +154,20 @@ pShell is early. Before you put it on the only phone you have:
 
 - **Tested on one tablet only**, the Motorola Xoom, and in virtual machines. No phone has run it yet,
   so calls, texts, fingerprints and vibration have only been tried against stand-ins.
-- **The camera doesn't work on many phones.** It needs a driver that gives finished pictures, as webcams do. Sensors
-  that only give raw data, which is usual on phones, aren't supported. It takes no videos.
+- **Cameras of phones are new.** They come through PipeWire and libcamera, as in GNOME's Camera, and have not been
+  tried on a phone yet. Camera takes no videos.
 - **No X11 apps.** Wayland apps work: GTK, Qt, Firefox, and Android apps through Waydroid.
 - **Apps it didn't start don't show.** Open apps from its home screen or drawer.
 - **No picture messages** (MMS), and no mobile data settings.
-- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has no virtual desktops, one
-  screen at a time, and no picture under the pointer while something is dragged from one app to another. Apps that
+- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one screen at a
+  time, and no picture under the pointer while something is dragged from one app to another. Apps that
   don't know fractional scaling are drawn larger and made smaller, which is a little softer.
 - **English only**, and real keyboards use the American layout. The touch keyboard has QWERTY, QWERTZ
   and AZERTY.
 - **Drawing on the graphics chip is new**, and has only been tried in virtual machines, with and without the host's
   graphics chip. If the screen stays black or
   looks wrong, add `PSHELL_GPU=0` to `/etc/environment`. Blur and text are still drawn by the
-  processor, and so are other apps' windows in desktop mode or when they don't use the chip. The 32-bit ARM package never uses the chip.
+  processor, and so are other apps' windows behind the front one in desktop mode, or when they don't use the chip. The 32-bit ARM package never uses the chip.
 - **No 32-bit ARM packages** for Alpine, postmarketOS, Arch or Fedora, only for Debian. Build it
   yourself on those.
 
