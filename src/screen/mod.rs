@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The real screen: display, touch, rotation and the windows of other apps.
 
+#[cfg(any(target_os = "linux", test))]
+mod backlight;
 #[cfg(target_os = "linux")]
 mod demo;
 #[cfg(target_os = "linux")]

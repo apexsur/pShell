@@ -4,6 +4,7 @@
 
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, LAYERS, Launcher, Put};
+use crate::screen::backlight;
 use crate::screen::gpu::{self, Frame, Gpu, Live, Shared};
 use crate::screen::turn::{self, Spin, Turn};
 use drm::buffer::{Buffer, DrmFourcc};
@@ -521,15 +522,7 @@ impl Screen {
 
     /// The backlight, where there is one. Other screens are told to show nothing.
     pub fn light(&self, on: bool) {
-        let mut any = false;
-        for e in std::fs::read_dir("/sys/class/backlight")
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            any |= std::fs::write(e.path().join("bl_power"), if on { "0" } else { "4" }).is_ok();
-        }
-        if !any {
+        if !backlight::set(backlight::ALL.as_ref(), on) {
             let Ok(props) = self.card.get_properties(self.con) else {
                 return;
             };

@@ -5,6 +5,7 @@
 use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
+use crate::screen::backlight;
 use crate::screen::demo::{Demo, Meter};
 use crate::screen::gpu::Live;
 use crate::screen::kms::Screen;
@@ -150,6 +151,8 @@ impl<'a> Session<'a> {
         // Before the screen, so that no change after it is missed.
         let mut plugs = Plugs::new();
         let mut screen = Screen::wait(plugs.as_mut())?;
+        // The one before may have ended while the screen slept. The output itself is on since the line above.
+        backlight::set(backlight::ALL.as_ref(), true);
         let scale = o.display_scale(screen.w, screen.h, screen.mm);
         let mut l = Launcher::new(screen.w, screen.h, scale, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
