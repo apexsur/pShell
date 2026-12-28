@@ -3,8 +3,11 @@
 #![recursion_limit = "256"]
 // What only the real screen and system services use.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// In a window of another compositor the real screen and the real input devices stay unused.
+#![cfg_attr(feature = "nested", allow(dead_code))]
 mod apps;
 mod config;
+mod display;
 mod draw;
 mod launcher;
 mod native;
@@ -60,6 +63,11 @@ impl Options {
         } else {
             scale_for(w, h, mm)
         }
+    }
+    /// The same with the display size from the settings.
+    pub fn sized(&self, w: i32, h: i32, mm: Option<(u32, u32)>, saved: f32) -> f32 {
+        let k = self.display_scale(w, h, mm);
+        k * display::size(saved, k, w, h)
     }
 }
 
@@ -337,6 +345,8 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
         airplane: None,
         brightness: Some(0.6),
         volume: Some(0.35),
+        gadget: String::new(),
+        display: Default::default(),
     });
     for i in 1..4 {
         l.note(launcher::Note {
@@ -388,7 +398,7 @@ fn run() -> Result<(), String> {
         let mut l = Launcher::new(
             o.size.0,
             o.size.1,
-            o.display_scale(o.size.0, o.size.1, None),
+            o.sized(o.size.0, o.size.1, None, cfg.num("displaySize")),
             cfg,
             apps,
         )?;
@@ -402,10 +412,16 @@ fn run() -> Result<(), String> {
                 can_warm: true,
                 wifi: Some(true),
                 network: "Example".into(),
-                bluetooth: Some(false),
+                bluetooth: Some(true),
                 airplane: Some(false),
                 brightness: Some(0.65),
                 volume: Some(0.42),
+                ..Default::default()
+            });
+            let k = o.display_scale(l.w, l.h, None);
+            l.set_display(display::Display {
+                sizes: display::sizes(k, l.w, l.h),
+                size: l.scale() / k,
                 ..Default::default()
             });
             let start = std::time::Instant::now();
@@ -584,6 +600,14 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 l.show(with, "");
                 wait(l, 1.0);
             }
+            // As if the radios had looked around.
+            ("around", _) => {
+                let nets = services::wifi::look(false).unwrap_or_default();
+                l.radio_news(launcher::News::Nets(nets));
+                let all = services::blue::look(false).unwrap_or_default();
+                l.radio_news(launcher::News::Gadgets(all));
+                wait(l, 0.1);
+            }
             // As if a modem said so.
             ("ring", _) => {
                 l.hear(services::line::Heard::Modem(true));
@@ -627,7 +651,21 @@ pub fn act(l: &Launcher, a: Action, dry: bool) {
     }
 }
 
+/// Has freed memory go back to the system. The C library keeps it, for each thread on its own, which is ten megabytes
+/// with the driver of a graphics chip.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn thrifty() {
+    // SAFETY: only sets numbers, before there are other threads.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 1 << 16);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 16);
+    }
+}
+
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    thrifty();
     // Only threads that work for an app may fail. Anything else ends the shell, so that it is started again.
     let say = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {

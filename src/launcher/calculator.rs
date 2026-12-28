@@ -81,6 +81,23 @@ impl Parser<'_> {
         }
     }
 }
+/// What was typed into a search, if it is a sum or asks for another unit.
+pub(super) fn answer(q: &str) -> Option<String> {
+    if let Some(a) = crate::native::converter::asked(q) {
+        return Some(a);
+    }
+    let sum: String = (q.chars().filter(|c| !c.is_whitespace()))
+        .map(|c| match c {
+            '*' | 'x' | 'X' => '×',
+            '/' | ':' => '÷',
+            c => c,
+        })
+        .collect();
+    let sum = sum.trim_end_matches('=');
+    // A number alone is no question, nor is a name.
+    let does = sum.chars().skip(1).any(|c| "+-−×÷%".contains(c));
+    result(sum).filter(|_| does)
+}
 fn result(expr: &str) -> Option<String> {
     let mut p = Parser(expr);
     let v = p.sum(0)?;
@@ -325,6 +342,20 @@ impl Launcher {
                 self.calc_readout();
             }
         }
+    }
+}
+#[test]
+fn questions_in_the_search() {
+    for (q, a) in [
+        ("2 + 3*4", "14"),
+        ("10/4 =", "2.5"),
+        ("3x3", "9"),
+        ("5 km in m", "5000 m"),
+    ] {
+        assert_eq!(answer(q).as_deref(), Some(a), "{q}");
+    }
+    for q in ["", "7", "-7", "files", "x", "2+", "a+b"] {
+        assert_eq!(answer(q), None, "{q}");
     }
 }
 #[test]

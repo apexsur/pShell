@@ -1,7 +1,7 @@
 # Maintainer: apexsur <apexsur@users.noreply.github.com>
 # For Alpine and postmarketOS. Build: abuild checksum && abuild -r
 pkgname=pshell
-pkgver=26.12.7
+pkgver=26.12.8
 pkgrel=0
 pkgdesc="Android-style Material 3 shell for Linux phones and tablets"
 url="https://github.com/apexsur/pShell"

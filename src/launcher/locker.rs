@@ -36,6 +36,22 @@ pub(super) enum MenuChoice {
     Screenshot,
 }
 
+/// Seconds since the device started, also those it slept. No change of the date moves it.
+fn uptime() -> Option<f64> {
+    // On a Mac, where only the tests run, the plain one counts sleep too.
+    #[cfg(target_os = "linux")]
+    let id = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let id = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the kernel fills in the one struct given.
+    let good = unsafe { libc::clock_gettime(id, &mut t) } == 0;
+    good.then(|| t.tv_sec as f64 + t.tv_nsec as f64 / 1e9)
+}
+
 /// Seconds from turning the screen off by the button to sleeping.
 const NAP: f64 = 6.0;
 
@@ -54,10 +70,19 @@ pub(super) struct Locker {
     shake: Option<(Surface, f32)>,
     pub(super) hint: String,
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
+    /// It was locked again since that was asked: the answer lets nobody in.
+    late: bool,
+    /// When the screen went off without anybody locking it. For a while after that a swipe is enough, if the
+    /// settings say so. Nothing: it asks.
+    off: Option<f64>,
+    /// What tells that time.
+    pub(super) uptime: fn() -> Option<f64>,
     pub(super) hits: Vec<(Rect, Press)>,
     /// How far it is pushed up.
     pub(super) up: Spring,
     pub(super) from: Option<(f32, f32)>,
+    /// Unlocked, and only still on its way up: it is in nobody's way any more.
+    pub(super) leaves: bool,
     lit: Option<Press>,
     /// When the finger came down, to hold a shortcut rather than brush it.
     down_at: f64,
@@ -120,9 +145,13 @@ impl Locker {
             shake: None,
             hint: String::new(),
             busy: None,
+            late: false,
+            off: None,
+            uptime,
             hits: vec![],
             up: Spring::new(0.0, 16.0, 0.5),
             from: None,
+            leaves: false,
             lit: None,
             down_at: 0.0,
             scan: false,
@@ -153,6 +182,23 @@ impl Locker {
             bare: Surface::default(),
             calm: Surface::default(),
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_uptime_counts_sleep() {
+    let t = uptime().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!((0.02..5.0).contains(&(uptime().unwrap() - t)));
+    // The kernel's own number, which has sleep in it. A container may say something else there.
+    #[cfg(target_os = "linux")]
+    if !std::path::Path::new("/run/.containerenv").exists()
+        && !std::path::Path::new("/.dockerenv").exists()
+    {
+        let s = std::fs::read_to_string("/proc/uptime").unwrap();
+        let s: f64 = s.split(' ').next().unwrap().parse().unwrap();
+        assert!((s - uptime().unwrap()).abs() < 5.0);
     }
 }
 
@@ -200,8 +246,20 @@ impl Launcher {
         self.lock_back(asking, ridge, picture)
     }
 
+    #[cfg(test)]
+    pub(super) fn lock_pictures(&self) -> Vec<(String, &Surface)> {
+        let l = &self.lock;
+        let wall = l.wall.iter().map(|w| ("lock.wall".into(), &w.1));
+        wall.chain([("lock.bare".into(), &l.bare), ("lock.calm".into(), &l.calm)])
+            .collect()
+    }
+
     /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
+        !self.lock.leaves && self.lock_shows()
+    }
+    /// Also while it leaves.
+    fn lock_shows(&self) -> bool {
         self.lock.on && !(self.front() == Some("@call") && self.settled())
     }
     /// At the start of the session.
@@ -210,12 +268,45 @@ impl Launcher {
             self.lock_now();
         }
     }
+    /// Somebody wants it locked: it asks at once.
     pub fn lock_now(&mut self) {
+        self.lock.off = None;
+        self.lock_up();
+    }
+    /// The screen goes off, or the device sleeps. What was locked already gets no more time by that.
+    fn lock_off(&mut self) {
+        let open = !self.lock.on || self.lock.leaves;
+        self.lock_up();
+        if open {
+            self.lock.off = (self.lock.uptime)().filter(|_| !self.lock.vault.tried());
+        }
+    }
+    /// Whether it takes more than a swipe now. Once it does, that stays until it is unlocked.
+    fn lock_asks(&mut self) -> bool {
+        if let Some(off) = self.lock.off {
+            // At most the longest one there is to choose, whatever the file says.
+            let delay = (self.cfg.num("lockDelay") as f64).min(3600.0);
+            let gone = (self.lock.uptime)().map(|t| t - off);
+            if !gone.is_some_and(|g| g >= 0.0 && g < delay) {
+                self.lock_strict();
+            }
+        }
+        self.lock.vault.secure() && self.lock.off.is_none()
+    }
+    /// From now on it asks, also a finger that is lifting it already.
+    fn lock_strict(&mut self) {
+        if self.lock.off.take().is_some() && self.lock.vault.secure() && self.lock.up.x > 0.0 {
+            self.lock.from = None;
+            self.lock.up.go(0.0, 0.0);
+        }
+    }
+    fn lock_up(&mut self) {
         self.lock.vault = Vault::load(self.cfg.dir());
         if self.greeting() {
             return;
         }
-        if !self.lock.on {
+        // While it leaves, something may have been opened below it already.
+        if !self.lock.on || self.lock.leaves {
             self.shade.open.jump(0.0);
             if self.front() != Some("@call") {
                 self.hide_keys(true);
@@ -224,15 +315,16 @@ impl Launcher {
             self.close_recents();
             self.owners.clear();
         }
-        self.lock.on = true;
+        (self.lock.on, self.lock.leaves) = (true, false);
         (self.lock.again, self.lock.misses) = (0.0, 0);
+        self.lock.late = self.lock.busy.is_some();
         self.lock.up.jump(0.0);
         self.lock_reset();
     }
     /// Makes this the login screen. It stays until somebody is logged in.
     pub fn greet(&mut self, people: Vec<crate::users::people::Person>) {
         self.lock.people = people;
-        (self.lock.on, self.lock.asking) = (true, true);
+        (self.lock.on, self.lock.asking, self.lock.leaves) = (true, true, false);
         self.draw_lock();
     }
     fn greeting(&self) -> bool {
@@ -257,6 +349,14 @@ impl Launcher {
         self.draw_lock();
     }
     pub(super) fn unlock(&mut self) {
+        if !self.lock.on || self.lock.leaves {
+            return;
+        }
+        // A finger that is still on it has nothing to hold any more.
+        self.lock.leaves = true;
+        self.lock.off = None;
+        (self.lock.from, self.lock.lit) = (None, None);
+        self.owners.retain(|o| o.1 != Owner::Lock);
         if self.lock.asking && self.glassy() && !self.greeting() {
             // The pad goes up with the sheet, all of it there, and nothing on it is pressed any more.
             if let Some(f) = &mut self.lock.fade {
@@ -485,12 +585,18 @@ impl Launcher {
                 y -= px(10.0);
                 // The edge of the ones below shows under the last.
                 let r = Rect::new(cx + px(12.0), foot - px(24.0), cw - px(24.0), px(22.0));
-                self.glass()(&mut s, r, 18.0 * k, &self.theme, k);
+                self.glass()(
+                    &mut s,
+                    r,
+                    round::by(18.0 * k).min(r.h as f32 / 2.0),
+                    &self.theme,
+                    k,
+                );
             }
             for i in 0..list {
                 let r = Rect::new(cx, y, cw, card);
-                s.soft_shadow(r, 24.0 * k, 10.0 * k, px(2.0), 0.16);
-                self.glass()(&mut s, r, 24.0 * k, &self.theme, k);
+                s.soft_shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
+                self.glass()(&mut s, r, round::by(24.0 * k), &self.theme, k);
                 let n = self.shade.notes[i].clone();
                 self.note_card(&mut s, r, &n, hide.then_some("Unlock to read"));
                 y += card + gap;
@@ -597,7 +703,7 @@ impl Launcher {
     /// The home button: in, or to what lets one in.
     pub(super) fn lock_home(&mut self) {
         if self.greeting() || self.lock.up.to > 0.0 {
-        } else if !self.lock.vault.secure() {
+        } else if !self.lock_asks() {
             self.still();
             self.unlock();
         } else if !self.lock.asking {
@@ -605,14 +711,10 @@ impl Launcher {
         }
     }
 
-    fn draw_pad(&mut self, s: &mut Surface) {
-        let k = self.k;
-        let px = |v: f32| (v * k).round() as i32;
-        let a = self.lock_pad();
-        let t = &self.theme;
-        let solid = |c: u32| 0xff00_0000 | c;
+    /// What it wants, above the pad.
+    pub(super) fn pad_says(&self) -> String {
         let wait = self.lock.vault.wait();
-        let say = if self.lock.busy.is_some() {
+        if self.lock.busy.is_some() {
             "Checking…".into()
         } else if wait > 90 {
             format!("Try again in {} minutes", (wait + 59) / 60)
@@ -623,10 +725,18 @@ impl Launcher {
         } else if let Some(p) = self.lock.people.get(self.lock.who) {
             format!("Password of {}", p.full)
         } else if self.lock.account {
-            "Your password".into()
+            "Your phone's password".into()
         } else {
             "Your PIN".into()
-        };
+        }
+    }
+    fn draw_pad(&mut self, s: &mut Surface) {
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        let a = self.lock_pad();
+        let t = &self.theme;
+        let solid = |c: u32| 0xff00_0000 | c;
+        let say = self.pad_says();
         let mid = a.x + a.w / 2;
         let l = self.text.line(&say, 15.0 * k, Weight::Medium, a.w as f32);
         let mut y = a.y + px(22.0);
@@ -808,10 +918,11 @@ impl Launcher {
             }
             Touch::Move => {
                 self.speed.add(self.clock, x, y);
+                let asks = self.lock_asks();
                 let Some((_, y0)) = self.lock.from else {
                     return;
                 };
-                if !self.lock.vault.secure() && !self.greeting() {
+                if !asks && !self.greeting() {
                     self.lock.up.jump((y0 - y).clamp(0.0, self.h as f32));
                 } else if self.glassy()
                     && !self.lock.asking
@@ -834,12 +945,13 @@ impl Launcher {
                 }
             }
             Touch::Up | Touch::Cancel => {
+                let asks = self.lock_asks();
                 let from = self.lock.from.take();
                 let press = self.lock.lit.take();
                 if press.is_some() {
                     self.draw_lock();
                 }
-                if !self.lock.vault.secure() && !self.greeting() {
+                if !asks && !self.greeting() {
                     let up = -self.speed.get(self.clock).1;
                     if self.lock.up.x > self.h as f32 / 4.0
                         || up > 600.0 * k && self.lock.up.x > 0.0
@@ -996,8 +1108,12 @@ impl Launcher {
             return;
         }
         if !self.lock.asking && !self.greeting() {
-            if !self.lock.vault.secure() {
-                return self.unlock();
+            if !self.lock_asks() {
+                // Somebody may type a password out of habit: none of it may reach what is below.
+                if !self.lock.vault.secure() || k == Key::Enter {
+                    self.unlock();
+                }
+                return;
             }
             self.lock_ask(0.0);
         }
@@ -1011,7 +1127,7 @@ impl Launcher {
         self.lock.count = secret.chars().count();
         let mut vault = Vault::load(self.cfg.dir());
         let (send, got) = channel();
-        self.lock.busy = Some(got);
+        (self.lock.busy, self.lock.late) = (Some(got), false);
         let person = self.lock.people.get(self.lock.who).map(|p| p.name.clone());
         std::thread::spawn(move || {
             let r = match person {
@@ -1031,7 +1147,7 @@ impl Launcher {
     /// The fingerprint reader has news.
     pub fn finger_said(&mut self, v: crate::services::finger::Verdict) {
         use crate::services::finger::Verdict;
-        if !self.lock.scan {
+        if !self.lock.scan || self.lock.leaves {
             return;
         }
         let hint = match v {
@@ -1041,6 +1157,7 @@ impl Launcher {
                 return self.unlock();
             }
             Verdict::No => {
+                self.lock_strict();
                 // Starts again in a moment; a few wrong ones and it takes the PIN.
                 (self.lock.scan, self.lock.misses) = (false, self.lock.misses + 1);
                 self.lock.again = self.clock + if self.lock.misses < 5 { 0.8 } else { f64::MAX };
@@ -1063,6 +1180,23 @@ impl Launcher {
         self.lock.seen = self.clock;
         !self.lock.dark
     }
+    /// A hand is about to do something, and it is this late now. Without that a desk where nothing moved would take a
+    /// tap for a long press, and a screen would turn off while a mouse is in use. False for a mouse that only wakes
+    /// the screen: that must not press anything.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn hand_at(&mut self, t: f64, mouse: bool) -> bool {
+        self.clock = t;
+        if !self.lock.dark {
+            self.lock.seen = t;
+        } else if mouse {
+            // Not by letting go of it after the screen was turned off.
+            if t - self.lock.since > 1.5 {
+                self.set_screen(true);
+            }
+            return false;
+        }
+        true
+    }
     pub(super) fn wakes(&mut self, what: Touch) -> bool {
         if self.lock.dark && what == Touch::Down && self.cfg.on("tapToWake") {
             self.set_screen(true);
@@ -1079,7 +1213,7 @@ impl Launcher {
         self.actions.push(Action::Screen(on));
         if !on {
             self.lock.menu = false;
-            self.lock_now();
+            self.lock_off();
         } else if self.locked() && self.glassy() && !self.lock.asking && self.lock_rests() {
             // The light comes on, and the time grows into its place.
             if let Some(rows) = self.lock.tall {
@@ -1114,7 +1248,7 @@ impl Launcher {
     /// The whole device is about to sleep, or woke up, perhaps by a button.
     pub fn sleeps(&mut self, going: bool, button: bool) {
         if going {
-            self.lock_now();
+            self.lock_off();
             return;
         }
         (self.lock.since, self.lock.back) = (self.clock, self.clock);
@@ -1166,7 +1300,9 @@ impl Launcher {
         if let Some(Ok((vault, good, why))) = self.lock.busy.as_ref().map(|b| b.try_recv()) {
             self.lock.busy = None;
             self.lock.vault = vault;
-            if good && self.greeting() {
+            if std::mem::take(&mut self.lock.late) {
+                self.draw_lock();
+            } else if good && self.greeting() {
                 self.actions.push(Action::Leave(Leave::Out));
             } else if good {
                 self.lock.count = 0;
@@ -1200,11 +1336,12 @@ impl Launcher {
                 self.draw_lock();
             }
         }
+        self.lock_asks(); // the time may be over by now
         if self.lock.from.is_none() {
             self.lock.up.step(dt);
         }
-        if self.lock.up.to > 0.0 && !self.lock.up.moving() && self.lock.from.is_none() {
-            self.lock.on = false;
+        if self.lock.leaves && !self.lock.up.moving() {
+            (self.lock.on, self.lock.leaves) = (false, false);
             self.lock.asking = false;
             self.lock.up.jump(0.0);
             (self.lock.edge, self.lock.fade, self.lock.stretch) = (None, None, None);
@@ -1212,6 +1349,7 @@ impl Launcher {
             // It is as large as the screen: give the memory back.
             self.layers[Id::Lock as usize].set(Surface::new(1, 1));
             self.lock.wall = None;
+            (self.lock.bare, self.lock.calm) = Default::default();
         }
         self.lock.up.moving() || shaking
     }
@@ -1264,7 +1402,7 @@ impl Launcher {
 
     pub(super) fn lock_put(&self) -> Option<Put> {
         let up = self.lock.up.x.round().clamp(0.0, self.h as f32) as i32;
-        (self.locked() && up < self.h).then(|| Put {
+        (self.lock_shows() && up < self.h).then(|| Put {
             id: Id::Lock,
             from: Rect::new(0, up, self.w, self.h - up),
             to: Rect::new(0, 0, self.w, self.h - up),

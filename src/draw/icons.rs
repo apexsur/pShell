@@ -3,6 +3,7 @@
 
 use crate::apps::App;
 use crate::draw::art::{self, Wear};
+use crate::draw::family;
 use crate::draw::surface::Surface;
 use crate::draw::theme::Theme;
 use std::path::{Path, PathBuf};
@@ -14,15 +15,24 @@ macro_rules! own {
 const OWN: &[(&str, &str)] = own!(
     "calculator",
     "calendar",
+    "camera",
     "clock",
+    "contacts",
+    "converter",
+    "editor",
     "files",
     "flick",
     "gallery",
     "messages",
+    "mines",
+    "monitor",
     "music",
     "notes",
     "phone",
-    "settings"
+    "recorder",
+    "settings",
+    "tasks",
+    "weather"
 );
 
 /// pShell's logo: a harpy eagle. Every kind of device has the same. The toolkit asks for it in the size of a sign
@@ -157,9 +167,20 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         );
         return s;
     }
-    if pick.is_none()
-        && let Some(s) = art::draw(cfg.str("iconForm"), &app.id, wear, px)
-    {
+    // A program of someone else's may be called like a picture of ours: only our own wear those by name.
+    let ours = app.id == crate::apps::terminal::ID || OWN.iter().any(|o| o.0 == app.id);
+    let family = |w: Option<family::Wears>| {
+        let (picture, colour) = w.filter(|_| cfg.on("iconFamily"))?;
+        art::draw_in(cfg.str("iconForm"), picture, wear, px, colour)
+    };
+    let art = if pick.is_some() {
+        None
+    } else if ours {
+        art::draw(cfg.str("iconForm"), &app.id, wear, px)
+    } else {
+        family(family::known(app))
+    };
+    if let Some(s) = art {
         // Already a squircle: only a rounder shape has something to cut off.
         return if crop && matches!(shape, "circle" | "cookie") {
             clipped(s)
@@ -188,9 +209,18 @@ pub fn face(app: &App, cfg: &crate::config::Settings, th: &Theme, px: i32) -> Su
         return s;
     }
     let inner = if crop { px * 68 / 100 } else { px };
-    let mut own = themed(&app.icon, cfg.str("iconTheme"))
-        .and_then(|p| file(&p, inner, false))
-        .unwrap_or_else(|| glyph(&app.glyph, inner, th.primary));
+    let found = themed(&app.icon, cfg.str("iconTheme")).and_then(|p| file(&p, inner, false));
+    if found.is_none()
+        && pick.is_none()
+        && let Some(s) = family(family::guessed(app))
+    {
+        return if crop && matches!(shape, "circle" | "cookie") {
+            clipped(s)
+        } else {
+            s
+        };
+    }
+    let mut own = found.unwrap_or_else(|| glyph(&app.glyph, inner, th.primary));
     art::worn(&mut own, wear);
     if !crop {
         let mut s = Surface::new(px, px);

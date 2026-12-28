@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Hears from the kernel when a monitor is plugged in, taken away or changed.
+//! Hears from the kernel when a monitor is plugged in, taken away or changed, and when the charger is.
 
 use std::fs::File;
 use std::io::Read;
@@ -8,6 +8,7 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 pub struct Plugs {
     socket: File,
     news: bool,
+    pub power: bool,
 }
 
 impl Plugs {
@@ -34,6 +35,7 @@ impl Plugs {
         socket.filter(|_| ok).map(|socket| Plugs {
             socket,
             news: false,
+            power: false,
         })
     }
 
@@ -45,9 +47,14 @@ impl Plugs {
         let mut b = [0u8; 8192];
         loop {
             match self.socket.read(&mut b) {
-                Ok(n) if n > 0 => self.news |= about_screens(&b[..n]),
+                Ok(n) if n > 0 => {
+                    self.news |= about(&b[..n], "drm");
+                    self.power |= about(&b[..n], "power_supply");
+                }
                 // More than fits came at once: what was lost may have been about a screen.
-                Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => self.news = true,
+                Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => {
+                    (self.news, self.power) = (true, true)
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 _ => return,
             }
@@ -70,11 +77,16 @@ impl Plugs {
     pub fn news(&mut self) -> bool {
         std::mem::take(&mut self.news)
     }
+    /// The same for the charger and the battery.
+    pub fn charger(&mut self) -> bool {
+        std::mem::take(&mut self.power)
+    }
 }
 
 /// "change@/devices/...", then NAME=VALUE, each ending with a zero.
-fn about_screens(message: &[u8]) -> bool {
-    message.split(|b| *b == 0).any(|p| p == b"SUBSYSTEM=drm")
+fn about(message: &[u8], what: &str) -> bool {
+    let has = |p: &[u8]| p.strip_prefix(b"SUBSYSTEM=") == Some(what.as_bytes());
+    message.split(|b| *b == 0).any(has)
 }
 
 #[cfg(test)]
@@ -84,8 +96,11 @@ mod tests {
     #[test]
     fn only_screens_count() {
         let drm = b"change@/devices/x/drm/card0\0ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0";
-        assert!(about_screens(drm));
+        assert!(about(drm, "drm") && !about(drm, "power_supply"));
         let usb = b"add@/devices/drm/1-1\0ACTION=add\0SUBSYSTEM=usb\0";
-        assert!(!about_screens(usb) && !about_screens(b""));
+        assert!(!about(usb, "drm") && !about(b"", "drm"));
+        let charger =
+            b"change@/devices/x/power_supply/usb\0ACTION=change\0SUBSYSTEM=power_supply\0";
+        assert!(about(charger, "power_supply") && !about(charger, "drm"));
     }
 }

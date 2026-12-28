@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The real screen. Each layer of the launcher becomes a plane of the display controller where that is
-//! possible; where it isn't, the processor puts them together.
+//! possible. Where it isn't, the graphics chip puts them together, and without one the processor does.
 
+use crate::display::{self, Listed};
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, LAYERS, Launcher, Put};
+use crate::screen::backlight;
+use crate::screen::gpu::{self, Frame, Gpu, Live, Shared};
 use crate::screen::turn::{self, Spin, Turn};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
-    AtomicCommitFlags as Flags, Device as _, Event as Flip, Mode, PlaneType, atomic::AtomicModeReq,
-    connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane, property,
+    AtomicCommitFlags as Flags, Device as _, Event as Flip, Mode, ModeFlags, ModeTypeFlags,
+    PlaneType, atomic::AtomicModeReq, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane,
+    property,
 };
-use drm::{ClientCapability, Device as _};
+use drm::{ClientCapability, Device as _, control};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -20,6 +25,12 @@ struct Card(File);
 impl AsFd for Card {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+}
+impl Card {
+    /// The same open file once more.
+    fn again(&self) -> Result<Card, String> {
+        self.0.try_clone().map(Card).map_err(text)
     }
 }
 impl drm::Device for Card {}
@@ -39,10 +50,37 @@ struct Picture {
     solid: framebuffer::Handle,
 }
 
+/// The graphics chip, and what the display knows of the buffers it draws into.
+struct Chip {
+    gpu: Shared,
+    known: Vec<(Frame, framebuffer::Handle)>,
+}
+
+/// A buffer of the graphics chip, as the display wants to hear of it.
+struct Drawn(Frame, (u32, u32), control::RawResourceHandle);
+impl Buffer for Drawn {
+    fn size(&self) -> (u32, u32) {
+        self.1
+    }
+    fn format(&self) -> DrmFourcc {
+        DrmFourcc::Xrgb8888
+    }
+    fn pitch(&self) -> u32 {
+        self.0.pitch
+    }
+    fn handle(&self) -> drm::buffer::Handle {
+        self.2.into()
+    }
+}
+
 /// How large the picture of a pointer is: every display that has a plane for one can show this.
 const MARK: i32 = 64;
 
 pub struct Screen {
+    /// None without a chip, or once it failed.
+    chip: Option<Chip>,
+    /// The chip, once it was looked for: apps may use it where the display has layers of its own, too.
+    any: Option<Option<Shared>>,
     card: Card,
     pub w: i32,
     pub h: i32,
@@ -51,6 +89,10 @@ pub struct Screen {
     crtc: crtc::Handle,
     con: connector::Handle,
     mode: Mode,
+    /// Which display it is, what modes that has, and one that it didn't take.
+    pub name: String,
+    pub modes: Vec<Listed>,
+    pub refused: Option<display::Mode>,
     /// What it hangs on was unplugged and nothing else is there: the picture goes on for nobody.
     lost: bool,
     planes: Vec<Plane>,
@@ -89,11 +131,11 @@ fn named(card: &Card, set: drm::control::PropertyValueSet) -> Named {
     set.iter().filter_map(one).collect()
 }
 
-/// The monitor to use, and how: the one in use as long as it is connected, otherwise the first that is.
+/// The monitor to use: the one in use as long as it is connected, otherwise the first that is.
 fn monitor(
     card: &Card,
     keep: Option<connector::Handle>,
-) -> Result<Option<(connector::Info, Mode)>, String> {
+) -> Result<Option<connector::Info>, String> {
     let res = card.resource_handles().map_err(text)?;
     let mut all: Vec<_> = res
         .connectors()
@@ -102,19 +144,47 @@ fn monitor(
         .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
         .collect();
     all.sort_by_key(|c| Some(c.handle()) != keep);
-    Ok(all.into_iter().next().map(|c| {
-        let mode = c.modes()[0];
-        (c, mode)
-    }))
+    Ok(all.into_iter().next())
+}
+fn plain(m: &Mode) -> display::Mode {
+    let (w, h) = m.size();
+    display::Mode {
+        w: w as i32,
+        h: h as i32,
+        hz: m.vrefresh(),
+    }
+}
+/// Its modes, in its own order.
+fn listed(con: &connector::Info) -> Vec<Listed> {
+    let one = |m: &Mode| Listed {
+        mode: plain(m),
+        odd: (m.flags()).intersects(ModeFlags::INTERLACE | ModeFlags::DBLSCAN),
+        preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+    };
+    con.modes().iter().map(one).collect()
+}
+/// What a choice of mode is kept under: the display itself, or what it hangs on if it doesn't say.
+fn name(card: &Card, con: &connector::Info) -> String {
+    let edid = (card.get_properties(con.handle()).ok())
+        .and_then(|p| Some(named(card, p).get("EDID")?.1))
+        .filter(|id| *id != 0)
+        .and_then(|id| card.get_property_blob(id).ok());
+    edid.and_then(|e| display::identity(&e))
+        .unwrap_or_else(|| con.to_string())
 }
 
 /// What [`Screen::open`] says when only a monitor is missing.
 const NONE: &str = "nothing is connected";
 
+/// Drivers that only write into the picture that the boot loader has set up: no chip draws there.
+fn left_by_firmware(driver: &str) -> bool {
+    ["simpledrm", "efidrm", "vesadrm", "ofdrm"].contains(&driver)
+}
+
 impl Screen {
     /// The same, but a device that starts before its monitor is on waits for that.
-    pub fn wait(plugs: Option<&mut super::plugs::Plugs>) -> Result<Screen, String> {
-        let first = Screen::open();
+    pub fn wait(plugs: Option<&mut super::plugs::Plugs>, modes: &Value) -> Result<Screen, String> {
+        let first = Screen::open(modes);
         let (Some(plugs), Err(e)) = (plugs, &first) else {
             return first;
         };
@@ -124,21 +194,26 @@ impl Screen {
         let mut now = first;
         while now.as_ref().is_err_and(|e| e == NONE) {
             plugs.wait();
-            now = Screen::open();
+            now = Screen::open(modes);
         }
         now
     }
-    pub fn open() -> Result<Screen, String> {
+    /// `modes` are those that were chosen, by display.
+    pub fn open(modes: &Value) -> Result<Screen, String> {
         let mut last = "no screen found".to_string();
-        for i in 0..4 {
-            let Ok(f) = File::options()
-                .read(true)
-                .write(true)
-                .open(format!("/dev/dri/card{i}"))
-            else {
-                continue;
-            };
-            match Self::on(Card(f), None) {
+        let open = |i| {
+            let mut how = File::options();
+            let f = how.read(true).write(true);
+            f.open(format!("/dev/dri/card{i}")).ok().map(Card)
+        };
+        let mut cards: Vec<Card> = (0..4).filter_map(open).collect();
+        // The same screen can be there twice: as the boot loader left it, and with the driver of its chip.
+        cards.sort_by_key(|c| {
+            c.get_driver()
+                .is_ok_and(|d| left_by_firmware(&d.name().to_string_lossy()))
+        });
+        for card in cards {
+            match Self::start(card, None, modes, None) {
                 Ok(s) => return Ok(s),
                 // Another card may fail for another reason, but a monitor can still come to this one.
                 Err(e) if last != NONE => last = e,
@@ -150,23 +225,29 @@ impl Screen {
 
     /// Something about the monitors changed. True when the picture has another size or place now, and everything
     /// has to be shown again.
-    pub fn look_again(&mut self) -> Result<bool, String> {
-        let Some((con, mode)) = monitor(&self.card, Some(self.con))? else {
+    pub fn look_again(&mut self, modes: &Value) -> Result<bool, String> {
+        let Some(con) = monitor(&self.card, Some(self.con))? else {
             self.lost = true;
             return Ok(false);
         };
+        let (name, all) = (name(&self.card, &con), listed(&con));
+        // Another display may take what this one didn't.
+        let refused = self.refused.filter(|_| name == self.name);
+        let mode = con.modes()[display::choose(&all, display::wish(modes, &name), refused)];
         if con.handle() == self.con && mode == self.mode && !self.lost {
+            (self.name, self.modes, self.refused) = (name, all, refused);
             return Ok(false);
         }
         // The same open file: a second one couldn't change what is shown.
-        let card = Card(self.card.0.try_clone().map_err(text)?);
-        let new = Self::on(card, Some((self.con, self.crtc)))?;
+        let card = self.card.again()?;
+        let new = Self::start(card, Some((self.con, self.crtc)), modes, refused)?;
         std::mem::replace(self, new).free();
         Ok(true)
     }
 
     /// Gives the memory back that the display used.
     fn free(mut self) {
+        self.no_chip();
         let mark = self.mark.take().into_iter().flat_map(|m| m.0);
         for b in mark {
             let _ = self.card.destroy_dumb_buffer(b);
@@ -190,6 +271,10 @@ impl Screen {
         self.card.destroy_dumb_buffer(p.buffer).map_err(text)
     }
 
+    /// The mode in use.
+    pub fn mode(&self) -> display::Mode {
+        plain(&self.mode)
+    }
     pub fn fd(&self) -> RawFd {
         self.card.0.as_raw_fd()
     }
@@ -205,21 +290,61 @@ impl Screen {
     /// Copies the layers that aren't shown as well, while there is time.
     pub fn prepare(&mut self, l: &mut Launcher) -> Result<(), String> {
         for i in 0..LAYERS {
-            if self.layered && l.layers[i].s.w > 1 {
-                self.upload(l, i)?;
+            if self.layered {
+                if l.layers[i].s.w > 1 {
+                    self.upload(l, i)?;
+                } else if let Some(p) = self.pictures[i].take() {
+                    // The layer is gone, and nothing has shown it since the last frame.
+                    self.discard(p)?;
+                }
+            } else if let Some(c) = &mut self.chip {
+                c.gpu.borrow_mut().upload(l, i);
             }
         }
         Ok(())
     }
 
+    /// Shows the first picture, in the mode that was chosen or, if the display doesn't take that, in its own.
     /// `was` is the monitor used until now, and what drove it.
-    fn on(card: Card, was: Option<(connector::Handle, crtc::Handle)>) -> Result<Screen, String> {
+    fn start(
+        card: Card,
+        was: Option<(connector::Handle, crtc::Handle)>,
+        modes: &Value,
+        mut refused: Option<display::Mode>,
+    ) -> Result<Screen, String> {
+        let con = monitor(&card, was.map(|w| w.0))?.ok_or(NONE)?;
+        let (name, all) = (name(&card, &con), listed(&con));
+        let wish = display::wish(modes, &name);
+        let own = display::choose(&all, None, None);
+        loop {
+            let at = display::choose(&all, wish, refused);
+            match Self::on(card.again()?, was, &con, con.modes()[at]) {
+                Err(e) if at != own => {
+                    eprintln!("{} doesn't work, so the display chooses: {e}", all[at].mode);
+                    refused = Some(all[at].mode);
+                }
+                s => {
+                    return s.map(|s| Screen {
+                        name,
+                        modes: all,
+                        refused,
+                        ..s
+                    });
+                }
+            }
+        }
+    }
+    fn on(
+        card: Card,
+        was: Option<(connector::Handle, crtc::Handle)>,
+        con: &connector::Info,
+        mode: Mode,
+    ) -> Result<Screen, String> {
         card.set_client_capability(ClientCapability::UniversalPlanes, true)
             .map_err(text)?;
         card.set_client_capability(ClientCapability::Atomic, true)
             .map_err(text)?;
         let res = card.resource_handles().map_err(text)?;
-        let (con, mode) = monitor(&card, was.map(|w| w.0))?.ok_or(NONE)?;
         // Stay with the controller that shows the picture now, if there is one.
         let now = con
             .current_encoder()
@@ -263,14 +388,21 @@ impl Screen {
             return Err("the screen has no planes".into());
         }
         let (w, h) = (mode.size().0 as i32, mode.size().1 as i32);
-        let layered = planes.len() >= 3 && std::env::var_os("PSHELL_NO_PLANES").is_none();
+        let layered = planes.len() >= 3
+            && std::env::var_os("PSHELL_NO_PLANES").is_none()
+            && gpu::wanted() != Some(true);
         let mut s = Screen {
+            chip: None,
+            any: None,
             w,
             h,
             mm: con.size().filter(|(w, h)| *w > 0 && *h > 0),
             crtc,
             con: con.handle(),
             mode,
+            name: String::new(),
+            modes: vec![],
+            refused: None,
             lost: false,
             planes,
             straight: driver == "tegra",
@@ -316,19 +448,120 @@ impl Screen {
         for i in 1..s.planes.len() {
             s.plane(&mut r, i, None)?;
         }
-        s.card
-            .atomic_commit(Flags::ALLOW_MODESET, r)
-            .map_err(|e| format!("can't take over the screen: {e}"))?;
-        eprintln!(
-            "{driver} {w}x{h}, {} planes, {}",
-            s.planes.len(),
-            if s.layered {
-                "layers in hardware"
-            } else {
-                "layers put together by the processor"
-            }
-        );
+        if let Err(e) = s.card.atomic_commit(Flags::ALLOW_MODESET, r) {
+            s.free();
+            return Err(format!("can't take over the screen: {e}"));
+        }
+        if !s.layered {
+            s.find_chip();
+        }
+        let how = match &s.chip {
+            _ if s.layered => "layers in hardware".into(),
+            Some(c) => format!("layers put together by {}", c.gpu.borrow().name),
+            None => "layers put together by the processor".into(),
+        };
+        eprintln!("{driver} {w}x{h}, {} planes, {how}", s.planes.len());
         Ok(s)
+    }
+
+    /// Looks for a graphics chip to put the layers together.
+    fn find_chip(&mut self) {
+        if gpu::wanted() == Some(false) || self.chip.is_some() {
+            return;
+        }
+        if let Some(gpu) = self.for_apps() {
+            self.chip = Some(Chip { gpu, known: vec![] });
+        }
+    }
+    /// The graphics chip, for buffers of apps.
+    pub fn for_apps(&mut self) -> Option<Shared> {
+        if gpu::wanted() == Some(false) {
+            return None;
+        }
+        if self.any.is_none() {
+            let card = self.card.0.try_clone().map_err(|e| e.to_string());
+            let new = card.and_then(|c| Gpu::new(c.into(), self.w, self.h));
+            let new = new.inspect_err(|e| eprintln!("without the graphics chip: {e}"));
+            self.any = Some(new.ok().map(|g| std::rc::Rc::new(g.into())));
+        }
+        self.any.clone().flatten()
+    }
+    /// Whether the chip can show the buffers of the app in front without a copy.
+    pub fn draws_apps(&self) -> bool {
+        self.chip.is_some() && !self.layered
+    }
+    /// What the app in front shows from now on instead of what is on its layer.
+    pub fn live(&mut self, what: Option<Live>) {
+        if let Some(c) = &self.chip {
+            c.gpu.borrow_mut().live = what;
+        }
+    }
+
+    /// Gives back all that the graphics chip had.
+    fn no_chip(&mut self) {
+        let Some(c) = self.chip.take() else { return };
+        for (_, fb) in &c.known {
+            let _ = self.card.destroy_framebuffer(*fb);
+        }
+    }
+
+    /// Lets the graphics chip draw, and shows that. False when it can't: then it isn't asked again.
+    fn by_chip(&mut self, draw: impl FnOnce(&mut Gpu)) -> io::Result<bool> {
+        let Some(c) = &mut self.chip else {
+            return Ok(false);
+        };
+        let mut gpu = c.gpu.borrow_mut();
+        gpu.settle();
+        draw(&mut gpu);
+        let taken = gpu.take();
+        drop(gpu);
+        let shown = taken.and_then(|f| {
+            if let Some((_, fb)) = c.known.iter().find(|k| k.0 == f) {
+                return Ok(*fb);
+            }
+            let raw = control::RawResourceHandle::new(f.handle).ok_or("a buffer without a name")?;
+            let size = (self.w as u32, self.h as u32);
+            let fb = (self.card)
+                .add_framebuffer(&Drawn(f, size, raw), 24, 32)
+                .map_err(text)?;
+            c.known.push((f, fb));
+            Ok(fb)
+        });
+        let all = Rect::new(0, 0, self.w, self.h);
+        let sent = shown.and_then(|fb| {
+            let mut r = AtomicModeReq::new();
+            self.plane(&mut r, 0, Some((fb, all, all)))?;
+            for i in 1..self.planes.len() {
+                self.plane(&mut r, i, None)?;
+            }
+            Ok(r)
+        });
+        let sent =
+            sent.map(|r| (self.card).atomic_commit(Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT, r));
+        let e = match sent {
+            Ok(Ok(())) => {
+                // The empty picture that lit the screen, once two others were shown after it.
+                if self.chip.as_ref().is_some_and(|c| c.known.len() > 1) {
+                    for p in std::mem::take(&mut self.whole) {
+                        let _ = self.discard(p);
+                    }
+                }
+                return Ok(true);
+            }
+            Ok(Err(e)) if e.raw_os_error() == Some(libc::EBUSY) => {
+                if let Some(c) = &mut self.chip {
+                    c.gpu.borrow_mut().refused();
+                }
+                return Err(e);
+            }
+            Ok(Err(e)) => e.to_string(),
+            Err(e) => e,
+        };
+        eprintln!(
+            "the graphics chip failed: {e}. The processor puts the layers together from now on."
+        );
+        self.no_chip();
+        Ok(false)
     }
 
     /// Switches off the monitor used before, and what drove it, unless they are still in use.
@@ -372,15 +605,7 @@ impl Screen {
 
     /// The backlight, where there is one. Other screens are told to show nothing.
     pub fn light(&self, on: bool) {
-        let mut any = false;
-        for e in std::fs::read_dir("/sys/class/backlight")
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            any |= std::fs::write(e.path().join("bl_power"), if on { "0" } else { "4" }).is_ok();
-        }
-        if !any {
+        if !backlight::set(backlight::ALL.as_ref(), on) {
             let Ok(props) = self.card.get_properties(self.con) else {
                 return;
             };
@@ -568,6 +793,9 @@ impl Screen {
     pub fn spin(&mut self, s: &Spin) -> io::Result<()> {
         let bad = |e: String| io::Error::other(e);
         let all = Rect::new(0, 0, self.w, self.h);
+        if self.by_chip(|g| g.draw_spin(s))? {
+            return Ok(());
+        }
         loop {
             let (w, h) = if self.can_grow {
                 (self.w / 2, self.h / 2)
@@ -661,6 +889,7 @@ impl Screen {
     }
 
     pub fn show(&mut self, l: &mut Launcher) -> io::Result<()> {
+        l.moves.planes = self.layered;
         let scene = l.scene();
         let flags = Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT;
         let bad = |e: String| io::Error::other(e);
@@ -682,15 +911,26 @@ impl Screen {
                 }
                 Err(e) => {
                     eprintln!(
-                        "the display refused {scene:?}: {e}. The processor puts the layers together from now on."
+                        "the display refused {scene:?}: {e}. It gets one picture from now on."
                     );
                     self.layered = false;
+                    // What was sent to the display's layers has to go to the chip as well.
+                    for i in 0..LAYERS {
+                        if let Some(p) = self.pictures[i].take() {
+                            self.discard(p).map_err(bad)?;
+                        }
+                    }
+                    self.find_chip();
                 }
                 Ok(()) => return Ok(()),
             }
         }
+        let t = self.turn;
+        if !self.layered && self.by_chip(|g| g.draw(l, &scene, &t))? {
+            return Ok(());
+        }
         // Allocate the second scanout buffer only when we actually need software composition.
-        if self.whole.len() == 1 {
+        while self.whole.len() < 2 {
             let next = self.picture(self.w, self.h, true).map_err(bad)?;
             self.whole.push(next);
         }
@@ -712,6 +952,23 @@ impl Screen {
                 false,
                 t,
             )?;
+        } else if self.turn.n == 0 {
+            // Straight to where the display reads it. It only writes there: reading back is slow.
+            self.composite = Surface::default();
+            let (dx, dy) = (self.turn.on.x as usize, self.turn.on.y as usize);
+            let buffer = &mut self.whole[self.front].buffer;
+            let pitch = buffer.pitch() as usize;
+            let mut map = self.card.map_dumb_buffer(buffer)?;
+            l.compose_rows(w, h, &scene, |y, row| {
+                let out = &mut map[(y as usize + dy) * pitch + dx * 4..][..row.len() * 4];
+                if cfg!(target_endian = "little") {
+                    out.copy_from_slice(bytemuck::cast_slice(row));
+                } else {
+                    for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                        *o = p.to_le_bytes();
+                    }
+                }
+            });
         } else {
             if (self.composite.w, self.composite.h) != (w, h) {
                 self.composite = Surface::new(w, h);

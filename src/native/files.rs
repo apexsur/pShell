@@ -539,6 +539,12 @@ impl App for Files {
                 } else if e.kind == Kind::Picture {
                     cx.out
                         .push(Out::Go("gallery", e.path.to_string_lossy().into_owned()));
+                } else if disk::is_text(&e.name) {
+                    let p = e.path.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("editor", p));
+                } else if e.name.to_lowercase().ends_with(".vcf") {
+                    let p = e.path.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("contacts", p));
                 } else {
                     cx.out.push(Out::Open(e.path));
                 }

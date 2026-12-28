@@ -310,8 +310,16 @@ fn body(
     }
     if let Some(p) = &v.picture {
         if old.picture.as_ref() != Some(p) || fresh {
-            layer.set((*p.0).clone());
-            (h.zoom, h.centre) = (1.0, (0.5, 0.5));
+            if (layer.s.w, layer.s.h) == (p.0.w, p.0.h) {
+                layer.s.px.copy_from_slice(&p.0.px);
+                layer.touch(layer.s.bounds());
+            } else {
+                layer.set((*p.0).clone());
+            }
+            // What a camera sees stays enlarged; another photo starts whole.
+            if fresh || !h.app.only_seen() {
+                (h.zoom, h.centre) = (1.0, (0.5, 0.5));
+            }
         }
         hits.push(Hit {
             r: viewport,
@@ -620,6 +628,9 @@ impl Launcher {
             || v.side.iter().any(|i| matches!(i, Item::Field { .. }));
         let mut hits = vec![];
 
+        // A page that changes while it is still opening gets its new corners cut, not the old ones back.
+        let card = frame && self.card.mend(&mut self.layers[Id::App as usize]);
+
         // --- what stays in place
         let s = &mut self.layers[Id::App as usize].s;
         if (s.w, s.h) != (self.w, self.h) {
@@ -737,6 +748,9 @@ impl Launcher {
             self.turn_page(back || self.moves.leaving);
         } else if self.page_turns() || !self.settled() {
             self.stamp_host();
+        }
+        if card {
+            self.cut();
         }
     }
 }

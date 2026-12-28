@@ -79,6 +79,10 @@ pub trait App {
         None
     }
     fn beat(&mut self, cx: &mut Cx) {}
+    /// `beat` rests while the lock screen, a panel or anything else covers the app.
+    fn only_seen(&self) -> bool {
+        false
+    }
 }
 
 macro_rules! kit_app {
@@ -113,19 +117,30 @@ kit_app! {
 
 pub mod agenda;
 mod calendar;
+mod camera;
+mod contacts;
+pub mod converter;
+mod editor;
 mod files;
 mod flick;
 mod gallery;
+mod mines;
+mod monitor;
 mod music;
 mod notes;
 mod phone;
 pub mod pictures;
 mod prefs;
+#[cfg(test)]
+pub(crate) use prefs::Able;
+mod recorder;
 mod setup;
 pub mod storage;
+pub mod tasks;
+pub mod weather;
 
 #[cfg(test)]
-pub const PREFS: [&str; 19] = prefs::PAGES;
+pub const PREFS: [&str; 21] = prefs::PAGES;
 
 /// The app with this id, if it is one of ours.
 pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
@@ -135,6 +150,13 @@ pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
             Box::<calendar::Calendar>::default() as Box<dyn App>,
         ),
         "call" => ("@call", Box::<phone::Calling>::default()),
+        "camera" => ("@camera", Box::<camera::Cam>::default()),
+        "contacts" => ("@contacts", Box::<contacts::Contacts>::default()),
+        "converter" => ("@converter", Box::<converter::Converter>::default()),
+        "editor" => ("@editor", Box::<editor::Editor>::default()),
+        "mines" => ("@mines", Box::<mines::Mines>::default()),
+        "tasks" => ("@tasks", Box::<tasks::Tasks>::default()),
+        "weather" => ("@weather", Box::<weather::Weather>::default()),
         "files" => ("@files", Box::<files::Files>::default()),
         "gallery" => ("@gallery", Box::<gallery::Gallery>::default()),
         "messages" => ("@messages", Box::<phone::Messages>::default()),
@@ -143,6 +165,8 @@ pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
         "setup" => ("@setup", Box::<setup::Setup>::default()),
         "notes" => ("@notes", Box::<notes::Notes>::default()),
         "music" => ("@music", Box::<music::Music>::default()),
+        "monitor" => ("@monitor", Box::<monitor::Monitor>::default()),
+        "recorder" => ("@recorder", Box::<recorder::Recorder>::default()),
         "flick" => ("@flick", Box::<flick::Flick>::default()),
         _ => return None,
     })

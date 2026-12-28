@@ -43,11 +43,14 @@ pub enum Heard {
     Failed(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Contact {
     pub id: i64,
     pub name: String,
     pub number: String,
+    pub mail: String,
+    pub note: String,
+    pub star: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -163,6 +166,9 @@ impl Line {
                 id: n(v, "id"),
                 name: t(v, "name"),
                 number: t(v, "number"),
+                mail: t(v, "mail"),
+                note: t(v, "note"),
+                star: n(v, "star") != 0,
             })
             .collect();
         l.messages = list("messages")
@@ -203,7 +209,7 @@ impl Line {
             return;
         }
         let v = json!({
-            "contacts": self.contacts.iter().map(|c| json!({ "id": c.id, "name": c.name, "number": c.number })).collect::<Vec<_>>(),
+            "contacts": self.contacts.iter().map(|c| json!({ "id": c.id, "name": c.name, "number": c.number, "mail": c.mail, "note": c.note, "star": c.star })).collect::<Vec<_>>(),
             "messages": self.messages.iter().map(|m| json!({ "id": m.id, "number": m.number, "body": m.body, "time": m.at, "sent": m.sent, "state": m.state, "seen": m.seen })).collect::<Vec<_>>(),
             "calls": self.calls.iter().map(|c| json!({ "number": c.number, "time": c.at, "seconds": c.seconds, "kind": c.kind })).collect::<Vec<_>>(),
         });
@@ -229,18 +235,50 @@ impl Line {
         })
     }
     pub fn keep_contact(&mut self, id: i64, name: &str, number: &str) {
-        let c = Contact {
+        // What the phone app doesn't ask for stays.
+        let had = self.contacts.iter().find(|c| id != 0 && c.id == id);
+        self.keep(Contact {
             id,
-            name: name.trim().into(),
-            number: number.trim().into(),
+            name: name.into(),
+            number: number.into(),
+            ..had.cloned().unwrap_or_default()
+        });
+    }
+    /// Someone new, with 0 for an id, or changed. Returns the id.
+    pub fn keep(&mut self, c: Contact) -> i64 {
+        let id = self.put(c);
+        self.sorted();
+        id
+    }
+    /// Many at once, as from a file.
+    pub fn keep_all(&mut self, all: Vec<Contact>) {
+        for c in all {
+            self.put(c);
+        }
+        self.sorted();
+    }
+    fn put(&mut self, c: Contact) -> i64 {
+        let c = Contact {
+            name: c.name.trim().into(),
+            number: c.number.trim().into(),
+            mail: c.mail.trim().into(),
+            note: c.note.trim().into(),
+            ..c
         };
+        let id = c.id;
         match self.contacts.iter_mut().find(|o| id != 0 && o.id == id) {
-            Some(o) => *o = c,
+            Some(o) => {
+                *o = c;
+                id
+            }
             None => {
                 let id = self.contacts.iter().map(|c| c.id).max().unwrap_or(0) + 1;
                 self.contacts.push(Contact { id, ..c });
+                id
             }
         }
+    }
+    fn sorted(&mut self) {
         self.contacts.sort_by_cached_key(|c| c.name.to_lowercase());
         self.save();
     }

@@ -29,6 +29,8 @@ pub(super) struct Recents {
     stamped: u8,
     /// The wallpaper, darker.
     back: Option<Surface>,
+    /// Settings has one card for its list and its pages: a page was in front.
+    page: bool,
 }
 
 impl Launcher {
@@ -55,7 +57,11 @@ impl Launcher {
         }
         let (cw, ch) = self.card_size();
         let pic = a.shrunk(cw, ch);
+        let page = w.id == "@prefs";
         let r = &mut self.recents;
+        if id == settings::PANEL {
+            r.page = page;
+        }
         r.list.retain(|(i, _)| *i != id);
         r.list.push((id, pic));
         // As many as fit on one layer.
@@ -248,10 +254,20 @@ impl Launcher {
         let Some(i) = n.checked_sub(2).or_else(|| n.checked_sub(1)) else {
             return self.close_recents();
         };
-        let id = self.recents.list[i].0.trim_start_matches('@').to_owned();
+        self.recents_open(i);
+    }
+    /// Goes back to an app as it was left. Its picture grows out of the card, so the list is still there now.
+    fn recents_open(&mut self, i: usize) {
+        let id = self.recents.list[i].0.as_str();
+        let id = if id == settings::PANEL && self.recents.page {
+            "prefs".to_owned()
+        } else {
+            id.trim_start_matches('@').to_owned()
+        };
         let mut c = self.card(i);
         (c.x, c.y) = (c.x - self.recents.roll.x as i32, c.y + self.d.status);
         self.open_with(&id, c, "");
+        self.close_recents();
     }
     /// Where a card is on its layer.
     fn card(&self, i: usize) -> Rect {
@@ -344,7 +360,7 @@ impl Launcher {
         let s = &mut self.layers[Id::List as usize].s;
         s.clear(column, 0);
         s.draw(pic, pic.bounds(), r.x, r.y, 1.0);
-        s.cut_corners(r.clip(&column), CORNER * self.k);
+        s.cut_corners(r.clip(&column), round::by(CORNER * self.k));
         let size = self.px(28.0);
         let f = self.face(&id).resized(size, size);
         let name = self.label(&id);
@@ -481,11 +497,7 @@ impl Launcher {
                     let Some(i) = hit else {
                         return self.close_recents();
                     };
-                    let id = self.recents.list[i].0.trim_start_matches('@').to_owned();
-                    let mut c = self.card(i);
-                    (c.x, c.y) = (c.x - self.recents.roll.x as i32, c.y + self.d.status);
-                    self.close_recents();
-                    self.open_with(&id, c, "");
+                    self.recents_open(i);
                 }
             }
         }
@@ -574,7 +586,7 @@ impl Launcher {
         steel::plate(
             &mut s,
             Rect::new(0, 0, w, h),
-            [28.0 * k; 4],
+            [round::by(28.0 * k); 4],
             face,
             &self.theme,
             k,

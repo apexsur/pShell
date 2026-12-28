@@ -6,7 +6,8 @@
 use crate::apps::App;
 use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
-use crate::launcher::{Key, Touch, key_for};
+use crate::launcher::{ASKED, Key, Touch, key_for};
+use crate::services::portal;
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::process::{Child, Command, Stdio};
@@ -79,7 +80,7 @@ macro_rules! bind {
         }
     })* };
 }
-pub mod dma;
+mod chip;
 mod extras;
 mod scale;
 mod windows;
@@ -94,36 +95,40 @@ use text2::{
 use wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_v1::WpFractionalScaleV1;
 use windows::Spot;
 
-/// Where a picture is.
-enum Mem {
-    Shm(Arc<Pool>),
-    /// Only the graphics chip can read it.
-    Dma(Arc<dma::Dma>),
-}
-impl Mem {
-    fn with(&self, f: impl FnOnce(&[u8])) {
-        if let Mem::Shm(p) = self {
-            p.with(f);
-        }
-    }
-}
-
 pub struct Picture {
-    mem: Mem,
-    offset: usize,
+    source: Source,
     w: i32,
     h: i32,
-    stride: usize,
     alpha: bool,
+}
+/// Where an app has put its picture.
+enum Source {
+    Memory {
+        pool: Arc<Pool>,
+        offset: usize,
+        stride: usize,
+    },
+    Chip(Arc<super::gpu::Foreign>),
 }
 
 impl Picture {
+    /// Its rows, where they are in memory. The chip's pictures have none here.
+    fn with(&self, f: impl FnOnce(&[u8], usize, usize)) {
+        if let Source::Memory {
+            pool,
+            offset,
+            stride,
+        } = &self.source
+        {
+            pool.with(|data| f(data, *offset, *stride));
+        }
+    }
     /// All of it as it is, with what is see-through in it.
     fn copy(&self) -> Surface {
         let mut s = Surface::new(self.w, self.h);
-        self.mem.with(|data| {
+        self.with(|data, offset, stride| {
             for y in 0..self.h as usize {
-                let from = self.offset + y * self.stride;
+                let from = offset + y * stride;
                 let Some(src) = data.get(from..from + self.w as usize * 4) else {
                     return;
                 };
@@ -144,9 +149,9 @@ impl Picture {
         if r.empty() {
             return;
         }
-        self.mem.with(|data| {
+        self.with(|data, offset, stride| {
             for row in r.y..r.y + r.h {
-                let from = self.offset + (row - y) as usize * self.stride + (r.x - x) as usize * 4;
+                let from = offset + (row - y) as usize * stride + (r.x - x) as usize * 4;
                 let Some(src) = data.get(from..from + r.w as usize * 4) else {
                     return;
                 };
@@ -212,6 +217,8 @@ struct Surf {
     geometry: Option<Rect>,
     parts: Vec<ObjectId>,
     task: u32,
+    /// A window of the portal, such as the one for choosing a file. It gets its task when it first draws.
+    asks: bool,
     /// Desktop mode: where a window is.
     spot: Spot,
 }
@@ -240,6 +247,7 @@ struct Task {
     child: Option<Child>,
     ours: bool,  // we started it
     shown: bool, // has drawn something
+    asked: bool, // the portal has, for it
 }
 
 #[derive(Debug)]
@@ -305,6 +313,9 @@ pub struct State {
     k: Scale,
     /// The shell's own scale, which on a desktop is the apps' too.
     wish: f32,
+    /// The scale isn't in whole steps, and it is new, so that every window needs another size.
+    exact: bool,
+    scaled: bool,
     scalers: Vec<WpFractionalScaleV1>,
     size: (i32, i32),
     outputs: Vec<WlOutput>,
@@ -315,6 +326,8 @@ pub struct State {
     tasks: Vec<Task>,
     next: u32,
     front: Option<u32>,
+    /// A window of the portal waits to be shown, and no app is in front to show it on.
+    asks: bool,
     focus: Option<ObjectId>,
     damage: Vec<Rect>,
     news: Vec<News>,
@@ -346,9 +359,8 @@ pub struct State {
     /// How the app under the pointer wants it to look, and a number that changes with it.
     look: extras::Pointing,
     extras: extras::Extras,
-    /// What the graphics chip takes from apps, and what it still has to draw.
-    gpu: Option<Arc<dma::Offer>>,
-    jobs: Vec<dma::Job>,
+    /// The graphics chip, once apps may draw with it.
+    chip: Option<chip::Chip>,
 }
 
 struct Visitor;
@@ -433,6 +445,8 @@ impl Server {
             dh,
             k: Scale::whole(scale),
             wish: scale,
+            exact: false,
+            scaled: false,
             scalers: vec![],
             size: (w, h),
             outputs: vec![],
@@ -442,6 +456,7 @@ impl Server {
             tasks: vec![],
             next: 1,
             front: None,
+            asks: false,
             focus: None,
             damage: vec![],
             news: vec![],
@@ -464,8 +479,7 @@ impl Server {
             held: vec![],
             look: Default::default(),
             extras: Default::default(),
-            gpu: None,
-            jobs: vec![],
+            chip: None,
         };
         Ok(Server {
             display,
@@ -519,6 +533,9 @@ impl Server {
             }
             return Ok(());
         }
+        if a.argv.is_empty() {
+            return Err(std::io::Error::other("it is gone"));
+        }
         self.s.make_room();
         let mut c = Command::new(&a.argv[0]);
         c.args(&a.argv[1..]).stdin(Stdio::null());
@@ -557,12 +574,36 @@ impl Server {
             child: Some(child),
             ours: true,
             shown: false,
+            asked: false,
         });
         if !self.s.desktop {
             self.s.set_front(Some(id));
         }
         Ok(())
     }
+}
+
+/// Whether another app may not fit: less than an eighth of the memory is left, or 220 MB where there is much.
+fn is_short(meminfo: &str) -> bool {
+    let kb = |name: &str| {
+        let l = meminfo.lines().find_map(|l| l.strip_prefix(name))?;
+        l.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    kb("MemAvailable:")
+        .zip(kb("MemTotal:"))
+        .is_some_and(|(free, all)| free < (all / 8).min(220_000))
+}
+
+#[cfg(test)]
+#[test]
+fn apps_stay_while_there_is_memory() {
+    let m = |all: u32, free: u32| {
+        format!("MemTotal: {all} kB\nMemFree: 9 kB\nMemAvailable: {free} kB\n")
+    };
+    // A phone with 1 GB, then a computer with 8.
+    assert!(!is_short(&m(1_003_332, 200_000)) && is_short(&m(1_003_332, 110_000)));
+    assert!(!is_short(&m(8_000_000, 230_000)) && is_short(&m(8_000_000, 210_000)));
+    assert!(!is_short(""));
 }
 
 impl State {
@@ -590,6 +631,7 @@ impl State {
     fn task_gone(&mut self, id: u32) {
         if let Some(i) = self.tasks.iter().position(|t| t.id == id) {
             let mut t = self.tasks.remove(i);
+            self.asks &= t.app != ASKED;
             if self.front == Some(id) && !self.desktop {
                 self.set_front(None);
             }
@@ -603,19 +645,8 @@ impl State {
 
     /// Before another app starts: when memory is short, the one that was away longest is asked to close.
     fn make_room(&mut self) {
-        let free = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|m| {
-                m.lines().find_map(|l| {
-                    l.strip_prefix("MemAvailable:")?
-                        .split_whitespace()
-                        .next()?
-                        .parse::<u64>()
-                        .ok()
-                })
-            })
-            .unwrap_or(u64::MAX);
-        if free > 220_000 {
+        let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m));
+        if !short {
             return;
         }
         if let Some(id) = self
@@ -647,6 +678,11 @@ impl State {
             .map(|t| t.app.as_str())
     }
 
+    /// A window of the portal wants to come to the front, where no app is. `open` with `ASKED` does that.
+    pub fn asks(&self) -> bool {
+        self.asks && !self.desktop
+    }
+
     pub fn go_home(&mut self) {
         if !self.desktop {
             self.set_front(None);
@@ -656,6 +692,7 @@ impl State {
     fn set_front(&mut self, task: Option<u32>) {
         self.fingers_away();
         self.front = task;
+        self.asks &= self.front_app() != Some(ASKED);
         // The list is in the order of use.
         if let Some(i) = task.and_then(|t| self.tasks.iter().position(|x| x.id == t)) {
             let t = self.tasks.remove(i);
@@ -668,7 +705,8 @@ impl State {
 
     /// Where apps may draw has changed: the keyboard came or went.
     pub fn set_area(&mut self, a: Rect) {
-        if a == self.area {
+        let scaled = std::mem::take(&mut self.scaled);
+        if a == self.area && !scaled {
             return;
         }
         self.area = a;
@@ -676,7 +714,8 @@ impl State {
         let ids: Vec<ObjectId> = self
             .surfs
             .iter()
-            .filter(|s| s.1.is_window() && (self.desktop || Some(s.1.task) == self.front))
+            .filter(|s| s.1.is_window())
+            .filter(|s| self.desktop || scaled || Some(s.1.task) == self.front)
             .map(|s| s.0.clone())
             .collect();
         for id in ids {
@@ -902,7 +941,7 @@ impl State {
             && self
                 .tasks
                 .iter()
-                .any(|t| Some(t.id) == self.front && t.shown)
+                .any(|t| Some(t.id) == self.front && (t.shown || t.asked))
     }
 
     /// Draws what changed, and says where that was.
@@ -934,10 +973,6 @@ impl State {
                 (id, p)
             })
             .collect();
-        // The chip draws from the first picture on that only it can read, so that the order stays.
-        let chip = stack.iter().position(|(id, _)| self.on_chip(id));
-        let chip = chip.unwrap_or(stack.len());
-        let mut drawn = vec![];
         for &d in &damage {
             // Nothing below a picture that covers all of it without letting anything through needs drawing.
             let full = stack.iter().rposition(|(id, (x, y))| {
@@ -946,21 +981,14 @@ impl State {
                     s.picture().is_some_and(|p| !p.alpha) && Rect::new(*x, *y, w, h).clip(&d) == d
                 })
             });
-            if full.is_some_and(|f| f >= chip) {
-                continue;
-            }
             if full.is_none() {
                 on.clear(d, back);
             }
-            for (id, (x, y)) in &stack[full.unwrap_or(0)..chip] {
+            for (id, (x, y)) in &stack[full.unwrap_or(0)..] {
                 self.blit_surf(on, d, id, *x, *y);
             }
-            drawn.push(d);
         }
-        if chip < stack.len() {
-            self.leave(&stack[chip..], &damage);
-        }
-        drawn
+        damage
     }
 
     /// What changed on the screen since last asked.
@@ -1399,9 +1427,49 @@ impl State {
                 child: None,
                 ours: false,
                 shown: false,
+                asked: false,
             },
         );
         id
+    }
+
+    /// Finds a place for a window of the portal that is about to be seen: on the app that has asked, or as an app of
+    /// its own.
+    fn settle(&mut self, id: &ObjectId) {
+        let from = self.above(id).and_then(|p| self.surfs.get(p));
+        let runs = |t| self.tasks.iter().any(|x| x.id == t);
+        let task = portal::host(from.map(|p| p.task), self.front, runs);
+        let own = self.tasks.iter().find(|t| t.app == ASKED).map(|t| t.id);
+        let task = task.or(own).unwrap_or_else(|| {
+            let id = self.next;
+            self.next += 1;
+            self.tasks.push(Task {
+                id,
+                app: ASKED.into(),
+                pid: 0,
+                child: None,
+                ours: false,
+                shown: false,
+                asked: false,
+            });
+            id
+        });
+        if self.front != Some(task)
+            && let Some(t) = self.tasks.iter().find(|t| t.id == task)
+        {
+            self.asks |= t.app == ASKED;
+        }
+        let mut all: Vec<ObjectId> = self.surfs.keys().cloned().collect();
+        all.retain(|o| self.root(o) == *id);
+        for o in all {
+            if let Some(s) = self.surfs.get_mut(&o) {
+                s.task = task;
+            }
+        }
+        if !self.desktop {
+            // The keyboard may have come or gone since it was told its size.
+            self.configure(id);
+        }
     }
 
     fn configure(&mut self, id: &ObjectId) {
@@ -1436,7 +1504,10 @@ impl State {
                 xdg_toplevel::State::Maximized,
                 xdg_toplevel::State::Activated,
             ];
-            top.configure(k.fits(a.w), k.fits(a.h), states(&st));
+            // Between whole steps, over the edge rather than short of it.
+            let whole = k.get().fract() == 0.0;
+            let units = |v| if whole { k.fits(v) } else { k.covers(v) };
+            top.configure(units(a.w), units(a.h), states(&st));
         }
         xdg.configure(serial);
         *configured = true;
@@ -1472,7 +1543,8 @@ impl State {
                 o.release();
             }
         }
-        let (has, task, top) = (s.buffer.is_some(), s.task, s.role != Role::None);
+        let (has, mut task, top) = (s.buffer.is_some(), s.task, s.role != Role::None);
+        let asks = s.asks && s.is_window();
         let fresh = match &s.role {
             Role::Window { configured, .. } | Role::Popup { configured, .. } => !configured && !has,
             _ => false,
@@ -1498,6 +1570,10 @@ impl State {
         if !top {
             self.look.drew(id);
             return;
+        }
+        if asks && has && !self.tasks.iter().any(|t| t.id == task) {
+            self.settle(id);
+            task = self.surfs.get(id).map_or(0, |s| s.task);
         }
         // Some apps draw in the scale of the screen that they are on, and wait to hear which one that is.
         if has
@@ -1529,8 +1605,13 @@ impl State {
         if had != has && self.surfs.get(id).is_some_and(|s| s.is_window()) {
             if has {
                 let front = self.front;
+                // On an app that is still starting it doesn't count as the app's own.
                 if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task)
-                    && !std::mem::replace(&mut t.shown, true)
+                    && !if asks && t.app != ASKED {
+                        std::mem::replace(&mut t.asked, true) || t.shown
+                    } else {
+                        std::mem::replace(&mut t.shown, true)
+                    }
                 {
                     let app = t.app.clone();
                     if front == Some(task) {
@@ -1696,7 +1777,7 @@ macro_rules! ignore {
         fn request(_: &mut State, _: &Client, _: &$i, _: <$i as Resource>::Request, _: &$d, _: &DisplayHandle, _: &mut DataInit<'_, State>) {}
     })* };
 }
-ignore!(WlRegion, (); WlCallback, (); WlBuffer, Picture; WlOutput, ());
+ignore!(WlRegion, (); WlCallback, (); WlOutput, ());
 
 impl GlobalDispatch<WlShm, ()> for State {
     fn bind(
@@ -1777,6 +1858,7 @@ impl Dispatch<WlCompositor, ()> for State {
                         geometry: None,
                         parts: vec![],
                         task: 0,
+                        asks: false,
                         spot: Spot::default(),
                     },
                 );
@@ -1981,11 +2063,13 @@ impl Dispatch<WlShmPool, Arc<Pool>> for State {
                 init.init(
                     id,
                     Picture {
-                        mem: Mem::Shm(pool.clone()),
-                        offset: offset as usize,
+                        source: Source::Memory {
+                            pool: pool.clone(),
+                            offset: offset as usize,
+                            stride: stride as usize,
+                        },
                         w: width,
                         h: height,
-                        stride: stride as usize,
                         alpha,
                     },
                 );
@@ -2319,7 +2403,9 @@ impl Dispatch<XdgSurface, ObjectId> for State {
         match r {
             xdg_surface::Request::GetToplevel { id: new } => {
                 let top = init.init(new, id.clone());
-                let task = st.task_of(c);
+                let pid = c.get_credentials(&st.dh).map_or(0, |c| c.pid);
+                let asks = portal::is_portal(pid);
+                let task = if asks { 0 } else { st.task_of(c) };
                 if let Some(s) = st.surfs.get_mut(id) {
                     s.role = Role::Window {
                         xdg: xdg.clone(),
@@ -2328,7 +2414,7 @@ impl Dispatch<XdgSurface, ObjectId> for State {
                         title: String::new(),
                         configured: false,
                     };
-                    s.task = task;
+                    (s.task, s.asks) = (task, asks);
                     s.spot = Spot::new(st.next);
                     st.next += 1;
                     st.order.push(id.clone());

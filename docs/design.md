@@ -10,7 +10,24 @@ most three show at a time. A layer is drawn once, and after that an animation on
 
 - Where the display controller has planes, as on the Xoom, each layer is one: the hardware blends and moves
   them without the CPU.
-- Elsewhere the CPU puts the same layers together.
+- Elsewhere the graphics chip does, with GBM, EGL and OpenGL ES 2 from Mesa (`src/screen/gpu.rs`). Each layer is a
+  texture, and only the parts of it that were drawn again are uploaded.
+- Without either, the CPU puts the same layers together, row by row, straight into the display's memory.
+
+Text, icons, blur and pages are always drawn by the CPU, once. The shell isn't linked to Mesa: it looks for it when it starts, and goes on without it when it is
+missing, fails, or only pretends to be a chip (llvmpipe). Of several cards, those that only write into the boot loader's
+picture (simpledrm) are tried last. One static file can't load it at all. `PSHELL_GPU=0` never
+uses the chip, `PSHELL_GPU=1` always, even before planes. The ignored test `on_a_card` compares what both draw.
+
+Other apps may draw with the chip too, and hand over the buffer itself (linux-dmabuf, `src/screen/wl/chip.rs`). While
+such an app fills its place and nothing of the shell moves, the chip draws its buffers straight to the screen. For all
+else the picture is copied to the app's layer: as soon as a finger comes down, for a screenshot, and on planes. On the
+desktop the window over all others is drawn that way: the desktop's picture has a hole there, and the chip draws the
+window below it, so round corners and menus stay right. An open panel needs the picture, and the glass of the dock
+takes a look at it ten times a second. The other windows are copied. Frames that come through shared memory are drawn by the CPU, as before. The chip is looked for when the first
+app starts, and only real ones are offered. What is not a plain 32-bit format is refused.
+
+After a moment without movement, pictures that only the last movement needed are given back.
 
 So opening the app list, turning a page and scrolling must not draw anything. `Launcher::redraws` counts
 what was drawn, and a test keeps it at zero for those three.
@@ -24,6 +41,12 @@ work per frame, in 22 MB. With the CPU putting the layers together: 17 fps.
 saturation, then a tint that gets denser the further the light is from it, so that text can be read on any
 picture. It is worked out with fractions on a small copy and rounded once, with a grain, so there are no
 bands. It is drawn once, as something opens, on up to four cores; moving it costs nothing.
+
+Something that is part of a layer at rest gets one of its own (`Id::Slip`) while it moves: the card of a held tile and
+the notifications in the open shade (`slip.rs`), and a window of the desktop (`desktop/fly.rs`). It is drawn there once,
+and once more where it belongs when it arrives. Only small things are drawn for each frame: an icon or a tile under a
+finger (`give.rs`), one cell, the dock, or about two rows of the app list where an icon comes or goes (`gaps.rs`). A touch
+puts all of that at its place at once.
 
 The lock screen (`src/launcher/glass.rs`) is the exception to drawing nothing while things move. As it lifts,
 its lower 66 dp are drawn for each frame, from the layers below. The PIN pad and the time draw the whole
@@ -85,6 +108,13 @@ They run inside the shell. An app describes what it shows as a `View`: a title a
 switches and fields. The toolkit lays that out, draws it, scrolls it and reports taps. Anything slow goes
 through `cx.work(...)`, on a thread, and comes back through `App::done`. A crash on such a thread doesn't end
 the shell.
+
+An app that shows something live asks for a `beat`. With `only_seen` it rests while the lock screen or a panel covers
+it, and that is how the camera goes off.
+
+The camera (`src/services/camera.rs`) speaks Video4Linux with the driver itself. It takes devices that give finished
+pictures: MJPEG, YUYV, UYVY, NV12 or RGB. Many phones give only the raw data of the sensor, which needs libcamera
+and isn't supported. To try it without one: `modprobe vivid`, then the ignored test `on_a_camera`.
 
 ## Limits
 

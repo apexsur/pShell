@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! How large apps draw. A phone has whole steps, so that they draw exactly what is shown. A desktop has the scale
-//! that was set: apps that know the protocol for it are just as sharp there, the others are made smaller.
+//! How large apps draw. A phone has whole steps, so that they draw exactly what is shown, unless somebody chose
+//! another display size. That and a desktop have the scale that was set: apps that know the protocol for it are just as sharp there, the others are made smaller.
 
 use super::*;
 use crate::draw::fit::{self, Scale};
@@ -74,9 +74,9 @@ impl Surf {
 impl Picture {
     /// As large as `to`.
     fn stretch(&self, on: &mut Surface, area: Rect, to: Rect, from: [f64; 4]) {
-        self.mem.with(|data| {
+        self.with(|data, offset, stride| {
             let row = |y: usize| {
-                let at = self.offset + y * self.stride;
+                let at = offset + y * stride;
                 Some(data.get(at..at + self.w as usize * 4)?.as_chunks::<4>().0)
             };
             fit::stretch(on, area, to, row, (self.w, self.h), from, self.alpha);
@@ -85,13 +85,16 @@ impl Picture {
 }
 
 impl State {
-    /// Pixels per unit of the apps, for another monitor.
-    pub fn set_scale(&mut self, k: f32) {
-        self.wish = k;
+    /// Pixels per unit of the apps, for another monitor or another display size. `exact`: not in whole steps, also
+    /// without a desktop. The windows hear their new size with the next `set_area`.
+    pub fn set_scale(&mut self, k: f32, exact: bool) {
+        let was = self.k;
+        (self.wish, self.exact) = (k, exact);
         self.rescale();
+        self.scaled |= self.k != was;
     }
     pub(super) fn rescale(&mut self) {
-        let k = if self.desktop {
+        let k = if self.desktop || self.exact {
             Scale::exact(self.wish)
         } else {
             Scale::whole(self.wish)
@@ -114,6 +117,15 @@ impl State {
     pub(super) fn blit_surf(&self, on: &mut Surface, d: Rect, id: &ObjectId, x: i32, y: i32) {
         let Some(s) = self.surfs.get(id) else { return };
         let Some(p) = s.picture() else { return };
+        if let Source::Chip(b) = &p.source {
+            let (w, h, same) = s.extent(self.k);
+            let from = if same {
+                [0.0, 0.0, p.w as f64, p.h as f64]
+            } else {
+                s.part(p)
+            };
+            return self.fetch(on, b, d, Rect::new(x, y, w, h), from);
+        }
         match s.extent(self.k) {
             (_, _, true) => p.blit(on, d, x, y),
             (w, h, _) => p.stretch(on, d, Rect::new(x, y, w, h), s.part(p)),

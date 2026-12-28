@@ -12,6 +12,7 @@ use crate::apps::App;
 use crate::config::{Config, Place};
 use crate::draw::icons;
 use crate::draw::motion::{Roll, Speed, Spring};
+use crate::draw::round;
 use crate::draw::signs;
 use crate::draw::soft::Soft;
 use crate::draw::steel::{self, Pane};
@@ -29,6 +30,8 @@ pub mod cutout;
 mod desktop;
 mod dress;
 mod editor;
+mod gaps;
+mod give;
 mod glass;
 mod host;
 mod keys;
@@ -37,10 +40,12 @@ mod moves;
 pub mod nav;
 mod pane;
 mod pop;
+mod radio;
 mod recents;
 pub mod settings;
 mod shade;
 mod shot;
+mod slip;
 mod timepiece;
 mod widgets;
 mod window;
@@ -49,6 +54,9 @@ pub use keys::key_for;
 pub use keys::{Key, Typing};
 pub use locker::Leave;
 pub use pop::Media;
+#[cfg(target_os = "linux")]
+pub use radio::Which;
+pub use radio::{News, Radio};
 pub use shade::{Change, Note, System};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,8 +84,11 @@ pub enum Id {
     /// A picture of the screen on its way into the corner, and the editor for pictures.
     Shot,
     Edit,
+    /// What moves by itself over the open shade, and below it the dark that comes and goes with it.
+    Slip,
+    Dim,
 }
-pub const LAYERS: usize = 18;
+pub const LAYERS: usize = 20;
 
 /// A picture, and which part of it changed since the screen last took it.
 #[derive(Default)]
@@ -162,6 +173,7 @@ pub enum Action {
     /// No app is in front any more.
     Home,
     Change(Change),
+    Radio(Radio),
     NoteOpen(u32),
     NoteGone(u32),
     Screenshot,
@@ -224,6 +236,8 @@ enum Do {
     OutOfFolder(String, String),
     ToDock(String),
     OutOfDock(String),
+    Hide(String),
+    Uninstall(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,6 +294,9 @@ struct Dims {
     margin: i32,
 }
 
+/// What stands for the windows of the portal when they are on no app, and what that is called.
+pub const ASKED: &str = "xdg-desktop-portal";
+const QUESTION: &str = "Question";
 const MAX_SIDE: i32 = 4096; // of a layer, on the Xoom's display controller
 const HOLD: f64 = 0.4;
 
@@ -357,9 +374,12 @@ pub struct Launcher {
     over_at: Rect,
     over_from: (f32, f32),
     zoom: Spring,
+    gaps: gaps::Gaps,
     grip: Grip,
     hit: Hit,
     lit: Option<(Id, Rect, Surface)>,
+    /// How far the icon under the finger is pressed in.
+    sunk: Spring,
     down: (f32, f32),
     last: (f32, f32),
     from: f32,
@@ -367,6 +387,8 @@ pub struct Launcher {
     edge: f64,
     speed: Speed,
     clock: f64,
+    /// When something moved last, until what that needed was given back.
+    still: Option<f64>,
     carried: Option<String>,
     widgets: widgets::Widgets,
     mode: Mode,
@@ -585,9 +607,11 @@ impl Launcher {
             over_at: Rect::default(),
             over_from: (0.0, 0.0),
             zoom: Spring::new(1.0, 24.0, 0.004).bouncy(0.76),
+            gaps: Default::default(),
             grip: Grip::None,
             hit: Hit::Nothing,
             lit: None,
+            sunk: Spring::new(0.0, 32.0, 0.02).bouncy(0.65),
             down: (0.0, 0.0),
             last: (0.0, 0.0),
             from: 0.0,
@@ -596,6 +620,7 @@ impl Launcher {
             speed: Speed::default(),
             more: vec![],
             clock: 0.0,
+            still: Some(0.0),
             carried: None,
             widgets: Default::default(),
             mode: Mode::Home,
@@ -639,6 +664,7 @@ impl Launcher {
     /// Draws everything again: after a change of settings or apps.
     pub fn reload(&mut self) {
         crate::draw::motion::set_scale(self.cfg.num("animScale"));
+        round::set(self.cfg.num("corners"));
         self.theme = Theme::new(self.cfg.seed(), self.cfg.on("dark"), self.cfg.str("style"));
         self.measure();
         self.loads = self.loads.wrapping_add(1);
@@ -651,20 +677,60 @@ impl Launcher {
         self.desk_reload();
     }
 
-    /// Pixels per dp, for another monitor. What is drawn follows with the next `resize`.
-    #[cfg(target_os = "linux")]
+    /// Pixels per dp, for another monitor or another display size. What is drawn follows with the next `resize`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn set_scale(&mut self, k: f32) {
         if k != self.k {
             self.k = k;
             self.faces.clear();
             (self.keys_back, self.other_wall) = (None, None);
-            // Never the same as before, so that everything is laid out again.
-            self.w = 0;
+            // Never the same as before, so that everything is laid out again. The page stays.
+            self.page.jump(self.page_now() as f32);
+            self.w = 1;
         }
     }
     #[cfg(target_os = "linux")]
     pub fn turn(&self) -> u8 {
         self.turn
+    }
+
+    /// Nothing is being carried or held.
+    pub fn untouched(&self) -> bool {
+        self.owners.is_empty() && self.carried.is_none()
+    }
+    /// Programs were installed or removed, or changed their entry.
+    pub fn set_apps(&mut self, all: Vec<App>) {
+        if self.apps != all {
+            self.apps = all;
+            self.faces.clear();
+            self.apps_again();
+            self.desk_reload();
+        }
+    }
+    /// Everything that shows apps, without the rest of what `reload` does.
+    fn apps_again(&mut self) {
+        if self.pane || self.desk.on {
+            self.relist();
+            if self.desk.on {
+                self.desk_again();
+            }
+            return self.host_again();
+        }
+        self.arrange();
+        let last = (self.pages - 1) as f32 * self.w as f32;
+        if self.page.to > last {
+            self.page.jump(last);
+        }
+        let dock = self.dock_was();
+        self.draw_base();
+        self.pages_change();
+        self.draw_dots();
+        self.dock_change(dock);
+        let (at, list) = (self.roll.x, self.list_was());
+        self.search();
+        self.roll.x = at.clamp(0.0, self.roll.max.max(0.0));
+        self.list_change(list);
+        self.draw_host();
     }
 
     pub fn set_rotates(&mut self) {
@@ -686,7 +752,7 @@ impl Launcher {
         if (w, h, turn) == (self.w, self.h, self.turn) {
             return;
         }
-        let same = (w, h) == (self.w, self.h);
+        let (same, turned) = ((w, h) == (self.w, self.h), turn != self.turn);
         self.cancel_widget_edit();
         self.stamp_list();
         self.stamp_host();
@@ -723,6 +789,9 @@ impl Launcher {
         self.shade_changed();
         self.shot_away();
         self.edit_shape();
+        if self.desk.on && !turned {
+            self.desk_fit();
+        }
     }
 
     /// Every style of the status bar's signs on a small plate, to choose from.
@@ -944,7 +1013,9 @@ impl Launcher {
         let now = self.dock_more();
         if now != self.more {
             self.more = now;
+            let dock = self.dock_was();
             self.draw_base();
+            self.dock_change(dock);
         }
     }
 
@@ -1090,6 +1161,7 @@ impl Launcher {
     fn label(&self, id: &str) -> String {
         match self.cfg.folder(id) {
             Some((n, _)) => n,
+            None if id == ASKED => QUESTION.into(),
             None => self.app(id).map(|a| a.name.clone()).unwrap_or_default(),
         }
     }
@@ -1162,7 +1234,7 @@ impl Launcher {
         } else if !dock.is_empty() {
             let n = (dock.len() + self.more.len()) as i32;
             let r = dock_plate(&self.d, n, self.k);
-            let radius = (30.0 * self.k).min(r.h as f32 / 2.0);
+            let radius = round::by(30.0 * self.k).min(r.h as f32 / 2.0);
             s.soft_shadow(
                 r,
                 radius,
@@ -1174,7 +1246,7 @@ impl Launcher {
         }
         if self.d.search.h > 0 {
             let r = self.d.search;
-            glass(s, r, r.h as f32 / 2.0, t, self.k);
+            glass(s, r, round::end(r.h), t, self.k);
             let g = icons::glyph("search", (16.0 * self.k) as i32, t.text);
             let hint = self
                 .text
@@ -1192,13 +1264,7 @@ impl Launcher {
         }
         self.wall_under = Some(self.layers[0].s.clone());
         self.draw_status();
-        if !self.more.is_empty() {
-            // A line between those that stay and those that come and go.
-            let (r, h) = (self.dock_cell(dock.len()), self.d.icon * 6 / 10);
-            let y = r.y + self.px(8.0) + (self.d.icon - h) / 2;
-            let line = Rect::new(r.x, y, self.px(1.0).max(1), h);
-            self.layers[0].s.fill(line, color(ink, 0.35));
-        }
+        self.dock_line();
         for (i, id) in self.dock_all().iter().enumerate() {
             let r = self.dock_cell(i);
             self.draw_app(Id::Base, id, r.x + r.w / 2, r.y + self.px(8.0), r.w, None);
@@ -1208,6 +1274,17 @@ impl Launcher {
         self.draw_caret();
         self.draw_strip(Id::Base, h - self.nav(), ink);
         self.drew(Id::Base, Rect::new(0, 0, w, h));
+        self.dock_drawn();
+    }
+    /// A line in the dock, between those that stay and those that come and go.
+    fn dock_line(&mut self) {
+        if !self.more.is_empty() {
+            let (r, h) = (self.dock_cell(self.dock().len()), self.d.icon * 6 / 10);
+            let y = r.y + self.px(8.0) + (self.d.icon - h) / 2;
+            let line = Rect::new(r.x, y, self.px(1.0).max(1), h);
+            let (ink, _) = self.ink();
+            self.layers[0].s.fill(line, color(ink, 0.35));
+        }
     }
 
     /// Puts the wallpaper back before drawing on it again.
@@ -1617,19 +1694,23 @@ impl Launcher {
         // The home screen changes, and with it what the app list blurs.
         self.behind_ok = false;
         self.unflatten();
+        self.pops_gone();
         let n = self.window();
         self.first = self.page_now().saturating_sub(n / 2).min(self.total() - n);
         let mut s = Surface::new(self.w * n as i32, self.d.pages.h);
         std::mem::swap(&mut self.layers[Id::Pages as usize].s, &mut s);
         let ink = self.cfg.on("labels").then(|| self.ink());
+        let mut drawn = vec![];
         for (id, p) in self.placed.clone() {
             if p.page < self.first || p.page >= self.first + n || self.in_the_air(&id) {
                 continue;
             }
+            drawn.push((id.clone(), p));
             let c = self.cell(p);
             let x = (p.page - self.first) as i32 * self.w + c.x + c.w / 2;
             self.draw_app(Id::Pages, &id, x, self.icon_top(c), c.w, ink);
         }
+        self.pages_drawn(drawn);
         for i in 0..n {
             self.paint_widgets(Id::Pages, self.first + i, i as i32 * self.w, 0);
         }
@@ -1677,7 +1758,10 @@ impl Launcher {
         self.letters.clear();
         if self.listed.is_empty() {
             let l = self.text.line(
-                "No apps found",
+                match calculator::answer(&self.query) {
+                    Some(_) => "Enter goes on with the result",
+                    None => "No apps found",
+                },
                 15.0 * self.k,
                 Weight::Regular,
                 self.w as f32,
@@ -1711,6 +1795,7 @@ impl Launcher {
         }
         self.roll.max = (h - self.h) as f32;
         (self.stamped, self.unstamped) = (false, None);
+        self.list_drawn();
         self.drew(Id::Sheet, Rect::new(0, 0, self.w, h));
     }
 
@@ -1807,7 +1892,7 @@ impl Launcher {
         }
     }
     /// The processor draws that layer: there is no chip for it, or it needs the picture itself.
-    fn snap_here(&mut self) {
+    pub(crate) fn snap_here(&mut self) {
         let Some(snap) = self.snap.take() else {
             return;
         };
@@ -1861,6 +1946,10 @@ impl Launcher {
         };
         let (size, max) = (15.5 * self.k, (bar.w - self.px(110.0)) as f32);
         let hint = self.text.line(words, size, Weight::Regular, max);
+        let answer = calculator::answer(&self.query).map(|a| {
+            let room = max - hint.width - 12.0 * self.k;
+            (self.text).line(&format!("= {a}"), size, Weight::Strong, room.max(1.0))
+        });
         let (caret, bright) = (0xff00_0000 | t.primary, 0xff00_0000 | t.text);
         let clear = asked.then(|| icons::glyph("close", self.px(20.0), ic));
         let grip = Rect::new(
@@ -1888,6 +1977,10 @@ impl Launcher {
         s.draw(&g, g.bounds(), gx, bar.y + (bar.h - g.h) / 2, 1.0);
         self.text
             .draw(s, &hint, tx, ty, if asked { bright } else { dim });
+        if let Some(a) = answer {
+            let x = (bar.x + bar.w - bar.h) as f32 - 4.0 * self.k - a.width;
+            self.text.draw(s, &a, x, ty, caret);
+        }
         if typing {
             let (cw, ch) = (((1.5 * self.k) as i32).max(2), (20.0 * self.k) as i32);
             s.fill(
@@ -2054,7 +2147,7 @@ impl Launcher {
         let h = n * row;
         let t = &self.theme;
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
-        let radius = 22.0 * self.k;
+        let radius = round::by(22.0 * self.k);
         let card = Rect::new(m, m, w, h);
         s.soft_shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
         let face = if t.dark { t.container_high } else { t.plate };
@@ -2143,7 +2236,7 @@ impl Launcher {
         let (w, h) = (cols * cw + 2 * pad, rows * ch + pad + head + self.px(6.0));
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let panel = Rect::new(m, m, w, h);
-        let radius = 32.0 * self.k;
+        let radius = round::by(32.0 * self.k);
         s.soft_shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
         let t = &self.theme;
         let face = if t.dark { t.container_high } else { t.plate };
@@ -2230,6 +2323,18 @@ impl Launcher {
                 self.cfg.remove_dock(&id);
                 self.docked();
             }
+            Do::Hide(id) => {
+                self.pin_places();
+                self.cfg.hide(&id, true);
+                self.apps_again();
+                let p = self.placed.clone();
+                self.cfg.set_places(&p);
+                self.actions.push(Action::Save(vec![
+                    "hidden", "home", "homeAt", "folders", "dock",
+                ]));
+            }
+            // The settings ask, and know what it came with.
+            Do::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
             Do::AddHome(id) => {
                 self.pin_places();
                 self.cfg.add_home(&id);
@@ -2257,8 +2362,10 @@ impl Launcher {
     /// The dock changed: lay everything out again, since its icons share the room.
     fn docked(&mut self) {
         self.arrange();
+        let dock = self.dock_was();
         self.draw_base();
         self.draw_pages();
+        self.dock_change(dock);
         self.actions.push(Action::Save(vec!["dock"]));
     }
 
@@ -2281,7 +2388,7 @@ impl Launcher {
         if self.page.to > last {
             self.page.go(last, 0.0);
         }
-        self.draw_pages();
+        self.pages_change();
         self.draw_dots();
         self.actions
             .push(Action::Save(vec!["home", "homeAt", "folders"]));
@@ -2442,27 +2549,45 @@ impl Launcher {
         let mut old = Surface::new(r.w, r.h);
         old.draw(s, r, 0, 0, 1.0);
         if round {
-            match id {
-                Id::Base => self.wipe(r),
-                Id::Sheet => self.sheet_back(r),
-                _ => self.layers[id as usize].s.clear(r, 0),
-            }
-            let by = r.w * 5 / 100;
-            let mut small = old.resized(r.w - 2 * by, r.h - 2 * by);
-            if id == Id::Pages {
-                small.sheen(small.bounds(), 0.0, color(0, 0.24));
-            }
-            self.layers[id as usize]
-                .s
-                .draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
-        } else {
-            s.sheen(r, 0.0, color(self.theme.text, 0.10));
+            self.lit = Some((id, r, old));
+            self.sunk.jump(0.0);
+            self.sunk.go(1.0, 0.0);
+            // The first of it at once, and all of it where nothing moves.
+            return self.sink_icon(1.0 / 60.0);
         }
+        s.sheen(r, 0.0, color(self.theme.text, 0.10));
+        self.lit = Some((id, r, old));
+        self.drew(id, r);
+    }
+    /// The icon under the finger gives way. Only that is drawn.
+    fn sink_icon(&mut self, dt: f32) {
+        if !self.sunk.moving() {
+            return;
+        }
+        let Some((id, r, old)) = self.lit.take() else {
+            return self.sunk.jump(0.0);
+        };
+        self.sunk.step(dt);
+        let p = self.sunk.x.max(0.0);
+        match id {
+            Id::Base => self.wipe(r),
+            Id::Sheet => self.sheet_back(r),
+            _ => self.layers[id as usize].s.clear(r, 0),
+        }
+        let by = (r.w as f32 * 0.06 * p).round() as i32;
+        let mut small = old.resized(r.w - 2 * by, r.h - 2 * by);
+        if id == Id::Pages {
+            small.sheen(small.bounds(), 0.0, color(0, 0.24 * p.min(1.0)));
+        }
+        self.layers[id as usize]
+            .s
+            .draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
         self.lit = Some((id, r, old));
         self.drew(id, r);
     }
 
     fn unlight(&mut self) {
+        self.sunk.jump(0.0);
         if let Some((id, r, old)) = self.lit.take() {
             let s = &mut self.layers[id as usize].s;
             if r.clip(&s.bounds()) == r {
@@ -2511,7 +2636,7 @@ impl Launcher {
                 Owner::Pop
             } else if locked {
                 if keys { Owner::Keys } else { Owner::Lock }
-            } else if self.lock.on && y < self.d.status as f32 {
+            } else if self.lock.on && !self.lock.leaves && y < self.d.status as f32 {
                 return; // a call in front of the lock: nothing else is open
             } else if self.edit.on {
                 Owner::Edit
@@ -2676,6 +2801,7 @@ impl Launcher {
                 (self.down, self.last, self.since) = ((x, y), (x, y), t);
                 self.speed.start(t, x, y);
                 self.caught = false;
+                self.gaps_there();
                 if std::mem::take(&mut self.moves.fading) {
                     self.zoom.jump(1.0);
                 }
@@ -2975,7 +3101,17 @@ impl Launcher {
                     m.push(("Add to dock", "add", Do::ToDock(id.clone())));
                 }
                 if !on_home {
-                    m.push(("Add to home screen", "home", Do::AddHome(id)));
+                    m.push(("Add to home screen", "home", Do::AddHome(id.clone())));
+                }
+                // Without the settings nothing could be shown again.
+                if id != "settings" {
+                    m.push(("Hide app", "visibility_off", Do::Hide(id.clone())));
+                }
+                if self
+                    .app(&id)
+                    .is_some_and(|a| !a.file.as_os_str().is_empty())
+                {
+                    m.push(("Remove app", "close", Do::Uninstall(id)));
                 }
                 self.menu(m, r);
                 self.grip = Grip::Held;
@@ -3089,6 +3225,17 @@ impl Launcher {
 
     /// Moves everything on to `t`. True while something is still moving.
     pub fn tick(&mut self, t: f64, dt: f32) -> bool {
+        let moving = self.advance(t, dt);
+        if moving || !self.owners.is_empty() {
+            self.still = Some(t);
+        } else if self.still.is_some_and(|s| t - s > 1.5) && !self.pane {
+            // Not at once: whoever closes something may open it again.
+            self.still = None;
+            self.trim();
+        }
+        moving
+    }
+    fn advance(&mut self, t: f64, dt: f32) -> bool {
         self.clock = t;
         if self.pane {
             return self.pane_tick(t, dt);
@@ -3123,6 +3270,7 @@ impl Launcher {
         self.caret.step(dt);
         self.draw_caret();
         self.zoom.step(dt);
+        self.sink_icon(dt);
         if self.grip != Grip::List {
             self.roll.step(dt);
         }
@@ -3186,7 +3334,10 @@ impl Launcher {
         {
             self.dock_fresh();
         }
+        // Last, because it goes by which layer the icons are on now.
+        let gaps = self.gaps_tick(dt);
         others
+            || gaps
             || self.flat.is_some() && !flat
             || self.page.moving()
             || self.sheet.moving()
@@ -3194,6 +3345,7 @@ impl Launcher {
             || self.zoom.moving()
             || self.roll.moving()
             || matches!(self.grip, Grip::Pressed | Grip::Carry)
+            || self.shade_pressed()
     }
 
     pub fn home(&mut self) {
@@ -3219,8 +3371,48 @@ impl Launcher {
             .to_owned()
     }
 
+    /// Another of our wallpapers each day, if someone wants that. The colours follow it, as when it is chosen.
+    fn new_paper(&mut self) {
+        if self.pane || !self.cfg.on("wallpaperDaily") {
+            return;
+        }
+        let day = crate::native::agenda::now().date().to_string();
+        if self.cfg.str("wallpaperDay") == day || !self.calm() {
+            return;
+        }
+        let mut all: Vec<_> = (wallpaper_folders().iter())
+            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter_map(|p| {
+                let name = p
+                    .file_name()?
+                    .to_str()?
+                    .strip_suffix("-tall.jpg")?
+                    .to_owned();
+                Some((format!("picture:{name}"), p))
+            })
+            .collect();
+        all.sort();
+        all.dedup_by(|a, b| a.0 == b.0);
+        let now = self.cfg.str("wallpaper");
+        let next = (all.iter().position(|p| p.0 == now)).map_or(0, |i| (i + 1) % all.len());
+        self.cfg.all.insert("wallpaperDay".into(), day.into());
+        let mut keys = vec!["wallpaperDay"];
+        if let Some((name, file)) = all.into_iter().nth(next) {
+            self.cfg.all.insert("wallpaper".into(), name.into());
+            keys.push("wallpaper");
+            if let Some(c) = crate::draw::theme::seed_of(&file) {
+                (self.cfg.all).insert("seed".into(), format!("#{c:06x}").into());
+                keys.push("seed");
+            }
+        }
+        self.actions.push(Action::Save(keys));
+        self.reload();
+    }
+
     pub fn set_time(&mut self, time: &str, day: &str, date: &str) {
         self.activity();
+        self.new_paper();
         self.night_falls(chrono::Timelike::hour(&crate::native::agenda::now()));
         if self.refresh_widgets() {
             if self.desk.on {
@@ -3397,7 +3589,8 @@ impl Launcher {
                 to: all,
             };
             let over = self
-                .shade_put()
+                .fly_put()
+                .or_else(|| self.shade_put())
                 .or(keys)
                 .or_else(|| self.desk_put())
                 .or_else(|| self.level_put())
@@ -3415,6 +3608,9 @@ impl Launcher {
 
     fn scene_below(&mut self, keys: Option<Put>) -> Vec<Put> {
         let (w, h) = (self.w, self.h);
+        if let Some(s) = self.slip_alone() {
+            return s;
+        }
         let shade = self.shade_put();
         let level = if shade.is_none() {
             self.level_put().or_else(|| self.shot_put())
@@ -3653,34 +3849,131 @@ impl Launcher {
     }
 
     pub fn compose_scene(&self, on: &mut Surface, scene: &[Put]) {
-        if scene
-            .first()
-            .is_none_or(|p| !self.solid(p.id) || p.to != on.bounds())
-        {
-            on.clear(on.bounds(), 0xff00_0000);
+        let (all, width) = (on.bounds(), on.w as usize);
+        let parts = self.parts(all, scene);
+        for (y, line) in (0..).zip(on.px.chunks_exact_mut(width)) {
+            compose_row(y, line, &parts);
         }
-        for p in scene {
-            let l = &self.layers[p.id as usize].s;
-            if self.solid(p.id)
-                && self.layers[p.id as usize].opaque
-                && p.from.w == p.to.w
-                && p.from.h == p.to.h
-                && p.to.clip(&on.bounds()) == p.to
-                && p.from.clip(&l.bounds()) == p.from
-            {
-                for dy in 0..p.to.h {
-                    let i = ((p.from.y + dy) * l.w + p.from.x) as usize;
-                    let o = ((p.to.y + dy) * on.w + p.to.x) as usize;
-                    on.px[o..o + p.to.w as usize].copy_from_slice(&l.px[i..i + p.to.w as usize]);
+    }
+    /// The same, handing out one row after the other: nothing as large as the screen is needed for it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn compose_rows(&self, w: i32, h: i32, scene: &[Put], mut put: impl FnMut(i32, &[u32])) {
+        let parts = self.parts(Rect::new(0, 0, w, h), scene);
+        let mut line = vec![0; w.max(0) as usize];
+        for y in 0..h {
+            compose_row(y, &mut line, &parts);
+            put(y, &line);
+        }
+    }
+    fn parts(&self, all: Rect, scene: &[Put]) -> Vec<Part<'_>> {
+        let one = |p: &Put| {
+            let l = &self.layers[p.id as usize];
+            Part::new(&l.s, p, all, self.solid(p.id) && l.opaque)
+        };
+        scene.iter().filter_map(one).collect()
+    }
+
+    /// Gives back what only the last movement needed. It is drawn again when something moves next, as it is
+    /// every time.
+    fn trim(&mut self) {
+        let mut idle = vec![];
+        if !self.opened() && self.sheet.x == 0.0 {
+            // The home screen as the app list blurs it, twice as high as the screen.
+            self.behind_ok = false;
+            idle.push(Id::Behind);
+        }
+        if !self.page_turns() {
+            idle.push(Id::Past);
+        }
+        if self.window.is_none() && !self.recents.on && !self.desk.on && !self.edit.on {
+            idle.extend([Id::App, Id::List]);
+        }
+        for id in idle {
+            let l = &mut self.layers[id as usize];
+            if l.s.w > 1 {
+                l.s = Surface::new(1, 1);
+                l.damage.clear();
+            }
+        }
+    }
+}
+
+/// One layer of a scene, cut to what can be seen of it.
+struct Part<'a> {
+    s: &'a Surface,
+    from: Rect,
+    to: Rect,
+    /// What of `to` is on the screen.
+    seen: Rect,
+    scaled: bool,
+    /// Its pixels replace what is below.
+    solid: bool,
+}
+impl<'a> Part<'a> {
+    fn new(s: &'a Surface, p: &Put, all: Rect, solid: bool) -> Option<Part<'a>> {
+        let scaled = (p.from.w, p.from.h) != (p.to.w, p.to.h);
+        let from = p.from.clip(&s.bounds());
+        if from.empty() || scaled && from != p.from {
+            return None;
+        }
+        let to = if scaled {
+            p.to
+        } else {
+            Rect::new(p.to.x, p.to.y, from.w, from.h)
+        };
+        let seen = to.clip(&all);
+        (!seen.empty()).then_some(Part {
+            s,
+            from,
+            to,
+            seen,
+            scaled,
+            solid: solid && !scaled,
+        })
+    }
+
+    fn row(&self, y: i32, line: &mut [u32]) {
+        use crate::draw::surface::over;
+        let (seen, from, to) = (self.seen, self.from, self.to);
+        let out = &mut line[seen.x as usize..][..seen.w as usize];
+        let row = |y: i32| &self.s.px[(y * self.s.w) as usize..][..self.s.w as usize];
+        if !self.scaled {
+            let src = &row(from.y + y - to.y)[(from.x + seen.x - to.x) as usize..][..out.len()];
+            if self.solid {
+                return out.copy_from_slice(src);
+            }
+            for (d, &p) in out.iter_mut().zip(src) {
+                match p >> 24 {
+                    0 => {}
+                    255 => *d = p,
+                    _ => *d = over(p, *d),
                 }
-                continue;
             }
-            if (p.from.w, p.from.h) == (p.to.w, p.to.h) {
-                on.draw(l, p.from, p.to.x, p.to.y, 1.0);
-            } else {
-                on.stretch(l, p.from, p.to);
-            }
+            return;
         }
+        let sx = ((from.w as i64) << 16) / to.w as i64;
+        let sy = ((from.h as i64) << 16) / to.h as i64;
+        let src = row(from.y + (((y - to.y) as i64 * sy + sy / 2) >> 16) as i32);
+        let mut at = ((from.x as i64) << 16) + (seen.x - to.x) as i64 * sx + sx / 2;
+        for d in out {
+            let p = src[(at >> 16) as usize];
+            *d = if p >> 24 == 255 { p } else { over(p, *d) };
+            at += sx;
+        }
+    }
+}
+
+/// Puts together one row, starting with the uppermost part that hides all below it.
+fn compose_row(y: i32, line: &mut [u32], parts: &[Part]) {
+    let here = |p: &Part| y >= p.seen.y && y < p.seen.y + p.seen.h;
+    let first = parts
+        .iter()
+        .rposition(|p| p.solid && here(p) && p.seen.w as usize == line.len());
+    if first.is_none() {
+        line.fill(0xff00_0000);
+    }
+    for p in parts[first.unwrap_or(0)..].iter().filter(|p| here(p)) {
+        p.row(y, line);
     }
 }
 

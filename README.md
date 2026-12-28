@@ -13,7 +13,8 @@
 
 pShell puts a home screen, app list, lock screen, quick settings, notifications, a touch
 keyboard and its own apps on a Linux phone, in one small Rust program that is also its Wayland
-server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
+server. It draws with the display hardware or the graphics chip where it can, and needs neither: on a 2011
+Motorola Xoom it runs at 60 fps.
 
 > **Early version.** It has run on one tablet and in virtual machines, not yet on a phone. See
 > [what it can't do yet](docs/install.md#what-it-cant-do-yet).
@@ -26,13 +27,13 @@ server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
 
 Every app has an icon carved from steel, one of glass and one drawn in lines. Hold the wallpaper and choose
 **Icons** to change the style, make them dark or clear, or tint them, and see it at once on your home screen.
-Other apps' icons take the colours too.
+Well-known apps get a matching picture, and other icons take the colours too.
 
 ### Wallpapers made for them
 
-![Nine wallpapers: feathers, mountains by night and by day, the Southern Cross, glass, tiles, dunes, terraces and a sun](docs/pictures/wallpapers.webp)
+![Wallpapers: feathers, mountains by night and by day, the Southern Cross, glass, tiles, dunes, terraces, a sun, a tide, leaves, a dahlia, arcs and the moon](docs/pictures/wallpapers.webp)
 
-Nine of our own, each tall for phones and wide for tablets and desktops, and more from other makers. The clock and
+Fourteen of our own, each tall for phones and wide for tablets and desktops, and more from other makers. The clock and
 the labels turn dark on a bright picture. Pick a colour or let the wallpaper choose it: GTK, libadwaita, Qt and
 KDE apps can follow it.
 
@@ -40,7 +41,8 @@ KDE apps can follow it.
 
 ![Settings, Clock, Calculator, Phone and Files](docs/pictures/apps.webp)
 
-Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar, Calculator, Clock, and
+Settings, Phone, Messages, Camera, Gallery, Files, Music, Recorder, Flick (YouTube), Notes, Editor, Tasks,
+Calendar, Contacts, Weather, Calculator, Converter, Clock, Monitor, Mines, and
 [Arara](https://github.com/apexsur/arara), the terminal. Other Linux apps run beside them, and Android apps through
 Waydroid. Flick uses an Invidious or Piped API, or YouTube directly with `yt-dlp` installed; then searches and
 playback go to YouTube.
@@ -54,7 +56,7 @@ Everything fits larger screens, both ways round, and a tablet's dock keeps the a
 ![Desktop mode: windows over a dark wallpaper, and a light one with everything in one bar and the quick settings open](docs/pictures/desktop.webp)
 
 **Desktop mode** (Settings > Desktop and tablet) makes a laptop, or a tablet with a keyboard, a computer: windows
-that snap side by side, a dock, a start menu, all apps with a search, and notifications and quick settings at the top.
+that snap side by side, several desktops, a dock, a start menu, all apps with a search, and notifications and quick settings at the top.
 It works with a mouse, a touchpad, a finger or the [keyboard](docs/guide.md#desktop-mode). GTK, Qt and other Wayland
 apps get matching frames and colours.
 
@@ -63,9 +65,9 @@ apps get matching frames and colours.
 - **Getting around:** swipes, three buttons, or a real home button. See the [guide](docs/guide.md).
 - **Lock screen:** PIN, password or fingerprint, and a sheet of glass that lifts with your finger.
 - **Several users**, each with their own login, home screen and settings.
-- **Screenshots** you can crop and draw on, widgets, folders, and a volume for each app.
-- **Made for small, slow devices:** it drives the display itself, moves layers with the display hardware where it
-  can, blurs only where memory allows, and leaves out what isn't installed.
+- **Screenshots** you can crop and draw on, widgets, folders, a search that calculates, and a volume for each app.
+- **Made for small, slow devices:** it drives the display itself, moves layers with the display hardware or the
+  graphics chip where it can, blurs only where memory allows, and leaves out what isn't installed.
 
 ## Install
 
@@ -99,7 +101,8 @@ Preview without a phone, on Linux or a Mac:
     target/release/pshell --size 1080x2400 --picture home.png
     target/release/pshell --size 1280x800 --app-picture settings settings.png
 
-Cross-compile one static file, or a Debian package:
+Cross-compile one static file, which runs anywhere but can't use the graphics chip, or a Debian package. On 64-bit
+Linux, for its own processor, the same commands make one that can:
 
     rustup target add aarch64-unknown-linux-musl
     packaging/build.sh arm64          # also armhf and amd64

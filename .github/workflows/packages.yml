@@ -35,18 +35,21 @@ jobs:
       - run: tools/licences.py --check
       - run: shellcheck packaging/*.sh session/pshell-session vm/start vm/ssh vm/build.sh vm/sync
 
-  # One static file per processor, for the packages that don't build their own.
+  # For the packages that don't build their own. On an old Debian, so that newer systems can run them too. The one for
+  # 32-bit ARM is a static file, which can't load Mesa and so never draws on the graphics chip.
   program:
-    runs-on: ubuntu-latest
     strategy:
       matrix:
-        arch: [amd64, arm64, armhf]
+        include:
+          - { runner: ubuntu-latest, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+          - { runner: ubuntu-latest, arch: armhf }
+    runs-on: ${{ matrix.runner }}
+    container: rust:1-bookworm
     steps:
       - uses: actions/checkout@v7
       - run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
+          if [ ${{ matrix.arch }} = armhf ]; then rustup target add armv7-unknown-linux-musleabihf; fi
           cp "$(packaging/build.sh ${{ matrix.arch }})" pshell-${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         with: { name: 'program-${{ matrix.arch }}', path: 'pshell-*' }

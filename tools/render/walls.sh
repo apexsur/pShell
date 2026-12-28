@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 swiftc -O main.swift -o "$tmp/trace"
-all="plumage:1 andes:2 andes-day:3 southern-cross:4 lenses:5 mosaic:6 dunes:7 terraces:8 sol:9"
+all="plumage:1 andes:2 andes-day:3 southern-cross:4 lenses:5 mosaic:6 dunes:7 terraces:8 sol:9 tide:10 leaves:11 dahlia:12 arcs:13 moonrise:14"
 for i in $all; do
     name=${i%:*}
     [ $# = 0 ] || [[ " $* " == *" $name "* ]] || continue

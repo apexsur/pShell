@@ -26,6 +26,7 @@ The keys a device has always work, whichever is chosen.
 | Pull down from the top | Quick settings and notifications |
 | Swipe in from a side, or Esc | Back |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
+| Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
 | Hold an icon on home, then move | Move it; drop it on another for a folder |
 | Press the power button | Screen off |
 | Hold the power button | Screenshot, lock, sleep, switch user, restart, power off |
@@ -44,6 +45,11 @@ screens. Every app gets a window, the shell's own too.
 - **Bars:** one at the top and one at the bottom, or everything at the bottom. The dock can hide behind windows.
 - **Windows:** drag one to a side or a corner to snap it, or to the top to make it as large as the screen. Rest on the
   large button in its title bar to choose from more layouts. Two windows side by side share the edge between them.
+- **Desktops:** there are four, each with its own windows. The dots in the middle of the bar at the top show them and
+  change between them, and so does **All windows**. The menu of a title bar sends a window to another one. **Settings >
+  Desktop and tablet** has their number.
+- **Cards** on the desktop show the time, the weather, tasks, the agenda or music. Click the desktop with the right
+  button to choose.
 - **Notifications** are at the left end of the bar, **quick settings** at the right.
 - A finger that rests is the right button.
 
@@ -51,6 +57,7 @@ screens. Every app gets a window, the shell's own too.
 | --- | --- |
 | Logo | Start menu; type to search |
 | Logo + arrow | Snap left or right, make larger, make smaller |
+| Logo + Ctrl + left or right | The desktop beside this one; with Shift the window comes along |
 | Alt + Tab, Logo + Tab | Choose a window |
 | Logo + 1 to 9 | The apps in the dock |
 | Logo + D | Show the desktop, and the windows again |
@@ -62,21 +69,52 @@ screens. Every app gets a window, the shell's own too.
 On a tablet without desktop mode, the dock shows the last three apps you used behind a thin line. The same page turns
 that off.
 
+## Apps
+
+Apps that are installed or removed appear and disappear by themselves, within a few seconds. Hold one in the app drawer to
+hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and shows hidden apps again.
+Removing a package asks for your password, and needs `sudo`.
+
+## Bluetooth
+
+**Settings > Bluetooth** lists your devices and those around you. Set a new one to pairing mode, then tap it. If a code
+appears, compare it or type it on the other device. The list needs BlueZ.
+
 ## Other apps' looks
 
 With **Settings > Wallpaper and colour > Colour other apps too** on, GTK 3, GTK 4, libadwaita, Qt and KDE apps take the
 shell's colours. In the Harpia style they also take its shapes. Your own theme files are kept and come back when you
 turn it off. Qt Widgets apps need `qt6ct`.
 
+**Corner roundness**, on the same page, goes from square to rounder than usual. Cards inside the shell's own apps keep
+their shape.
+
+## What apps ask the system
+
+Flatpak apps and some others don't open files themselves: they ask through `xdg-desktop-portal`. pShell tells them
+whether it is dark or light and its accent colour, also when **Colour other apps too** is off. Choosing files and
+most other questions need `xdg-desktop-portal-gtk`. They open on top of the app you use, and closing them shows it again.
+
+Debian and Fedora install that package along with pShell. Elsewhere, do it yourself, then log in again:
+
+| System | Do this |
+| --- | --- |
+| Arch | `sudo pacman -S xdg-desktop-portal-gtk` |
+| Alpine, postmarketOS | `sudo apk add xdg-desktop-portal-gtk` |
+| NixOS | set `xdg.portal.enable = true;` and `xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];` |
+
+Sharing the screen and taking screenshots through the portal don't work: pShell has no way yet to give apps its picture.
+Its own screenshots do.
+
 ## Home widgets
 
-Hold the wallpaper, choose **Widgets**, then select **Clock** or **Calendar Agenda**. Hold a
+Hold the wallpaper, choose **Widgets**, then select one: clock, agenda, weather, tasks, battery or music. Hold a
 widget to move, resize or remove it. Drag it by its body to move it, or choose **Resize** and
 drag or tap the new bottom-right cell. Hold a moving widget by a side of the screen to change
 pages. A highlighted rectangle shows a valid destination. Tap outside the grid to cancel.
 
 The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
-the selected event on tap. Positions and sizes are saved per user. If rotation temporarily
+the selected event on tap. Weather asks for news now and then while it is shown. Positions and sizes are saved per user. If rotation temporarily
 leaves less room, the widgets fit the available grid and recover their saved layout when you
 rotate back.
 
@@ -90,24 +128,70 @@ Hold the wallpaper and choose **Icons**. The panel changes the icons above it as
 - **Colours:** the original ones, dark, clear or tinted. Clear icons are glass, with the wallpaper frosted behind
   them where the shell blurs. The two sliders choose a tint, from light to dark, with plain steel at the left end.
 
+More than 200 well-known apps, such as browsers, mail, office, games and chats, also get a picture in the carved, glass or
+line style. It shows what they are for, in a colour of their own. **Settings > Icons > Known apps in this style too**
+turns that off.
+
 Colours also apply to the icons of other apps. **Settings > Icons** has the same, with shape, size and an icon for
 one app.
 
-Nine wallpapers are made for these icons, each in a tall version for phones and a wide one for tablets and
-desktops. The one that fits is shown, also after turning the device.
+Fourteen wallpapers are made for these icons, each in a tall version for phones and a wide one for tablets and
+desktops. The one that fits is shown, also after turning the device. **Settings > Wallpaper and colour >
+Another one each day** lets them take turns.
+
+## Search
+
+The search in the app drawer and in desktop mode's start menu finds apps. It also calculates, `12 * 3.5`, and converts,
+`5 km in miles`. Enter goes on with the result.
+
+## Weather, Tasks, Contacts, Editor, Converter and Mines
+
+- **Weather:** the next hours and days for places you look up. The forecast comes from [Open-Meteo](https://open-meteo.com),
+  which gets the coordinates of the place. Nothing is asked before you add one.
+- **Tasks:** with a day and a star. Those for today are listed in a notification at nine in the morning.
+- **Contacts:** the same people Phone and Messages know, with an email address and a note. It reads and writes vCards
+  (`.vcf`).
+- **Editor:** for text files up to 256 KB. Files opens them in it.
+- **Converter:** length, weight, temperature, volume, area, speed, time, data, energy and pressure.
+- **Mines:** the game, in three sizes. Hold a place to put a flag.
+
+## Camera, Recorder and Monitor
+
+- **Camera:** photos go to `Camera` in your folder for pictures. Two fingers enlarge what you see, not the photo. The
+  buttons at the top open Gallery, set a timer, and change to another camera if there is one. The camera is off
+  whenever something covers it.
+- **Recorder:** goes on while you use other apps; tap the button again to stop. Recordings go to `Recordings` in your
+  folder for music. Tap one to play it.
+- **Monitor:** processor, memory, heat, and the programs behind them. Tap one of yours to end it.
 
 ## Settings worth knowing
 
+- **Wallpaper and colour > Style:** *Harpia* is always steel and *Monochrome* always grey. The others take the colour
+  you choose or the wallpaper's. Choosing a colour while Harpia is on changes the style to *Tonal*.
 - **Wallpaper and colour > Text on the wallpaper:** *Automatic* writes dark on bright pictures and white on others.
 - **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
 - **Home:** the dock as a plate, or edge to edge as on phones with a home button.
 - **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
   **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.
+- **Lock screen > Unlock with:** your phone's password (the one of your account), a PIN only for this screen, or a
+  swipe. The password is typed once before it counts, so you can't choose one that doesn't open the screen. Somebody
+  with a PIN keeps it until they choose *Use your phone's password*, which asks for the PIN first. Without
+  `unix_chkpwd` (a part of PAM), or with an account that has no password, only a PIN or a swipe can be chosen.
+- **Lock screen > Ask for the password:** every time the screen locks, or only 1, 5, 15, 30 minutes or an hour after
+  the screen went off. Until then a swipe, the home button or Enter opens it. Time asleep counts, and changing the date
+  makes no difference. It always asks after a restart, after you chose **Lock** yourself (also with Logo+L or two
+  taps), and after a wrong try. What notifications say stays hidden all that time if you turned it off.
 - **Sound:** a volume for each app (needs `pactl`).
+- **Display > Display size:** how large everything is drawn, also in open apps. It follows at once. Only steps that leave
+  room for Settings are offered, so a small screen may have fewer. **Text size** changes only the letters.
+- **Display > Resolution:** for monitors with more than one mode. A new one goes back by itself after 15 seconds unless
+  you keep it. Each display remembers its own; *Automatic* is the one it prefers.
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
+  **Show the keyboard** can keep it down while a real one is connected, or never show it. A password on
+  the lock screen always gets it, and programs other than the shell's own can have it pulled up by hand.
 - **Terminal:** install a newer Arara for yourself, and undo it.
-- `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size;
+- `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size, and **Display size** starts from there;
   `--skip-setup` or `PSHELL_SKIP_SETUP=1` skips first-start setup for the session.
   You can also skip from the Welcome screen or run setup again from **Settings > About this device**.
 
@@ -121,11 +205,16 @@ and the shell hides what's missing:
 | Wi-Fi, calls, SMS | NetworkManager, ModemManager |
 | Fingerprint unlock | fprintd |
 | Vibration and sounds | feedbackd, or `pw-play` and a sound theme |
+| Camera | For webcams, an account in the group `video`. For the cameras of phones: PipeWire with libcamera, `pw-dump`, and GStreamer's `gst-launch-1.0` with the plugin for PipeWire (on Debian `libspa-0.2-libcamera`, `pipewire-bin`, `gstreamer1.0-tools`, `gstreamer1.0-plugins-base` and `gstreamer1.0-pipewire`) |
+| Recorder | `pw-record`, `parecord` or `arecord` |
+| Drawing on the graphics chip, also for apps | Mesa: `libegl1`, `libgles2` and `libgbm1` on Debian |
 | Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
+| Weather | `curl` |
 | Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
 | A volume for each app | `pactl` |
 | Emoji in colour | Noto Color Emoji |
 | Several users and a login screen | greetd |
 | Firefox with its address bar at the bottom | `firefox-esr-mobile-config` or `mobile-config-firefox` |
 | Android apps | Waydroid, a kernel with binder, and PipeWire or PulseAudio |
+| Choosing files in Flatpak and some other apps | `xdg-desktop-portal-gtk` |
 | Theming Qt Widgets apps | `qt6ct` |

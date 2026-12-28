@@ -2,12 +2,13 @@
 //! The shell in a window of another Wayland compositor, to try it out beside the desktop there is. It stands in
 //! for the real screen (`kms.rs`) and the real input devices (`touch.rs`), and leaves both alone.
 
+use crate::display::{self, Listed};
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, Launcher, Put, Snap, Touch};
-use crate::screen::gl::Gl;
+use crate::screen::gpu::{self, Gpu, Live, Shared};
 use crate::screen::touch::Event;
 use crate::screen::turn::{Spin, Turn};
-use crate::screen::wl::dma::{Job, Offer};
+use serde_json::Value;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, RawFd};
@@ -17,7 +18,7 @@ use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
     wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 const LEFT: u32 = 0x110;
@@ -143,15 +144,16 @@ impl Drop for Picture {
 }
 
 pub struct Screen {
-    /// Goes first, before the window that it draws on. None: the processor does it.
-    gl: Option<Gl>,
-    /// What the chip has to draw into the app layer, and since when only the chip has that.
-    jobs: Vec<Job>,
-    ahead: Option<Instant>,
+    /// None: the processor puts the layers together.
+    chip: Option<Shared>,
     pub w: i32,
     pub h: i32,
     pub mm: Option<(u32, u32)>,
     pub turn: Turn,
+    /// A window has no modes to choose from.
+    pub name: String,
+    pub modes: Vec<Listed>,
+    pub refused: Option<display::Mode>,
     conn: Connection,
     queue: EventQueue<State>,
     state: State,
@@ -220,7 +222,7 @@ fn whole(w: i32, h: i32) -> Turn {
 }
 
 impl Screen {
-    pub fn wait(_: Option<&mut super::plugs::Plugs>) -> Result<Screen, String> {
+    pub fn wait(_: Option<&mut super::plugs::Plugs>, _: &Value) -> Result<Screen, String> {
         let conn = Connection::connect_to_env().map_err(text)?;
         let mut queue = conn.new_event_queue::<State>();
         let qh = queue.handle();
@@ -246,23 +248,23 @@ impl Screen {
         }
         let (w, h) = state.pixels();
         eprintln!("a window of {w}x{h}, scale {}", state.scale());
-        let gl = if std::env::var_os("PSHELL_CPU").is_some() {
-            Err("PSHELL_CPU is set".into())
-        } else {
-            let display = conn.backend().display_ptr();
-            Gl::new(display.cast(), surface.id().as_ptr().cast(), (w, h))
-        };
-        let gl = gl
-            .inspect_err(|e| eprintln!("the processor puts the layers together: {e}"))
-            .ok();
+        let chip = (gpu::wanted() != Some(false)).then(|| Gpu::in_window(&conn, &surface, (w, h)));
+        let chip = chip.and_then(|g| {
+            g.inspect_err(|e| eprintln!("without the graphics chip: {e}"))
+                .ok()
+        });
+        if let Some(g) = &chip {
+            eprintln!("{} draws, and blurs: {}", g.name, g.blurs());
+        }
         Ok(Screen {
-            gl,
-            jobs: vec![],
-            ahead: None,
+            chip: chip.map(|g| std::rc::Rc::new(g.into())),
             w,
             h,
             mm: None,
             turn: whole(w, h),
+            name: "window".into(),
+            modes: vec![],
+            refused: None,
             conn,
             queue,
             state,
@@ -286,15 +288,15 @@ impl Screen {
     pub fn resized(&self) -> bool {
         self.state.pixels() != (self.w, self.h)
     }
-    pub fn look_again(&mut self) -> Result<bool, String> {
+    pub fn look_again(&mut self, _: &Value) -> Result<bool, String> {
         if !self.resized() {
             return Ok(false);
         }
         (self.w, self.h) = self.state.pixels();
         self.turn = whole(self.w, self.h);
         self.pictures.clear();
-        if let Some(g) = &mut self.gl {
-            g.resize(self.w, self.h);
+        if let Some(g) = &self.chip {
+            g.borrow_mut().resize(self.w, self.h);
         }
         Ok(true)
     }
@@ -321,44 +323,42 @@ impl Screen {
         !self.state.flips.is_empty() || !self.state.events.is_empty()
     }
 
-    pub fn take_offer(&mut self) -> Option<Offer> {
-        self.gl.as_mut().and_then(|g| g.take_offer())
+    pub fn mode(&self) -> display::Mode {
+        display::Mode {
+            w: self.w,
+            h: self.h,
+            hz: 0,
+        }
     }
-    /// More for the chip to draw into the app layer with the next frame. True if there is.
-    pub fn give(&mut self, jobs: Vec<Job>) -> bool {
-        let some = !jobs.is_empty();
-        self.jobs.extend(jobs);
-        some
+    /// The graphics chip, for buffers of apps.
+    pub fn for_apps(&self) -> Option<Shared> {
+        self.chip.clone()
+    }
+    /// Whether the chip can show the buffers of the app in front without a copy.
+    pub fn draws_apps(&self) -> bool {
+        self.chip.is_some()
+    }
+    /// What the app in front shows from now on instead of what is on its layer.
+    pub fn live(&mut self, what: Option<Live>) {
+        if let Some(g) = &self.chip {
+            g.borrow_mut().live = what;
+        }
     }
     /// Whether the chip can blur, too.
     pub fn blurs(&self) -> bool {
-        self.gl.as_ref().is_some_and(|g| g.blurs())
+        self.chip.as_ref().is_some_and(|g| g.borrow().blurs())
     }
     /// Reads what it blurred, while nothing moves: a tap may need it.
     pub fn fetch_behind(&mut self, l: &mut Launcher) {
         const REST: Duration = Duration::from_millis(300);
         let rests = |s: &Snap| s.drawn.is_some_and(|d| d.elapsed() > REST);
-        if let Some(g) = &mut self.gl
+        if let Some(g) = &self.chip
             && l.snap.as_ref().is_some_and(rests)
         {
             let begin = Instant::now();
-            g.fetch_behind(l);
+            g.borrow_mut().fetch_behind(l);
             self.prof.note("fetch behind", begin);
         }
-    }
-    /// Since when the processor's app layer is behind the chip's.
-    pub fn ahead(&self) -> Option<Instant> {
-        self.ahead
-    }
-    /// Brings it up to date, before the launcher makes something else of it.
-    pub fn fetch(&mut self, l: &mut Launcher) {
-        if self.jobs.is_empty() && self.ahead.is_none() {
-            return;
-        }
-        if let Some(g) = &mut self.gl {
-            g.fetch(&mut l.layers[Id::App as usize], &mut self.jobs);
-        }
-        self.ahead = None;
     }
 
     pub fn take_events(&mut self, out: &mut Vec<Event>) {
@@ -385,8 +385,13 @@ impl Screen {
     /// Sends the layers that aren't shown as well, while there is time. What stays unsent counts as something new to
     /// show, and would keep the shell drawing for ever.
     pub fn prepare(&mut self, l: &mut Launcher) -> Result<(), String> {
-        if let Some(g) = &mut self.gl {
-            g.prepare(l);
+        let Some(g) = &self.chip else { return Ok(()) };
+        // Of that one the chip has more than the processor.
+        let behind = l.snap.is_some();
+        for i in 0..l.layers.len() {
+            if !(behind && i == Id::Behind as usize) {
+                g.borrow_mut().upload(l, i);
+            }
         }
         Ok(())
     }
@@ -413,8 +418,8 @@ impl Screen {
         if on {
             return;
         }
-        let r = if self.gl.is_some() {
-            self.on_chip(|g, _| g.black())
+        let r = if self.chip.is_some() {
+            self.on_chip(|g| g.black())
         } else {
             self.put(|b, _| b.fill(0))
         };
@@ -424,29 +429,38 @@ impl Screen {
     }
 
     /// A frame that the graphics chip draws.
-    fn on_chip(
-        &mut self,
-        draw: impl FnOnce(&mut Gl, &mut Vec<Job>) -> Result<(), String>,
-    ) -> io::Result<()> {
-        let Some(g) = &mut self.gl else { return Ok(()) };
+    fn on_chip(&mut self, draw: impl FnOnce(&mut Gpu) -> Result<(), String>) -> io::Result<()> {
+        let Some(g) = &self.chip else { return Ok(()) };
         self.surface.set_buffer_scale(self.state.scale());
         self.surface.frame(&self.queue.handle(), ());
-        draw(g, &mut self.jobs).map_err(io::Error::other)?;
+        draw(&mut g.borrow_mut()).map_err(io::Error::other)?;
         // The driver may have read what was for us.
         (self.queue.dispatch_pending(&mut self.state)).map_err(io::Error::other)?;
         self.flush()
     }
 
     pub fn show(&mut self, l: &mut Launcher) -> io::Result<()> {
-        if self.gl.is_some() {
+        l.moves.planes = false;
+        if self.chip.is_some() {
             let begin = Instant::now();
-            if !self.jobs.is_empty() {
-                self.ahead = Some(begin);
+            let scene = l.scene();
+            let (drawn, turn) = (Instant::now(), self.turn);
+            let r = self.on_chip(|g| {
+                g.settle();
+                g.draw(l, &scene, &turn);
+                g.show()
+            });
+            let Err(e) = r else {
+                let none = Duration::ZERO;
+                self.prof
+                    .add(&scene, [drawn - begin, none, drawn.elapsed()]);
+                return Ok(());
+            };
+            eprintln!("the graphics chip failed, so the processor draws: {e}");
+            (self.chip, l.chip) = (None, false);
+            if l.snap.is_some() {
+                l.snap_here();
             }
-            self.on_chip(|g, jobs| g.show(l, jobs))?;
-            let none = Duration::ZERO;
-            self.prof.add(&l.scene(), [none, none, begin.elapsed()]);
-            return Ok(());
         }
         let all = Rect::new(0, 0, self.w, self.h);
         let begin = Instant::now();

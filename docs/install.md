@@ -85,7 +85,8 @@ Make the folder where the login screen keeps its settings, then open greetd's ow
     [terminal]
     vt = 7
 
-    # Straight into the shell at boot. It opens on its lock screen, so your PIN still protects it.
+    # Straight into the shell at boot. It opens on its lock screen, so your
+    # password or PIN still protects it, once you have set one up there.
     [initial_session]
     command = "pshell-session"
     user = "YOUR_NAME"
@@ -103,8 +104,9 @@ Save with Ctrl+O, Enter, then Ctrl+X. Switch the old login screen off and greetd
 | Mobian, Debian with Phosh | `sudo systemctl disable phosh; sudo systemctl enable greetd; sudo reboot` |
 | Others with systemd | `sudo systemctl disable display-manager; sudo systemctl enable greetd; sudo reboot` |
 
-The phone starts in pShell. A short setup asks about Wi-Fi, colours, gestures and a PIN;
-every step can be skipped.
+The phone starts in pShell. A short setup asks about Wi-Fi, colours, gestures and how to unlock;
+every step can be skipped. To unlock with your phone's password, the account needs one (`passwd` sets it) and the
+system needs `unix_chkpwd`, which comes with PAM. Without them you can use a PIN.
 
 **Just trying it?** Skip this step: log out, and pick **pShell** on your login screen
 instead.
@@ -154,17 +156,21 @@ pShell is early. Before you put it on the only phone you have:
 
 - **Tested on one tablet only**, the Motorola Xoom, and in virtual machines. No phone has run it yet,
   so calls, texts, fingerprints and vibration have only been tried against stand-ins.
-- **No camera app.**
+- **Cameras of phones are new.** They come through PipeWire and libcamera, as in GNOME's Camera, and have not been
+  tried on a phone yet. Camera takes no videos.
 - **No X11 apps.** Wayland apps work: GTK, Qt, Firefox, and Android apps through Waydroid.
-- **Apps it didn't start don't show.** Open apps from its home screen or drawer.
+- **Apps it didn't start don't show.** Open apps from its home screen or drawer. Windows for choosing files, from
+  `xdg-desktop-portal-gtk`, do.
+- **No screen sharing**, and no screenshots by other apps.
 - **No picture messages** (MMS), and no mobile data settings.
-- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has no virtual desktops, one
-  screen at a time, and no picture under the pointer while something is dragged from one app to another. Apps that
+- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one screen at a
+  time, and no picture under the pointer while something is dragged from one app to another. Apps that
   don't know fractional scaling are drawn larger and made smaller, which is a little softer.
 - **English only**, and real keyboards use the American layout. The touch keyboard has QWERTY, QWERTZ
   and AZERTY.
-- **It draws with the processor, not the graphics chip.** That keeps it working anywhere, but blur and
-  animations cost more on slow phones.
+- **Drawing on the graphics chip is new**, and has only been tried on an iPhone 5 and in virtual machines. If the screen stays black or
+  looks wrong, add `PSHELL_GPU=0` to `/etc/environment`. Blur and text are still drawn by the
+  processor, and so are other apps' windows behind the front one in desktop mode, or when they don't use the chip. The 32-bit ARM package never uses the chip.
 - **No 32-bit ARM packages** for Alpine, postmarketOS, Arch or Fedora, only for Debian. Build it
   yourself on those.
 

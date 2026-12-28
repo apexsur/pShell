@@ -27,6 +27,8 @@ pub(crate) struct Moves {
     pub(super) push: (f32, f32),
     /// The display can enlarge the home screen by itself.
     pub(crate) zooms: bool,
+    /// The display puts the layers together itself. It can't enlarge a small one to the whole screen.
+    pub(crate) planes: bool,
 }
 
 /// What the small layer shows.
@@ -54,6 +56,7 @@ impl Default for Moves {
             what: Peek::Level,
             push: (0.0, 0.0),
             zooms: true,
+            planes: false,
         }
     }
 }

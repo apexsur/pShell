@@ -72,6 +72,96 @@ Part part(int i, float2 q) {
     if (i == 0) n = {rb(q, float2(0, .20), float2(.50, .42), .17), B, .52, false};
     if (i == 1) n = {rb(q, float2(0, -.07), float2(.70, .50), .22), A, .80, false};
     if (i == 2) n = {tri(q, float2(-.13, .12), float2(-.13, -.26), float2(.21, -.07)) - .065, D, .95, true};
+#elif ICON == 15 // camera
+    float r = length(q - float2(0, -.07));
+    if (i == 0) n = {smn(rb(q, float2(0, -.06), float2(.72, .48), .20), rb(q, float2(0, .38), float2(.28, .17), .11), .08), A, .78, false};
+    if (i == 1) n = {r - .30, B, .90, false};
+    if (i == 2) n = {r - .13, D, .92, true};
+    if (i == 3) n = {length(q - float2(.50, .22)) - .062, B, 1., true};
+#elif ICON == 16 // recorder
+    float2 u = q - float2(0, .06);
+    if (i == 0) { float a = max(abs(length(u) - .44) - .050, u.y); a = min(a, min(seg(u, float2(-.44, 0), float2(-.44, .06)), seg(u, float2(.44, 0), float2(.44, .06))) - .050);
+        n = {min(a, min(seg(q, float2(0, -.42), float2(0, -.62)), seg(q, float2(-.23, -.64), float2(.23, -.64))) - .050), B, .92, true}; }
+    if (i == 1) n = {seg(q, float2(0, .07), float2(0, .47)) - .235, A, .86, false};
+    if (i > 1 && i < 5) n = {seg(q, float2(-.075, .44 - .13 * (i - 2)), float2(.075, .44 - .13 * (i - 2))) - .028, D, .90, true};
+#elif ICON == 17 // monitor
+    if (i == 0) n = {rb(q, float2(0, .02), float2(.74, .58), .20), A, .74, false};
+    if (i == 1) n = {min(min(seg(q, float2(-.50, -.04), float2(-.27, -.04)), seg(q, float2(-.27, -.04), float2(-.11, .32))), min(seg(q, float2(-.11, .32), float2(.11, -.29)), min(seg(q, float2(.11, -.29), float2(.25, .02)), seg(q, float2(.25, .02), float2(.50, .02))))) - .050, B, .96, true};
+#elif ICON == 18 // weather
+    if (i == 0) n = {length(q - float2(.27, .27)) - .32, P, .96, false};
+    if (i == 1) n = {cloud(q - float2(-.06, -.14)), A, .80, false};
+#elif ICON == 19 // contacts
+    if (i < 3) n = {seg(q, float2(.60, .36 - .36 * i), float2(.68, .36 - .36 * i)) - .055, i == 0 ? P : B, .92, true};
+    if (i == 3) n = {rb(q, float2(-.06, 0), float2(.58, .70), .20), A, .76, false};
+    if (i == 4) n = {person(q - float2(-.06, .02)), D, .92, true};
+#elif ICON == 20 // tasks
+    if (i == 0) n = {length(q) - .70, A, .76, false};
+    if (i == 1) n = {tick(q, 1.) - .078, B, .98, true};
+#elif ICON == 21 // editor
+    if (i == 0) n = {letter(q) - (LOOK == 2 ? .050 : .086), A, .92, LOOK == 2};
+    if (i == 1) n = {seg(q, float2(.52, -.50), float2(.52, .54)) - .052, B, .98, true};
+#elif ICON == 22 // converter
+    if (i == 0) n = {arrow(q, float2(-.50, .28), float2(.50, .28), .26) - (LOOK == 2 ? .050 : .086), A, .92, LOOK == 2};
+    if (i == 1) n = {arrow(q, float2(.50, -.28), float2(-.50, -.28), .26) - (LOOK == 2 ? .050 : .086), B, .92, LOOK == 2};
+#elif ICON == 23 // mines
+    if (i == 0) n = {burst(q, .42, .055), A, .80, false};
+    if (i == 1) n = {length(q) - .15, B, .96, true};
+#elif ICON == 24 // browser
+    if (i == 0) n = {length(q) - .70, A, .76, false};
+    if (i == 1) n = {globe(q, LOOK == 2 ? .64 : .60) - .030, B, .92, true};
+#elif ICON == 25 // mail
+    if (i == 0) n = {rb(q, float2(0), float2(.72, .52), .20), A, .78, false};
+    if (i == 1) n = {smn(seg(q, float2(-.48, .24), float2(0, -.10)), seg(q, float2(.48, .24), float2(0, -.10)), .06) - .046, B, .96, true};
+#elif ICON == 26 // video
+    float2 t = ro(q - float2(-.66, .28), -9.);
+    if (i == 0) n = {rb(q, float2(0, -.20), float2(.70, .43), .16), A, .78, false};
+    if (i == 1) n = {rb(t, float2(.66, .12), float2(.68, .12), .07), B, .80, false};
+    if (i == 2) n = {tri(q, float2(-.12, -.03), float2(-.12, -.37), float2(.18, -.20)) - .050, D, .95, true};
+    if (i > 2 && i < 6) n = {seg(t, float2(.24 + .40 * (i - 3), .06), float2(.30 + .40 * (i - 3), .18)) - .032, D, .9, true};
+#elif ICON == 27 || ICON == 28 // writer, sheet
+    if (i == 0) n = {page(q), A, .76, false};
+#if ICON == 27
+    if (i == 1) n = {seg(q, float2(-.28, .36), float2(-.02, .36)) - .060, B, .96, true};
+    if (i > 1 && i < 5) n = {seg(q, float2(-.28, .08 - .21 * (i - 2)), float2(i == 4 ? .04 : .28, .08 - .21 * (i - 2))) - .036, D, .88, true};
+#else
+    if (i == 1) n = {seg(q, float2(-.28, .32), float2(.06, .32)) - .070, B, .96, true};
+    if (i > 1 && i < 8) n = {rb(q, float2(((i - 2) % 2) ? .17 : -.17, .04 - .23 * ((i - 2) / 2)), float2(.125, .070), .035), i == 7 ? B : D, .88, true};
+#endif
+#elif ICON == 29 // slides
+    if (i == 0) n = {min(seg(q, float2(-.12, -.40), float2(-.26, -.66)), seg(q, float2(.12, -.40), float2(.26, -.66))) - .040, A, .92, true};
+    if (i == 1) n = {rb(q, float2(0, .12), float2(.72, .48), .16), A, .76, false};
+    if (i > 1 && i < 5) { float h = i == 2 ? .08 : i == 3 ? .22 : .38; n = {seg(q, float2(-.96 + .32 * i, -.14), float2(-.96 + .32 * i, -.14 + h)) - .072, i == 4 ? P : B, .94, true}; }
+#elif ICON == 30 // store
+    { float2 u = q - float2(0, .34), w = q - float2(0, -.04);
+    if (i == 0) n = {max(abs(length(u) - .26) - .042, -u.y - .04), B, .92, true};
+    if (i == 1) n = {rb(q, float2(0, -.16), float2(.60, .50), .20), A, .80, false};
+    if (i == 2) n = {max(abs(length(w) - .25) - .040, w.y + .03), D, .92, true}; }
+#elif ICON == 31 // games
+    if (i == 0) n = {gamepad(q), A, .80, false};
+    if (i == 1) n = {plus_(q - float2(-.32, .08), .12) - .042, D, .92, true};
+    if (i == 2) n = {length(q - float2(.25, .01)) - .068, B, .98, true};
+    if (i == 3) n = {length(q - float2(.42, .16)) - .068, P, .98, true};
+#elif ICON == 32 // paint
+    if (i == 0) n = {palette(q), A, .78, false};
+    if (i > 0 && i < 5) { float a = rad(200. - 48. * (i - 1)); n = {length(q - float2(-.02, .02) - .40 * float2(cos(a), sin(a))) - .092, i == 2 ? B : i == 3 ? P : D, .94, true}; }
+#elif ICON == 33 // code
+    float2 t = float2(abs(q.x), q.y);
+    if (i == 0) n = {min(seg(t, float2(.36, .32), float2(.64, 0)), seg(t, float2(.64, 0), float2(.36, -.32))) - (LOOK == 2 ? .050 : .080), A, .92, LOOK == 2};
+    if (i == 1) n = {seg(q, float2(-.13, -.42), float2(.13, .42)) - (LOOK == 2 ? .050 : .072), B, .95, LOOK == 2};
+#elif ICON == 34 // books
+    if (i == 0) n = {leaf(q, -1.), A, .72, false};
+    if (i == 1) n = {leaf(q, 1.), A, .86, false};
+    if (i == 2) n = {max(rb(q, float2(.44, .20), float2(.075, .34), .02), -(q.y + .02 - abs(q.x - .44) * .8)), P, .96, true};
+#elif ICON == 35 // key
+    float2 t = ro(q - float2(-.20, .20), -45.);
+    if (i == 0) { float k = smx(length(t) - .37, .14 - length(t), .02); k = min(k, max(min(rb(t, float2(.62, 0), float2(.40, .085), .05), min(rb(t, float2(.90, -.13), float2(.065, .17), .035), rb(t, float2(.68, -.11), float2(.065, .14), .035))), .30 - length(t))); n = {k, A, .88, false}; }
+#elif ICON == 36 // maps
+    if (i == 0) n = {rb(q, float2(0, -.24), float2(.70, .40), .14), B, .62, false};
+    if (i == 1) n = {pin(q - float2(0, .08)), A, .86, false};
+    if (i == 2) n = {length(q - float2(0, .32)) - .130, D, .92, true};
+#elif ICON == 37 // download
+    if (i == 0) n = {arrow(q, float2(0, .58), float2(0, -.14), .30) - (LOOK == 2 ? .050 : .086), A, .92, LOOK == 2};
+    if (i == 1) n = {min(seg(q, float2(-.56, -.56), float2(.56, -.56)), min(seg(q, float2(-.56, -.56), float2(-.56, -.30)), seg(q, float2(.56, -.56), float2(.56, -.30)))) - (LOOK == 2 ? .050 : .076), B, .90, LOOK == 2};
 #elif ICON == 14 // settings
     float r = length(q), k = rad(45.), a = atan2(q.y, q.x) + k * .5 + 6.2831853; a = fmod(a, k) - k * .5; float2 t = r * float2(cos(a), sin(a));
     if (i == 0) { float g = smn(r - .555, max(abs(t.y) - (.125 - .20 * (t.x - .62)), abs(t.x - .60) - .125) - .012, .10); n = {smx(g, .245 - r, .03), A, .84, false}; }

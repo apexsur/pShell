@@ -43,6 +43,17 @@ pub fn kind(name: &str) -> Kind {
     }
 }
 
+/// Whether the text editor opens this. A web page or a book belongs to other programs.
+pub fn is_text(name: &str) -> bool {
+    const ENDS: [&str; 34] = [
+        "txt", "md", "markdown", "log", "ini", "conf", "cfg", "toml", "yaml", "yml", "json", "csv",
+        "tsv", "srt", "tex", "sh", "bash", "zsh", "fish", "py", "rs", "c", "h", "cpp", "hpp", "js",
+        "ts", "css", "lua", "go", "java", "patch", "diff", "service",
+    ];
+    let end = name.rsplit_once('.').map(|e| e.1.to_lowercase());
+    end.is_some_and(|e| ENDS.contains(&e.as_str()))
+}
+
 /// Everything in a folder, folders first. With words: what matches them, in the folders inside too.
 pub fn listing(folder: &Path, order: Order, hidden: bool, words: &str) -> io::Result<Vec<Entry>> {
     let words: Vec<String> = words

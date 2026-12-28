@@ -60,7 +60,7 @@ impl Spot {
 }
 
 impl State {
-    fn win(&self, id: u32) -> Option<ObjectId> {
+    pub(super) fn win(&self, id: u32) -> Option<ObjectId> {
         let mut all = self.surfs.iter();
         all.find(|(_, s)| s.is_window() && s.spot.id == id)
             .map(|(o, _)| o.clone())
@@ -85,7 +85,7 @@ impl State {
         at.clone()
     }
     /// The window that this one was opened from.
-    fn above(&self, id: &ObjectId) -> Option<&ObjectId> {
+    pub(super) fn above(&self, id: &ObjectId) -> Option<&ObjectId> {
         match self.surfs.get(id).map(|s| &s.role) {
             Some(Role::Window { parent, .. }) => parent.as_ref(),
             _ => None,
@@ -153,7 +153,6 @@ impl State {
         }
         let changed = on != self.desktop;
         (self.desktop, self.bar) = (on, bar);
-        self.chip_for(on);
         self.rescale();
         self.pointer_away();
         self.fingers_away();

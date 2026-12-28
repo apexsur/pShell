@@ -7,6 +7,7 @@ inline float noise(float2 p) {
     float2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6. - 15.) + 10.);
     return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + 1.), f.x), f.y);
 }
+inline float step_(float x) { return smoothstep(0., .5, x); }
 inline float3 rgb(int c) { float3 v = float3(c >> 16 & 255, c >> 8 & 255, c & 255) / 255.; return pow(v, 2.2); }
 
 #if SCENE == 1 // plumes
@@ -135,6 +136,129 @@ float solid(float3 p, thread int& m) {
     return d;
 }
 Mat mat(int m, float3 p) { Mat M; M.em = 0; M.metal = 0; M.rough = .5; M.f0 = .04; M.alb = rgb(0xdfe5eb); if (m == 50) { M.alb = rgb(0xffa01c); M.rough = .28; } return M; }
+#elif SCENE == 10 // marea
+float solid(float3 p, thread int& m) {
+    float2 q = p.xy; float d = p.z + .10; m = 100;
+    PUT(length(q - float2(-.16, .56)) - .27, -.05, .05, .03, 50)
+    for (int i = 0; i < 9; i++) {
+        float a = .115 - .006 * i, h = .50 - .255 * i + a * sin(q.x * (2.1 + .13 * i) + 1.9 * i) + .035 * sin(q.x * 5.3 + 2.7 * i);
+        PUT((q.y - h) * .86, .02 + .068 * i, .060, .016, i)
+    }
+    return d * .92;
+}
+Mat mat(int m, float3 p) {
+    Mat M; M.em = 0; M.metal = 0; M.rough = .42; M.f0 = .045; float t = float(m) / 8.;
+    float3 a = rgb(0xffc48a), b = rgb(0xf0705a), c = rgb(0x8a3f7d), e = rgb(0x1d2350);
+    M.alb = t < .3 ? mix(a, b, t / .3) : t < .62 ? mix(b, c, (t - .3) / .32) : mix(c, e, (t - .62) / .38);
+    if (m == 100) M.alb = mix(rgb(0xffdcae), rgb(0xf2a7a0), smoothstep(.3, 1.6, p.y));
+    if (m == 50) M.alb = rgb(0xfff0cf);
+    return M;
+}
+#elif SCENE == 11 // hojas
+// Where each leaf begins, and the cosine and sine of where it points: a sunflower's spiral, from outside in.
+constant float4 LEAVES[46] = {
+    {2.0230, 0.8003, -0.9397, -0.3420}, {-1.9674, 0.8858, 0.9988, 0.0498}, {0.8900, -2.0747, 0.1527, 0.9883}, {0.6261, 2.1585, 0.0378, -0.9993},
+    {-1.7824, -1.1185, 0.7925, 0.6098}, {1.9856, -0.4785, -0.7400, 0.6726}, {-1.1524, 1.7889, 0.9211, -0.3894}, {-0.2590, -2.1382, 0.3501, 0.9367},
+    {1.5006, 1.3686, -0.9046, -0.4262}, {-1.9314, 0.0917, 0.8645, 0.5027}, {1.3487, -1.4660, -0.2795, 0.9602}, {-0.0820, 2.0426, 0.1419, -0.9899},
+    {-1.1919, -1.5440, 0.3218, 0.9468}, {1.8116, 0.2592, -0.8953, 0.4454}, {-1.4743, 1.1221, 0.9817, -0.1906}, {0.3835, -1.8803, -0.2496, 0.9683},
+    {0.8718, 1.6412, -0.8350, -0.5503}, {-1.6353, -0.5605, 0.6292, 0.7773}, {1.5275, -0.7742, -0.7309, 0.6825}, {-0.6336, 1.6625, 0.2254, -0.9743},
+    {-0.5558, -1.6600, -0.1850, 0.9827}, {1.4141, 0.8001, -0.9977, 0.0678}, {-1.5094, 0.4396, 0.9978, -0.0669}, {0.8223, -1.4030, -0.7548, 0.6559},
+    {0.2600, 1.6030, -0.6841, -0.7294}, {-1.1613, -0.9686, 0.4197, 0.9076}, {1.4240, -0.1354, -0.9884, 0.1517}, {-0.9418, 1.1172, 0.3384, -0.9410},
+    {-0.0000, -1.4760, -0.5592, 0.8290}, {0.8922, 1.0584, -0.9069, -0.4213}, {-1.2775, -0.1215, 0.9998, 0.0192}, {0.9861, -0.8224, -0.9857, 0.1687},
+    {-0.2088, 1.2868, -0.3927, -0.9197}, {-0.6232, -1.0634, 0.2781, 0.9606}, {1.0781, 0.3140, -0.8962, -0.4436}, {-0.9496, 0.5373, 0.5157, -0.8568},
+    {0.3499, -1.0449, -0.7725, 0.6350}, {0.3724, 0.9772, -0.5269, -0.8499}, {-0.8342, -0.4228, 0.9929, 0.1185}, {0.8246, -0.2826, -0.9611, -0.2763},
+    {-0.4024, 0.7577, 0.0610, -0.9981}, {-0.1602, -0.7857, 0.1861, 0.9825}, {0.5486, 0.4175, -0.5130, -0.8584}, {-0.5856, 0.0838, 0.7497, -0.6618},
+    {0.3209, -0.4156, -0.8754, 0.4835}, {0.0169, 0.4199, 0.0582, -0.9983},
+};
+float solid(float3 p, thread int& m) {
+    float d = p.z + .34; m = 100;
+    for (int i = 0; i < 46; i++) {
+        float4 at = LEAVES[i]; float2 o = p.xy - at.xy, t = float2(at.z * o.x + at.w * o.y, -at.w * o.x + at.z * o.y); float l = 1.12 - .010 * i, x = clamp(t.x / l, 0., 1.);
+        if ((length(t - float2(l * .5, 0)) - l * .62) * .5 > d) continue;
+        float w = l * .30 * pow(max(sin(3.14159 * pow(x, .78)), 0.), .85), s = max((abs(t.y) - w) * .72, max(-t.x, t.x - l));
+        // A rib in the middle, veins to both sides, and the whole leaf is bent.
+        float v = abs(fract((t.x - abs(t.y) * .75) * 8.5) - .5) / 8.5;
+        float z = -.28 + .015 * i + .15 * x * (1. - x) + .16 * abs(t.y) - .016 * exp(-abs(t.y) * 70.) - .007 * exp(-v * 150.) * smoothstep(.0, .03, w - abs(t.y));
+        float e = extr(s, p.z - z, .012, .009) * .80; if (e < d) { d = e; m = i; }
+    }
+    return d * .9;
+}
+Mat mat(int m, float3 p) {
+    Mat M; M.em = 0; M.metal = 0; M.rough = .38; M.f0 = .05; float t = float(m) / 45.;
+    M.alb = mix(rgb(0x0b3b33), rgb(0x3f9a5c), t * .60 + .40 * hash(float2(m, 3))); if (m == 100) M.alb = rgb(0x07201e);
+    if (m == 40) M.alb = rgb(0xf0a62c); if (m == 33 || m == 24) M.alb = rgb(0x86c06a);
+    return M;
+}
+#elif SCENE == 12 // dalia
+float solid(float3 p, thread int& m) {
+    float2 q = p.xy - float2(0, .10); float d = p.z + .42, l = length(q), at = atan2(q.y, q.x) * 57.29578; m = 100;
+    for (int j = 0; j < 11; j++) {
+        int n = 21 - j; float step = 360. / n, turn = step * .5 * (j % 2) + 3. * j, out = 1.78 * pow(.80, float(j)), len = out * .52;
+        if (max(l - out, out - 2.1 * len - l) * .5 > d) continue;
+        float k = round((at - turn) / step);
+        for (int i = -1; i < 2; i++) {
+            float2 t = ro(q, (k + i) * step + turn); float x = (t.x - out + len) / len, w = out * 3.14159 / n * 1.12;
+            float s = (length(float2((t.x - out + len) / len, t.y / w)) - 1.) * w * .62;
+            // Each is a spoon: its tip and its sides come up.
+            float z = -.36 + .052 * j + .16 * out * x * x * step_(x) + .55 * t.y * t.y / w - .010 * exp(-abs(t.y) / w * 14.);
+            float e = extr(s, p.z - z, .010, .008) * .62; if (e < d) { d = e; m = j; }
+        }
+    }
+    float b = length(p - float3(0, .10, .10)) - .125; if (b < d) { d = b; m = 50; }
+    return d * .9;
+}
+Mat mat(int m, float3 p) {
+    Mat M; M.em = 0; M.metal = 0; M.rough = .46; M.f0 = .04; float t = float(m) / 10.;
+    float3 a = rgb(0x5a1846), b = rgb(0xe0446a), c = rgb(0xffb48a); M.alb = t < .55 ? mix(a, b, t / .55) : mix(b, c, (t - .55) / .45);
+    if (m == 100) M.alb = rgb(0x2a0f28); if (m == 50) M.alb = rgb(0xffb52e);
+    return M;
+}
+#elif SCENE == 13 // arcos
+constant int PAINT[6] = {0xf2ebdf, 0x23406b, 0xe2603a, 0xf0ad35, 0x2f8f83, 0xefc7b5};
+float solid(float3 p, thread int& m) {
+    float d = p.z + .16; m = 100; float2 q = p.xy / .40 + .5, g = floor(q);
+    for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) {
+        float2 c = g + float2(x, y), f = (q - c) * .40; float h = hash(c + 11.), k = hash(c + 29.); int base = int(h * 5.99), next = (base + 1 + int(k * 4.99)) % 6, last = (next + 1 + int(hash(c + 7.) * 3.99)) % 6;
+        if (last == base) last = (last + 1) % 6;
+        float2 u = abs(f - .20) - .194; float sq = max(u.x, u.y); float e = extr(sq, p.z + .08, .075, .010); if (e < d) { d = e; m = base; }
+        float turn = hash(c + 53.); float2 o = float2(turn < .5 ? 0. : .40, fract(turn * 2.) < .5 ? 0. : .40); float r = length(f - o);
+        if (k < .82) {
+            e = extr(max(r - .372, sq + .004), p.z + .01, .050, .010); if (e < d) { d = e; m = next; }
+            e = extr(max(r - .245, sq + .004), p.z - .06, .050, .010); if (e < d) { d = e; m = last; }
+            e = extr(max(r - .118, sq + .004), p.z - .13, .050, .010); if (e < d) { d = e; m = base; }
+        } else { e = length(float3(f - .20, p.z + .01)) - .125; if (e < d) { d = e; m = next; } }
+    }
+    return d * .9;
+}
+Mat mat(int m, float3 p) { Mat M; M.em = 0; M.metal = 0; M.rough = .42; M.f0 = .045; M.alb = m == 100 ? rgb(0x15181d) : rgb(PAINT[m]); return M; }
+#elif SCENE == 14 // luna
+float solid(float3 p, thread int& m) {
+    float2 q = p.xy; float d = p.z + .30; m = 100;
+    float3 c = float3(.10, .46, -.10), r = p - c; float b = length(r) - .46;
+    if (b < .2) for (int i = 0; i < 16; i++) {
+        float a = 2.39996 * i, z = 1. - (i + .5) / 17., k = .05 + .13 * hash(float2(i, 2.)); float3 n = float3(sqrt(1. - z * z) * float2(cos(a), sin(a)), z) * (.46 + k * .62);
+        b = smx(b, k - length(r - n), .022);
+    }
+    if (b < d) { d = b; m = 50; }
+    for (int i = 0; i < 6; i++) {
+        // A bank of cloud: a wavy edge with round heads on it, large and small.
+        float y = .02 - .30 * i + .09 * sin(q.x * (1.5 + .2 * i) + 2.1 * i), s = (q.y - y + .06) * .9;
+        for (int k = 0; k < 2; k++) {
+            float w = k ? .23 : .47, x = q.x + .37 * i + .13 * k, g = round(x / w);
+            for (int j = -1; j < 2; j++) { float h = hash(float2(g + j, i * 2 + k + 3.)); s = smn(s, length(float2(x - (g + j + .5 * (h - .5)) * w, q.y - y + .06 - .06 * h)) - w * (.30 + .34 * h), .035); }
+        }
+        PUT(s, .06 + .085 * i, .060, .040, i)
+    }
+    float2 v = floor(q * 6.), f = q * 6. - v, o = float2(hash(v), hash(v + 17.)) * .7 + .15; float2 at = (v + o) / 6.;
+    if (hash(v + 5.) > .50 && length(at - c.xy) > .60) { float e = length(p - float3(at, -.29)) - .004 - .012 * hash(v + 9.) ; if (e < d) { d = e; m = 51; } }
+    return d * .8;
+}
+Mat mat(int m, float3 p) {
+    Mat M; M.em = 0; M.metal = 0; M.rough = .5; M.f0 = .04; float t = float(m) / 5.;
+    M.alb = mix(rgb(0x8f9fd6), rgb(0x242c5c), pow(t, .7)); if (m == 100) M.alb = mix(rgb(0x2b3570), rgb(0x10142e), smoothstep(-.2, 1.5, p.y));
+    if (m == 50) M.alb = rgb(0xffe3b0); if (m == 51) { M.alb = rgb(0xfff2d8); M.em = .5; }
+    return M;
+}
 #endif
 
 #if SCENE == 7 // a low sun

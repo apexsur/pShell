@@ -70,7 +70,7 @@ pub(super) struct Host {
 /// All of them: those that were opened stay as they were.
 pub(super) struct Hosts {
     pub(super) all: Vec<Host>,
-    send: Sender<(&'static str, Done)>,
+    pub(super) send: Sender<(&'static str, Done)>,
     done: Receiver<(&'static str, Done)>,
 }
 impl Default for Hosts {
@@ -95,6 +95,17 @@ impl Host {
     /// For tests: where an item is in the body, and where the n-th button of the title is.
     pub(super) fn place(&self, i: usize) -> Rect {
         self.places[i]
+    }
+    /// A button or chip of the page or its dialog, on the screen once the page is scrolled this far.
+    pub(super) fn tap_at(&self, m: native::Msg) -> Option<(Rect, f32)> {
+        let is = |h: &&Hit| matches!(h.what, What::Tap(t) if t == m);
+        let (h, v) = (self.hits.iter().rev().find(is)?, self.viewport);
+        if !h.body {
+            return Some((h.r, self.roll.x));
+        }
+        let to = (h.r.y - v.h / 3).clamp(0, (self.total - v.h).max(0));
+        let r = Rect::new(h.r.x + v.x, h.r.y + v.y - to, h.r.w, h.r.h);
+        Some((r, to as f32))
     }
     pub(super) fn action(&self, n: usize) -> Option<Rect> {
         let tap = |h: &&Hit| !h.body && matches!(h.what, What::Tap(_));
@@ -206,7 +217,8 @@ impl Launcher {
                         Change::Brightness(v) => y.brightness = Some(v),
                         Change::Volume(v) => y.volume = Some(v),
                         Change::Torch(v) => y.torch = Some(v),
-                        Change::Refresh => {}
+                        Change::Keep(_) => y.display.left = None,
+                        Change::Mode(_) | Change::Refresh => {}
                     }
                     self.actions.push(Action::Change(*c));
                 }
@@ -281,6 +293,18 @@ impl Launcher {
         };
         let text =
             std::fs::read_to_string(self.cfg.dir().join("apps/calendar.json")).unwrap_or_default();
+        // What is to do today, once in the morning.
+        let nine = now.date().and_hms_opt(9, 0, 0).unwrap_or(now);
+        if since < nine && nine <= now {
+            let today = Some(now.date());
+            let all = native::tasks::left(self.cfg.dir()).unwrap_or_default();
+            let all: Vec<_> = (all.iter().filter(|t| t.due == today))
+                .filter_map(|t| t.text.lines().next())
+                .collect();
+            if !all.is_empty() {
+                self.local_note("Tasks", "tasks", "To do today", &all.join(", "));
+            }
+        }
         for (e, at) in
             native::agenda::due(&native::agenda::read(&text).unwrap_or_default(), since, now)
         {
@@ -305,7 +329,11 @@ impl Launcher {
 
     /// Takes one of our apps out of memory, unless it is doing something.
     pub(super) fn host_end(&mut self, id: &str) {
-        self.hosts.all.retain(|h| h.id != id || h.busy > 0);
+        // The pages of Settings go with its list.
+        let page = if id == settings::PANEL { "@prefs" } else { id };
+        self.hosts
+            .all
+            .retain(|h| h.id != id && h.id != page || h.busy > 0);
     }
 
     fn host_unfocus(&mut self, at: usize) {
@@ -515,7 +543,10 @@ impl Launcher {
                 }
             }
         }
-        if let Some(n) = self.hosts.all[at].app.every() {
+        // Covered, an app that is only there to be looked at rests: the camera goes off then.
+        let covered = self.hosts.all[at].app.only_seen()
+            && (self.locked() || self.recents.on || self.edit.on || self.shade.open.x >= 1.0);
+        if let Some(n) = self.hosts.all[at].app.every().filter(|_| !covered) {
             if self.hosts.all[at].beat + n <= t {
                 self.hosts.all[at].beat = t;
                 self.with_app(at, |a, cx| a.beat(cx));
@@ -1057,9 +1088,12 @@ impl Launcher {
     pub(super) fn host_back(&mut self) {
         let Some(at) = self.host_at() else { return };
         if self.keys.to == Typing::Native && self.hosts.all[at].view.dialog.is_none() {
+            let shown = self.keys_shown();
             self.hosts.all[at].focus = None;
             self.hide_keys(false);
-            return self.draw_host();
+            if shown {
+                return self.draw_host();
+            }
         }
         let mut more = false;
         self.moves.leaving = true;

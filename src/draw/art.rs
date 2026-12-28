@@ -71,15 +71,38 @@ struct Look {
 const LOOKS: &[Look] = &[
     Look { id: "calculator", carved: c([0xefe9dd, 0xe6dfd1], 0x30363d, 0xf08c1e, 0xf4f6f8, 0xf4f6f8), glass: c([0x59626d, 0x262b31], 0xdfe6ee, 0xff9a1f, 0x20252b, 0xffffff), dark: [0x515a65, 0xff9a2e] },
     Look { id: "calendar", carved: c([0xeceff3, 0xdfe4e9], 0xffffff, 0xe0382a, INK, 0xffffff), glass: c([0xffffff, 0xd5dce4], 0xffffff, 0xf0402f, 0x4a535e, 0xffffff), dark: [0xe9edf1, 0xff5546] },
+    Look { id: "camera", carved: c([0x37474f, 0x263238], 0xf4f6f8, 0x4aa8e0, INK, 0xffffff), glass: c([0x7b8fa3, 0x2c3a48], 0xffffff, 0x9adcff, 0x1c2733, 0xffffff), dark: [0xe9edf1, 0x5cc0f5] },
     Look { id: "clock", carved: c([0x282d34, 0x1c2025], 0xf4f6f8, 0xe0382a, INK, 0xffffff), glass: c([0x4b5563, 0x14171c], 0xf2f6fa, 0xff5a3c, 0x15181c, 0xffffff), dark: [0xe9edf1, 0xff5546] },
     Look { id: "files", carved: c([0x3a68f4, 0x2553e6], 0xf2f5ff, 0x8fabff, INK, 0xffffff), glass: c([0x58a6ff, 0x1746e0], 0xffffff, 0xcfe0ff, 0x1746e0, 0xffffff), dark: [0x5b86ff, 0xb9ccff] },
     Look { id: "flick", carved: c([0xf26437, 0xe85229], 0xfff7f2, 0x9a3116, 0xd8431c, 0xffffff), glass: c([0xff9a4d, 0xe0301e], 0xffffff, 0xffe0cc, 0xe8461f, 0xffffff), dark: [0xff6a3c, 0xffc2a8] },
     Look { id: "gallery", carved: c([0xc4dcf8, 0xb3cff0], 0x1f8f63, 0x7cc9a6, INK, 0xf8b133), glass: c([0x7cc4ff, 0x2a62e8], 0xffffff, 0xd8f0ff, 0x1746e0, 0xffd34d), dark: [0x35c48d, 0x2c7f64] },
     Look { id: "messages", carved: c([0xdff5e7, 0xd0ecdb], 0x1fa06d, 0x8fdcbb, 0xf4fffa, 0xffffff), glass: c([0x6fe39a, 0x0f9e5c], 0xffffff, 0xdcffe9, 0x12a05e, 0xffffff), dark: [0x35cf8c, 0xb4f0d3] },
+    Look { id: "monitor", carved: c([0x12a08c, 0x078575], 0xf2fffc, 0x067a6b, INK, 0xffffff), glass: c([0x5fe0c8, 0x08796c], 0xffffff, 0x056457, 0x056457, 0xffffff), dark: [0x2fcbb4, 0xeafffb] },
     Look { id: "music", carved: c([0xe23a46, 0xd42532], 0xfff4f3, 0xffb3ad, INK, 0xffffff), glass: c([0xff7a7a, 0xd3163c], 0xffffff, 0xffd8d8, 0xd3163c, 0xffffff), dark: [0xff5562, 0xffb3ad] },
     Look { id: "notes", carved: c([0xf8b338, 0xf0a221], 0xfffaf0, 0x3a2a18, 0xc9a878, 0xffe2b0), glass: c([0xffd451, 0xf28a14], 0xffffff, 0x4a2c10, 0xe08a1c, 0xffffff), dark: [0xf7b53c, 0xe9edf1] },
     Look { id: "phone", carved: c([0x26b267, 0x1a9a57], 0xf3fff8, 0xa4ecce, INK, 0xffffff), glass: c([0x7bea8c, 0x0d9b4e], 0xffffff, 0xd9ffe3, 0x0d9b4e, 0xffffff), dark: [0x2fd07a, 0xa4ecce] },
+    Look { id: "recorder", carved: c([0xf4f1ee, 0xe8e3de], 0xd9342b, 0x59626d, 0xffe3e0, 0xffffff), glass: c([0xff8a7a, 0xc21f2b], 0xffffff, 0xffdcd8, 0xc21f2b, 0xffffff), dark: [0xff5a4f, 0xe9edf1] },
     Look { id: "settings", carved: c([0xb1bdca, 0x9fadbb], 0x2a3037, 0x66788a, INK, 0xffffff), glass: c([0xb5c2d0, 0x5d6a79], 0xffffff, 0xf4f8fc, 0x38424d, 0xffffff), dark: [0xb9c5d1, 0x7f8f9f] },
+    Look { id: "weather", carved: c([0x4aa3f0, 0x2b86e0], 0xf6faff, 0xd6e8fb, INK, 0xffc233), glass: c([0x7cc8ff, 0x1d62dc], 0xffffff, 0xd8f0ff, 0x1746e0, 0xffd34d), dark: [0xe9edf1, 0x7cc4ff] },
+    Look { id: "contacts", carved: c([0x1799a6, 0x0a7f8c], 0xf2fdff, 0x0b7f8c, INK, 0xffc24a), glass: c([0x5fdfe6, 0x087a88], 0xffffff, 0xc4f7fa, 0x087a88, 0xffd34d), dark: [0x35c4d2, 0xb9f1f6] },
+    Look { id: "tasks", carved: c([0x7a5cf0, 0x6242dd], 0xf7f4ff, 0x5a37d6, INK, 0xffffff), glass: c([0xa58bff, 0x4c25cf], 0xffffff, 0x4c25cf, 0x4c25cf, 0xffffff), dark: [0x9a80ff, 0x1d2126] },
+    Look { id: "editor", carved: c([0x37474f, 0x263238], 0xf4f6f8, 0x4ddbb5, INK, 0xffffff), glass: c([0x7d95a5, 0x22323b], 0xffffff, 0x7dffdd, 0x22323b, 0xffffff), dark: [0xe9edf1, 0x4ddbb5] },
+    Look { id: "converter", carved: c([0xf4f1ee, 0xe8e3de], 0x2f6fe4, 0xf08c1e, INK, 0xffffff), glass: c([0xffb37a, 0xc4521a], 0xffffff, 0xffe6b8, 0xc4521a, 0xffffff), dark: [0x5b9bff, 0xff9a2e] },
+    Look { id: "mines", carved: c([0x9fb0bf, 0x8c9eae], 0x262b31, 0xe0382a, INK, 0xffffff), glass: c([0xaebdca, 0x4d5c6b], 0x20262c, 0xff5a3c, 0x15181c, 0xffffff), dark: [0xb9c5d1, 0xff5546] },
+    Look { id: "browser", carved: c([0x3b86f0, 0x1f69dc], 0xf4f8ff, 0x2a6fe0, INK, 0xffffff), glass: c([0x72b6ff, 0x1650d8], 0xffffff, 0x1650d8, 0x1650d8, 0xffffff), dark: [0x5b9bff, 0x1d2126] },
+    Look { id: "mail", carved: c([0x2f7fe8, 0x1a66d0], 0xf4f8ff, 0x7fb0f2, INK, 0xffffff), glass: c([0x72b6ff, 0x1650d8], 0xffffff, 0x3b7de8, 0x1650d8, 0xffffff), dark: [0x5b9bff, 0x1d2126] },
+    Look { id: "video", carved: c([0x6f55c8, 0x5a3fb5], 0xf6f3ff, 0xe3dbfb, 0x2a1c5c, 0xffffff), glass: c([0xa58bff, 0x4c25cf], 0xffffff, 0xe3d9ff, 0x4c25cf, 0xffffff), dark: [0x9a80ff, 0xe9edf1] },
+    Look { id: "writer", carved: c([0x2f86de, 0x1a6cc6], 0xf6faff, 0x8cc0f5, 0x44546a, 0xffffff), glass: c([0x72bcff, 0x1558c8], 0xffffff, 0x3d8cf0, 0x1558c8, 0xffffff), dark: [0x5bb0ff, 0x1d2126] },
+    Look { id: "sheet", carved: c([0x2ca05a, 0x1c8848], 0xf5fff9, 0x7fd3a0, 0x44546a, 0xffffff), glass: c([0x6fe39a, 0x0c8a48], 0xffffff, 0x24b063, 0x0c8a48, 0xffffff), dark: [0x35cf7c, 0x1d2126] },
+    Look { id: "slides", carved: c([0xec6a35, 0xd85220], 0xfff8f4, 0xd85220, INK, 0xffb52e), glass: c([0xffa35c, 0xd8431c], 0xffffff, 0xd8431c, 0xd8431c, 0xffb52e), dark: [0xff7a45, 0x1d2126] },
+    Look { id: "store", carved: c([0x3f8cf0, 0x246fdc], 0xf5f9ff, 0x9cc6fb, INK, 0xffffff), glass: c([0x7cc0ff, 0x1a55d8], 0xffffff, 0xd8ebff, 0x1a55d8, 0xffffff), dark: [0x5b9bff, 0xb9d4ff] },
+    Look { id: "games", carved: c([0x9a4bc4, 0x8234ad], 0xfaf4ff, 0xff7a5c, 0x3a2150, 0x4fd1a5), glass: c([0xd08bff, 0x7a22b8], 0xffffff, 0xff6a4a, 0x5c1690, 0x2fc48f), dark: [0xc07af0, 0xff7a5c] },
+    Look { id: "paint", carved: c([0x5c5346, 0x494136], 0xfbf4e8, 0xe8452f, 0x2f6fe4, 0xf5b02e), glass: c([0xb59f80, 0x4a3d2c], 0xffffff, 0xf0503a, 0x2f6fe4, 0xffc233), dark: [0xe9edf1, 0xff6a4a] },
+    Look { id: "code", carved: c([0x2f7fd6, 0x1b66bd], 0xf4f9ff, 0x9fd0ff, INK, 0xffffff), glass: c([0x66b4ff, 0x1450b8], 0xffffff, 0xcfe8ff, 0x1450b8, 0xffffff), dark: [0x5bb0ff, 0xe9edf1] },
+    Look { id: "books", carved: c([0x9a6233, 0x824e24], 0xfff8ec, 0x5f3615, INK, 0xe0382a), glass: c([0xe0a56a, 0x7a4418], 0xffffff, 0xffe2c0, 0x7a4418, 0xff5a3c), dark: [0xe0a56a, 0xe9edf1] },
+    Look { id: "key", carved: c([0x2c8f57, 0x1c7844], 0xfff6dc, 0xffd873, INK, 0xffffff), glass: c([0x72dc9c, 0x0d7a42], 0xffffff, 0xd9ffe3, 0x0d7a42, 0xffffff), dark: [0xf5c95a, 0xe9edf1] },
+    Look { id: "maps", carved: c([0x3aa85c, 0x269048], 0xe8452f, 0xf0fbf2, 0x5a1a10, 0xffffff), glass: c([0x7fe39a, 0x149048], 0xf0452f, 0xffffff, 0xffffff, 0xffffff), dark: [0xff6a55, 0x9fe0b4] },
+    Look { id: "download", carved: c([0x2f86de, 0x1a6cc6], 0xf6faff, 0xa9d2f8, INK, 0xffffff), glass: c([0x72bcff, 0x1558c8], 0xffffff, 0xd8ebff, 0x1558c8, 0xffffff), dark: [0x5bb0ff, 0xe9edf1] },
     Look { id: "terminal", carved: c(NIGHT, 0xe4eaf0, 0xf5b02e, INK, 0xffffff), glass: c([0x3b434e, 0x0e1013], 0xe4ebf2, 0xffa928, INK, 0xffffff), dark: [0xe4eaf0, 0xf5b02e] },
 ];
 
@@ -184,9 +207,9 @@ macro_rules! forms {
 /// Every picture is there twice: 128 pixels wide, which a slow device unpacks in a quarter of the time, and 256.
 type Form = [(&'static str, [&'static [u8]; 2])];
 pub const FORMS: &[(&str, &Form)] = forms!(
-    "carved": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings";
-    "glass": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings" "terminal";
-    "line": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings" "terminal";
+    "carved": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings" "weather" "contacts" "tasks" "editor" "converter" "mines" "browser" "mail" "video" "writer" "sheet" "slides" "store" "games" "paint" "code" "books" "key" "maps" "download";
+    "glass": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings" "terminal" "weather" "contacts" "tasks" "editor" "converter" "mines" "browser" "mail" "video" "writer" "sheet" "slides" "store" "games" "paint" "code" "books" "key" "maps" "download";
+    "line": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings" "terminal" "weather" "contacts" "tasks" "editor" "converter" "mines" "browser" "mail" "video" "writer" "sheet" "slides" "store" "games" "paint" "code" "books" "key" "maps" "download";
 );
 const ARARA: [&[u8]; 2] = [
     include_bytes!("../../data/icons/arara-small.webp"),
@@ -218,7 +241,7 @@ fn parts(form: &str, id: &str, px: i32) -> Option<Parts> {
         }
     }
     // Home and the settings each have their size, and there is one of each style to choose from.
-    if made.len() >= 30 {
+    if made.len() >= 48 {
         made.remove(0);
     }
     let out = Parts::new(out);
@@ -275,13 +298,17 @@ const VEIL: (u32, f32) = (0x39424d, 0.34);
 
 /// One of our apps in a form and in what it wears. None when there is no such picture.
 pub fn draw(form: &str, id: &str, wear: Wear, px: i32) -> Option<Surface> {
+    draw_in(form, id, wear, px, None)
+}
+/// The same on a tile of another colour: two browsers have one picture and are still told apart.
+pub fn draw_in(form: &str, id: &str, wear: Wear, px: i32, own: Option<u32>) -> Option<Surface> {
     let id = if id == crate::apps::terminal::ID {
         "terminal"
     } else {
         id
     };
     let l = look_of(id)?;
-    if form == "carved" && id == "terminal" {
+    if form == "carved" && id == "terminal" && own.is_none() {
         // Arara has its own.
         let i = image::load_from_memory_with_format(
             ARARA[(px > 128) as usize],
@@ -317,7 +344,10 @@ pub fn draw(form: &str, id: &str, wear: Wear, px: i32) -> Option<Surface> {
         return Some(clear(&parts, form, px));
     }
     let film = form == "carved";
-    let c = colours(form, l, wear);
+    let mut c = colours(form, l, wear);
+    if let (Some(own), Wear::Own | Wear::Dark) = (own, wear) {
+        coloured(&mut c, form, own, wear, l.id);
+    }
     let of = [c.main, c.second, c.dark, c.paper].map(light);
     let (top, low) = (light(c.tile[0]), light(c.tile[1]));
     let table = &BYTES[film as usize];
@@ -344,6 +374,38 @@ pub fn draw(form: &str, id: &str, wear: Wear, px: i32) -> Option<Surface> {
     }
     shape(&mut out);
     Some(out)
+}
+
+/// Puts a colour under a picture, and lets what is on it be seen there.
+fn coloured(c: &mut Colours, form: &str, own: u32, wear: Wear, id: &str) {
+    use pshell_kit::pen::mix;
+    let bright = mix(own, 0xffffff, 0.35);
+    if form == "line" {
+        return c.second = bright;
+    }
+    if wear == Wear::Dark {
+        return (c.main, c.second) = (bright, 0xe9edf1);
+    }
+    let before = c.tile[1];
+    c.tile = match form {
+        "glass" => [mix(own, 0xffffff, 0.38), mix(own, 0, 0.12)],
+        _ => [mix(own, 0xffffff, 0.10), own],
+    };
+    // White lies well on all of these, and what was the tile's own colour is the new one's.
+    let near = |a: u32, b: u32| {
+        [16, 8, 0]
+            .iter()
+            .all(|s| (a >> s & 255).abs_diff(b >> s & 255) < 40)
+    };
+    if id != "maps" && [16, 8, 0].iter().map(|s| c.main >> s & 255).sum::<u32>() < 600 {
+        c.main = 0xf4f6f8;
+    }
+    if near(c.second, before) || near(c.second, own) {
+        c.second = own;
+    }
+    if near(c.dark, before) {
+        c.dark = own;
+    }
 }
 
 /// Cuts a picture to the tile all of these have.
@@ -448,7 +510,7 @@ mod tests {
 
     #[test]
     fn every_form_has_every_app() {
-        assert!(draw("carved", "firefox", Wear::Own, 48).is_none());
+        assert!(draw("carved", "unheard", Wear::Own, 48).is_none());
         assert!(draw("classic", "clock", Wear::Own, 48).is_none());
         for (form, _) in FORMS {
             let mut seen = vec![];

@@ -269,7 +269,7 @@ impl Launcher {
         if let Some(id) = self.front().map(str::to_owned) {
             return self.app_back(&id);
         }
-        if self.keys.to != Typing::Nobody {
+        if self.keys_shown() {
             return self.hide_keys(false);
         }
         if self.opened() {
@@ -284,7 +284,7 @@ impl Launcher {
             self.leave_window()
         } else if id.starts_with('@') {
             self.host_back()
-        } else if self.keys.to == Typing::App {
+        } else if self.keys.to == Typing::App && self.keys_shown() {
             self.hide_keys(false)
         } else {
             self.actions.push(Action::Back)
@@ -347,7 +347,7 @@ impl Launcher {
     /// Without a strip the keyboard comes up from the lower edge, for apps that don't ask for it.
     pub(super) fn pulls_keys(&self, y: f32) -> bool {
         self.way() == Way::Key
-            && self.keys.to == Typing::Nobody
+            && !self.keys_shown()
             && self.window.is_some()
             && !self.native_front()
             && y >= self.h as f32 - 10.0 * self.k

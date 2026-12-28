@@ -1,7 +1,7 @@
 # Maintainer: apexsur <apexsur@users.noreply.github.com>
 # Build and install: makepkg -si
 pkgname=pshell
-pkgver=26.12.7
+pkgver=26.12.8
 pkgrel=1
 pkgdesc='Android-style Material 3 shell for Linux phones and tablets'
 arch=('x86_64' 'aarch64' 'armv7h')
@@ -14,16 +14,19 @@ conflicts=('pshellmaterial')
 replaces=('pshellmaterial')
 makedepends=('cargo')
 options=('!lto')
-optdepends=('networkmanager: Wi-Fi'
+optdepends=('mesa: drawing on the graphics chip'
+	'networkmanager: Wi-Fi'
 	'modemmanager: calls, messages and mobile data'
 	'greetd: several users and a login screen'
 	'fprintd: fingerprint unlock'
 	'qt6ct: theme Qt Widgets apps'
+	'xdg-desktop-portal-gtk: choosing files in Flatpak and other apps'
 	'inter-font: the font the shell prefers'
 	'noto-fonts-emoji: emoji, in colour'
 	'libpulse: a volume for each app'
 	'mpv: watching videos'
 	'pipewire-pulse: sound in Android apps'
+	'gst-plugin-pipewire: cameras of phones, with gstreamer, gst-plugins-base and pipewire-libcamera'
 	'waydroid: Android apps')
 backup=('etc/pam.d/pshell')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

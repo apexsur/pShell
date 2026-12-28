@@ -302,6 +302,26 @@ fn our_own_apps_get_windows() {
 }
 
 #[test]
+fn a_field_in_a_window_asks_the_desktop_for_the_keyboard() {
+    for (show, up) in [("always", true), ("auto", true), ("never", false)] {
+        let mut l = empty(&[("kbdShow", show.into())]);
+        l.desk_keyboard(false);
+        l.show("notes", "");
+        let t = run(&mut l, 1.0, 0.3);
+        l.desk.own[0].l.show_keys(Typing::Native);
+        let t = run(&mut l, t, 1.0);
+        // The window itself has none, but knows that it is typed into.
+        let own = &l.desk.own[0].l;
+        assert!(own.keys_shown() && own.keys.up.x == 0.0);
+        assert_eq!(l.keys.to, Typing::App);
+        assert_eq!(l.keys.up.x > 0.0, up, "{show}");
+        l.desk.own[0].l.hide_keys(false);
+        run(&mut l, t, 1.0);
+        assert!(l.keys.to == Typing::Nobody && l.keys.up.x == 0.0);
+    }
+}
+
+#[test]
 fn the_server_hears_when_one_of_ours_is_in_front() {
     let mut l = desk();
     l.show("files", "");
@@ -392,6 +412,7 @@ fn apps_from_the_menu_get_the_terminals_theme() {
             color: None,
             argv: vec!["ara".into()],
             env: vec![],
+            ..Default::default()
         },
     );
     l.desk_show(Panel::All);
@@ -540,6 +561,163 @@ fn a_finger_that_rests_is_the_right_button() {
 }
 
 #[test]
+fn a_tap_after_a_pause_is_no_long_press() {
+    let mut l = desk();
+    let t = run(&mut l, 1.0, 0.1) + 60.0;
+    let r = l.dock_row()[0].1;
+    let (x, y) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    l.hand_at(t, false);
+    l.desk_finger(Touch::Down, 0, x, y);
+    let t = run(&mut l, t, 0.06);
+    l.hand_at(t, false);
+    l.desk_finger(Touch::Up, 0, x, y);
+    assert_eq!(l.desk.panel, Panel::All);
+}
+
+#[test]
+fn a_mouse_keeps_the_screen_on_and_wakes_it() {
+    let mut l = empty(&[("screenTimeout", 15.into())]);
+    let mut t = run(&mut l, 1.0, 0.1);
+    for i in 0..40 {
+        assert!(l.hand_at(t, true));
+        l.desk_move(300.0 + i as f32, 300.0);
+        t = run(&mut l, t, 1.0);
+    }
+    assert!(!l.is_dark() && !l.locked());
+    while !l.is_dark() {
+        t = run(&mut l, t, 0.1);
+    }
+    // A hand still on it doesn't turn it on again at once, but later it does, and presses nothing.
+    assert!(!l.hand_at(t + 0.5, true) && l.is_dark());
+    assert!(!l.hand_at(t + 5.0, true) && !l.is_dark());
+    assert!(l.hand_at(t + 5.1, true));
+}
+
+#[test]
+fn glass_shows_the_windows_behind_it() {
+    // One window in red over the lower half of the screen, once with the dock over it.
+    let red = |s: &mut Surface, r: Rect, what: Show| {
+        if matches!(what, Show::Window(_)) {
+            s.clear(r, 0xffff_0000);
+        }
+    };
+    let hue = |l: &Launcher, x: i32, y: i32| {
+        let p = l.layers[Id::App as usize].s.at(x, y);
+        (p >> 16 & 255) as i32 - (p & 255) as i32
+    };
+    for blur in [true, false] {
+        let mut l = empty(&[("blur", blur.into()), ("dockHides", true.into())]);
+        l.desk.away.jump(0.0);
+        l.desk_paint(&[], &mut |_, _, _| {});
+        let (x, y) = (400, l.h - 8);
+        let before = hue(&l, x, y);
+        let mut w = win(1, 200, 420, true);
+        w.rect.h = 380;
+        l.desk_windows(vec![w]);
+        l.desk_orders();
+        l.fly_there(); // at its place at once
+        l.desk_paint(&[], &mut { red });
+        assert!(
+            hue(&l, x, y) > before + 20,
+            "blur {blur}: {}",
+            hue(&l, x, y)
+        );
+        assert!((hue(&l, 1000, y) - before).abs() < 20, "far from it");
+        // What was painted in parts is as if painted at once.
+        l.desk_paint(&[Rect::new(300, 600, 40, 40)], &mut { red });
+        let parts = l.layers[Id::App as usize].s.clone();
+        l.desk_again();
+        l.desk_paint(&[], &mut { red });
+        assert!(l.layers[Id::App as usize].s.px == parts.px, "blur {blur}");
+        // All apps and the controls lie on it, too.
+        l.desk_show(Panel::All);
+        let p = l.layers[Id::Sheet as usize].s.at(400, 600);
+        assert!((p >> 16 & 255) as i32 - (p & 255) as i32 > 8, "{p:x}");
+        l.desk_shut();
+        l.desk_windows(vec![]);
+        l.desk_orders();
+        l.desk_paint(&[], &mut |_, _, _| {});
+        assert_eq!(hue(&l, x, y), before);
+    }
+}
+
+#[test]
+fn a_window_that_the_chip_draws_looks_the_same() {
+    let show = |s: &mut Surface, r: Rect, what: Show| {
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                if what == Show::Window(2) {
+                    s.clear(
+                        Rect::new(x, y, 1, 1),
+                        0xff00_0000 | (x * 77 + y * 991) as u32 & 0xff_ffff,
+                    );
+                }
+            }
+        }
+    };
+    let mut l = empty(&[("blur", true.into())]);
+    // The one in front reaches the dock, and is over the other.
+    let mut front = win(2, 300, 300, true);
+    front.rect.h = 440;
+    l.desk_windows(vec![win(1, 100, 200, false), front]);
+    l.desk_orders();
+    l.desk_paint(&[], &mut { show });
+    let whole = l.layers[Id::App as usize].s.clone();
+    let (id, area) = l.desk_live().unwrap();
+    assert_eq!((id, area), (2, Rect::new(300, 300, 400, 440)));
+    l.desk_leave_out(Some(id));
+    l.desk_paint(&[], &mut { show });
+    let hole = &l.layers[Id::App as usize].s;
+    assert_eq!(hole.at(500, 400), 0);
+    let mut both = Surface::new(l.w, l.h);
+    show(&mut both, area, Show::Window(id));
+    both.draw(hole, hole.bounds(), 0, 0, 1.0);
+    let far = |a: u32, b: u32| {
+        [0, 8, 16]
+            .map(|n| (a >> n & 255).abs_diff(b >> n & 255))
+            .into_iter()
+            .max()
+    };
+    let most = whole
+        .px
+        .iter()
+        .zip(&both.px)
+        .map(|(a, b)| far(*a, *b))
+        .max();
+    assert!(most.flatten() <= Some(2), "{most:?}");
+    // What it draws costs nothing here, but for the glass of the dock from time to time.
+    let high = Rect::new(320, 320, 50, 50);
+    let low = Rect::new(320, 700, 50, 40);
+    assert!(l.desk_beyond(vec![high], 5.0).is_empty());
+    assert_eq!(l.desk_beyond(vec![low], 5.0).len(), 1);
+    assert!(l.desk_beyond(vec![low], 5.05).is_empty() && l.desk_wait() < 0.2);
+    assert_eq!(l.desk_beyond(vec![], 5.2).len(), 1);
+    assert!(l.desk_beyond(vec![], 9.0).is_empty());
+    let beside = Rect::new(120, 220, 50, 50);
+    assert_eq!(l.desk_beyond(vec![high, beside], 9.0), [beside]);
+    // With a panel open its picture is needed again, also in the glass of that.
+    l.desk_show(Panel::All);
+    assert_eq!(l.desk_live(), None);
+    l.desk_leave_out(None);
+    l.desk_paint(&[], &mut { show });
+    let glass = l.layers[Id::Sheet as usize].s.clone();
+    l.desk_shut();
+    l.desk_again();
+    l.desk_paint(&[], &mut { show });
+    l.desk_show(Panel::All);
+    // Over the window, away from the bars, which look different with the panel open.
+    let again = &l.layers[Id::Sheet as usize].s;
+    for (x, y) in [(320, 420), (500, 500), (680, 600), (500, 640)] {
+        let (a, b) = (glass.at(x, y), again.at(x, y));
+        assert!(far(a, b) <= Some(2), "{x},{y}: {a:x} {b:x}");
+    }
+    l.desk_shut();
+    l.desk_again();
+    l.desk_paint(&[], &mut { show });
+    assert!(l.layers[Id::App as usize].s.px == whole.px);
+}
+
+#[test]
 fn it_paints_windows_bars_and_names() {
     let mut l = desk();
     let mut asked = vec![];
@@ -619,4 +797,271 @@ fn a_phones_dock_stays_as_it_is() {
     let mut l = tablet(&[("dockRecent", false.into())]);
     used(&mut l, "@notes");
     assert!(l.more.is_empty());
+}
+
+#[test]
+fn each_desktop_has_its_own_windows() {
+    let mut l = desk();
+    let key = |l: &mut Launcher, code| {
+        l.hard_key(code, 1);
+        l.hard_key(code, 0);
+    };
+    let shown = |l: &Launcher| l.desk.wins.iter().map(|w| w.task).collect::<Vec<_>>();
+    let dots = l.space_dots();
+    assert_eq!((dots.len(), l.space_holds(0)), (4, 2));
+    // The dots, and the logo with Ctrl and an arrow.
+    click(&mut l, dots[1].middle());
+    assert_eq!((l.desk.space, shown(&l)), (1, vec![]));
+    assert_eq!(l.desk_part(350.0, 300.0), Part::Nothing);
+    // The server says once more who was in front: that is no reason to go back.
+    let theirs = vec![win(1, 100, 100, false), win(2, 300, 200, true)];
+    l.desk_windows(theirs.clone());
+    assert_eq!(l.desk.space, 1);
+    l.desk_orders();
+    let mut gone = theirs;
+    gone[1].front = false;
+    l.desk_windows(gone.clone());
+    // Something of ours opens here, and is only here.
+    l.desk_open("notes", "");
+    let own = l.desk_front().unwrap();
+    assert_eq!((shown(&l), l.space_holds(1)), (vec![own], 1));
+    // The dock knows all of them, and goes where one is.
+    let at = |l: &Launcher, t| {
+        let list = l.dock_list();
+        list.iter()
+            .position(|d| matches!(d, Dock::App(_, Some(o)) if *o == t))
+    };
+    let clock = at(&l, 2).expect("it is in the dock");
+    l.dock_press(clock);
+    assert_eq!((l.desk.space, l.desk_front()), (0, Some(2)));
+    l.hard_key(125, 1);
+    l.hard_key(29, 1);
+    key(&mut l, 105); // there is none before the first
+    assert_eq!(l.desk.space, 0);
+    // With Shift the window comes along, and stays in front.
+    l.hard_key(42, 1);
+    key(&mut l, 106);
+    l.hard_key(42, 0);
+    assert_eq!((l.desk.space, l.desk_front()), (1, Some(2)));
+    assert_eq!((l.space_holds(0), l.space_holds(1)), (1, 2));
+    l.hard_key(29, 0);
+    l.hard_key(125, 0);
+    // An app that comes forward by itself is shown.
+    l.desk_orders();
+    gone[1].front = true;
+    l.desk_windows(gone.clone());
+    (gone[0].front, gone[1].front) = (true, false);
+    l.desk_windows(gone.clone());
+    assert_eq!((l.desk.space, shown(&l)), (0, vec![1]));
+    // What a window opens is where that is.
+    let mut ask = win(3, 200, 200, false);
+    (ask.parent, ask.modal) = (2, true);
+    gone.push(ask);
+    l.desk_windows(gone);
+    assert_eq!(shown(&l), [1]);
+    // Fewer desktops: nothing is lost.
+    l.cfg.all["deskSpaces"] = 1.into();
+    l.desk_merge();
+    assert_eq!(l.desk.wins.len(), 4);
+    assert!(l.space_dots().is_empty());
+}
+
+#[test]
+fn all_windows_shows_the_desktops() {
+    let mut l = desk();
+    l.desk_show(Panel::Tasks);
+    run(&mut l, 1.0, 0.5);
+    let two = tap(&l, |t| *t == panel::Tap::Space(1));
+    click(&mut l, two);
+    assert_eq!((l.desk.space, l.desk.panel), (1, Panel::Tasks));
+    run(&mut l, 2.0, 0.5);
+    let one = tap(&l, |t| *t == panel::Tap::Space(0));
+    click(&mut l, one);
+    run(&mut l, 3.0, 0.5);
+    let w = tap(&l, |t| *t == panel::Tap::Raise(1));
+    click(&mut l, w);
+    assert_eq!((l.desk_front(), l.desk.panel), (Some(1), Panel::None));
+    // The menu of a title sends it away.
+    let i = (l.window_rows(1).iter())
+        .position(|r| r.2 == panel::Tap::Send(1, 2))
+        .unwrap();
+    l.desk_menu(l.window_rows(1), 400.0, 300.0);
+    assert!(i > 0);
+    let at = tap(&l, |t| *t == panel::Tap::Send(1, 2));
+    click(&mut l, at);
+    assert_eq!((l.space_holds(0), l.space_holds(2)), (1, 1));
+}
+
+#[test]
+fn the_search_calculates() {
+    let mut l = desk();
+    l.desk_show(Panel::All);
+    for c in "12*3".chars() {
+        l.panel_type(Some(c));
+    }
+    l.panel_enter();
+    assert_eq!(
+        (l.desk.view.query.as_str(), l.desk.panel),
+        ("36", Panel::All)
+    );
+}
+
+#[test]
+fn windows_follow_the_display_size_and_stay_on_the_screen() {
+    let mut l = desk();
+    l.show("calculator", "");
+    let t = run(&mut l, 1.0, 0.3);
+    let own = l.desk.own[0].win.task;
+    l.desk_windows(vec![win(1, 100, 100, false), win(2, 860, 480, true)]);
+    l.desk_orders();
+    l.set_scale(1.3);
+    l.resize(1280, 800, 0);
+    assert_eq!((l.desk.own[0].l.scale(), l.scale()), (1.3, 1.3));
+    // A lower resolution: what was at the far corner is still there, whoever it belongs to.
+    l.set_scale(1.0);
+    l.resize(1024, 768, 0);
+    run(&mut l, t, 0.3);
+    let area = l.desk_area();
+    for w in l.desk.wins.clone() {
+        let f = l.frame_of(&w);
+        assert_eq!(f.clip(&area), f, "{}", w.title);
+    }
+    let r = rect(&l, 2);
+    assert!(l.desk_orders().contains(&Mouse::Place(2, r)));
+    let o = l.desk.own.iter().find(|o| o.win.task == own).unwrap();
+    assert_eq!(
+        (o.l.w, o.l.h, o.l.scale()),
+        (o.win.rect.w, o.win.rect.h, 1.0)
+    );
+    assert_eq!((o.pic.w, o.pic.h), (o.l.w, o.l.h));
+}
+
+// --- windows that move ---
+
+/// Stripes, so that a part of a window can be told from another.
+fn stripes(s: &mut Surface, r: Rect, what: Show) {
+    if let Show::Window(t) = what {
+        for y in r.y..r.y + r.h {
+            let c = 0xff00_0000 | t * 0x30_1050 + (y as u32 / 8 % 2) * 0x40_4040;
+            s.clear(Rect::new(r.x, y, r.w, 1), c);
+        }
+    }
+}
+/// Lets it go on for some frames. How many points were drawn after the first of them.
+fn frames(l: &mut Launcher, t: &mut f64, n: usize) -> u64 {
+    let mut first = 0;
+    for i in 0..n {
+        *t += 1.0 / 60.0;
+        l.tick(*t, 1.0 / 60.0);
+        l.desk_paint(&[], &mut stripes);
+        assert!(l.scene().len() <= 3);
+        if i == 0 {
+            first = l.redraws;
+        }
+    }
+    l.redraws - first
+}
+/// It ended, nothing is left of it, and the desktop looks as if it had just been drawn.
+fn landed(l: &mut Launcher, t: &mut f64) {
+    frames(l, t, 60);
+    assert!(!l.fly_moves());
+    assert_eq!(l.layers[Id::Slip as usize].s.w, 1);
+    assert!(l.scene().iter().all(|p| p.id != Id::Slip));
+    let there = l.layers[Id::App as usize].s.clone();
+    l.desk_again();
+    l.desk_paint(&[], &mut stripes);
+    assert!(l.layers[Id::App as usize].s.px == there.px);
+}
+fn slip(l: &mut Launcher) -> Option<Rect> {
+    let s = l.scene().into_iter().find(|p| p.id == Id::Slip);
+    s.map(|p| p.to)
+}
+
+#[test]
+fn windows_move_to_their_places() {
+    for blur in [false, true] {
+        let mut l = empty(&[("blur", blur.into())]);
+        let mut t = 0.0;
+        frames(&mut l, &mut t, 5);
+        let steps: [(&str, fn(&mut Launcher)); 7] = [
+            ("opens", |l| {
+                l.desk_windows(vec![win(1, 300, 200, true)]);
+            }),
+            ("another", |l| {
+                l.desk_windows(vec![win(1, 300, 200, false), win(2, 500, 250, true)]);
+            }),
+            ("snaps", |l| l.desk_snap(2, [0.0, 0.0, 0.5, 1.0])),
+            ("goes", |l| l.desk_min(2)),
+            ("comes back", |l| l.desk_raise(2)),
+            ("large", |l| {
+                let mut w = l.desk.others.clone();
+                let a = l.desk_area();
+                (w[1].max, w[1].free) = (true, w[1].rect);
+                w[1].rect = Rect::new(a.x, a.y + 38, a.w, a.h - 38);
+                l.desk_windows(w);
+            }),
+            ("closes", |l| {
+                let w = l.desk.others[..1].to_vec();
+                l.desk_windows(w);
+            }),
+        ];
+        for (what, f) in steps {
+            f(&mut l);
+            assert!(l.fly_moves(), "{what}");
+            let n = frames(&mut l, &mut t, 6);
+            assert_eq!(n, 0, "{what}: it only moves");
+            let a = slip(&mut l).expect(what);
+            frames(&mut l, &mut t, 1);
+            assert_ne!(slip(&mut l), Some(a), "{what}");
+            assert_eq!(l.desk_live(), None, "{what}: the chip waits");
+            landed(&mut l, &mut t);
+        }
+        assert_eq!(l.desk_live().map(|w| w.0), Some(1));
+    }
+}
+
+#[test]
+fn moving_windows_do_not_wait() {
+    let mut l = empty(&[]);
+    let mut t = 0.0;
+    frames(&mut l, &mut t, 5);
+    l.desk_windows(vec![win(1, 300, 200, true)]);
+    frames(&mut l, &mut t, 4);
+    // Put away while it still comes: from where it is.
+    let was = slip(&mut l).unwrap();
+    l.desk_min(1);
+    frames(&mut l, &mut t, 1);
+    let is = slip(&mut l).unwrap();
+    assert!((is.w - was.w).abs() < 60, "{was:?} {is:?}");
+    landed(&mut l, &mut t);
+    // A press finds it at its place. It is never missing.
+    l.desk_raise(1);
+    frames(&mut l, &mut t, 4);
+    l.desk_move(500.0, 182.0);
+    l.desk_button(LEFT, true);
+    assert_eq!(slip(&mut l).map(|r| r.w), Some(480), "until it is drawn");
+    l.desk_move(520.0, 192.0);
+    frames(&mut l, &mut t, 1);
+    assert!(!l.fly_moves());
+    l.desk_button(LEFT, false);
+    assert_eq!(rect(&l, 1), Rect::new(320, 210, 400, 300));
+    landed(&mut l, &mut t);
+    // One that a hand moves or sizes doesn't move by itself, nor does one that takes another size by itself.
+    let mut w = l.desk.others.clone();
+    w[0].rect.w += 50;
+    l.desk_windows(w);
+    assert!(!l.fly_moves());
+    // Something opens over it.
+    l.desk_min(1);
+    l.desk_raise(1);
+    frames(&mut l, &mut t, 3);
+    l.desk_show(Panel::Start);
+    frames(&mut l, &mut t, 2);
+    assert!(!l.fly_moves());
+    l.desk_shut();
+    landed(&mut l, &mut t);
+    // Another desktop is there at once.
+    l.desk_go(1);
+    assert!(!l.fly_moves());
+    landed(&mut l, &mut t);
 }

@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: pShell
 Source: https://github.com/apexsur/pShell
-Comment: Paths are those of the source. The program is one static file. The libraries and protocol
+Comment: Paths are those of the source. The program holds all it is made of. The libraries and protocol
  descriptions inside it, with their notices, are in licences.txt next to this file. The full licence texts are
  in the folder licences next to it (LICENSE and LICENSES/ in the source).
 
@@ -21,7 +21,10 @@ Copyright: The LineageOS Project
 License: Apache-2.0
 Comment: From LineageOS's apps, converted from Android's vector format. Built into the program.
 
-Files: data/icons/music.svg data/icons/flick.svg
+Files: data/icons/camera.svg data/icons/contacts.svg data/icons/converter.svg
+ data/icons/editor.svg data/icons/flick.svg data/icons/mines.svg
+ data/icons/monitor.svg data/icons/music.svg data/icons/recorder.svg
+ data/icons/tasks.svg data/icons/weather.svg
 Copyright: pShell contributors
 License: AGPL-3.0-or-later
 

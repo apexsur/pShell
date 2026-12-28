@@ -19,6 +19,8 @@ pub struct Window {
     since: f64,
     /// The icon it comes from or goes to, if there is one.
     face: Option<Surface>,
+    /// The app of our own that a question came over, and that comes back after it.
+    back: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +39,27 @@ pub(super) struct Card {
     /// Which half of the small layer is on the screen, and how much of it.
     side: usize,
     used: [Rect; 2],
+}
+
+impl Card {
+    /// Puts the corners back. True when they were cut.
+    pub(super) fn mend(&mut self, a: &mut Layer) -> bool {
+        let Some(kept) = self.cut.take() else {
+            return false;
+        };
+        let r = kept.w / 2;
+        let (w, h) = (a.s.w, a.s.h);
+        if 2 * r > w.min(h) {
+            return true;
+        }
+        for (x, kx) in [(0, 0), (w - r, r)] {
+            for (y, ky) in [(0, 0), (h - r, r)] {
+                a.s.draw(&kept, Rect::new(kx, ky, r, r), x, y, 1.0);
+                a.touch(Rect::new(x, y, r, r));
+            }
+        }
+        true
+    }
 }
 
 /// Below this the processor draws the card. Displays read the whole picture for a small one too, and the Xoom's
@@ -63,7 +86,7 @@ impl Launcher {
         if self.pane {
             return Rect::new(0, 0, self.w, self.h);
         }
-        let keys = if self.keys.to == Typing::App {
+        let keys = if self.keys.to == Typing::App && self.keys_shown() {
             self.keys_height()
         } else {
             0
@@ -169,6 +192,7 @@ impl Launcher {
             "call" => part("Call", "call"),
             "prefs" => part("Settings", "settings"),
             "setup" => part("Welcome", "smartphone"),
+            ASKED => part(QUESTION, "folder"),
             _ => None,
         };
         let Some(mut a) = self.app(id).cloned().or_else(made) else {
@@ -187,7 +211,10 @@ impl Launcher {
                 self.recents
                     .list
                     .iter()
-                    .find(|r| r.0.trim_start_matches('@') == id || r.0 == id)
+                    .find(|r| {
+                        let known = r.0.trim_start_matches('@');
+                        known == id || r.0 == id || (known, id) == ("settings", "prefs")
+                    })
                     .map(|r| r.1.clone())
             })
             .flatten();
@@ -228,6 +255,7 @@ impl Launcher {
             zone: Zone::Nothing,
             since: 0.0,
             face,
+            back: None,
         });
         if native {
             let win = self.window.as_mut().unwrap();
@@ -377,6 +405,31 @@ impl Launcher {
     pub fn background(&self) -> u32 {
         0xff00_0000 | self.theme.surface
     }
+    /// Another app fills its place, and nothing of the shell looks at its picture or is about to move it.
+    pub fn app_rests(&self) -> bool {
+        self.settled()
+            && !self.moves()
+            && !self.native_front()
+            && !(self.desk.on || self.pane || self.lock.on || self.lock.menu)
+            && !(self.recents.on || self.edit.on)
+            && self.keys.up.x <= 0.0
+            && !self.keys.up.moving()
+            && self.shade.open.x <= 0.0
+            && !self.shade.open.moving()
+    }
+    /// Puts another picture of the app on its layer, also while that is a card already.
+    pub fn repaint_app(&mut self, area: Rect, paint: impl FnOnce(&mut Surface)) {
+        let app = &mut self.layers[Id::App as usize];
+        if (app.s.w, app.s.h) != (self.w, self.h) {
+            return;
+        }
+        let card = self.card.mend(app);
+        paint(&mut app.s);
+        app.touch(area);
+        if card {
+            self.cut();
+        }
+    }
     /// A text field lost the keyboard. Not our search field.
     pub fn hide_app_keys(&mut self) {
         if self.keys.to == Typing::App {
@@ -394,6 +447,21 @@ impl Launcher {
             self.draw_frame();
         }
     }
+    /// A window of the portal waits, for choosing a file or the like, and no other app is there to show it on: it
+    /// comes to the front like an app. Not over the lock screen, a call or a finger; whoever asks tries again.
+    pub fn ask(&mut self) {
+        let front = self.window.as_ref().filter(|w| !w.leaving);
+        let front = front.map(|w| w.id.clone());
+        let busy = matches!(front.as_deref(), Some("@call" | "@setup" | ASKED));
+        if busy || self.lock.on || !self.untouched() {
+            return;
+        }
+        self.show(ASKED, "");
+        if let Some(w) = self.window.as_mut().filter(|w| w.id == ASKED) {
+            w.back = front.filter(|f| f.starts_with('@'));
+        }
+    }
+
     /// The app ended by itself.
     pub fn window_gone(&mut self, id: &str) {
         if self.pane {
@@ -404,6 +472,9 @@ impl Launcher {
         }
         if let Some(w) = self.window.as_mut().filter(|w| w.id == id) {
             w.ready = false;
+            if let Some(b) = w.back.take() {
+                return self.show(b.trim_start_matches('@'), "");
+            }
             self.leave_window();
         }
     }
@@ -468,7 +539,7 @@ impl Launcher {
         if self.card.cut.is_some() {
             return;
         }
-        let r = self.px(34.0);
+        let r = self.px(round::by(34.0)).max(1);
         let a = &mut self.layers[Id::App as usize];
         let (w, h) = (a.s.w, a.s.h);
         if (w, h) != (self.w, self.h) || 2 * r > w.min(h) {
@@ -487,21 +558,7 @@ impl Launcher {
     }
     /// The whole picture again.
     pub(super) fn uncut(&mut self) {
-        let Some(kept) = self.card.cut.take() else {
-            return;
-        };
-        let r = kept.w / 2;
-        let a = &mut self.layers[Id::App as usize];
-        let (w, h) = (a.s.w, a.s.h);
-        if 2 * r > w.min(h) {
-            return;
-        }
-        for (x, kx) in [(0, 0), (w - r, r)] {
-            for (y, ky) in [(0, 0), (h - r, r)] {
-                a.s.draw(&kept, Rect::new(kx, ky, r, r), x, y, 1.0);
-                a.touch(Rect::new(x, y, r, r));
-            }
-        }
+        self.card.mend(&mut self.layers[Id::App as usize]);
     }
 
     pub(super) fn window_touch(&mut self, what: Touch, x: f32, y: f32, t: f64) {
@@ -582,7 +639,7 @@ impl Launcher {
                     // Without a strip at the bottom, the keyboard is pulled up from there.
                     Zone::Bottom if nav == 0.0 => {
                         if what == Touch::Up && up > 36.0 * self.k {
-                            self.show_keys(Typing::App)
+                            self.pull_keys()
                         }
                     }
                     Zone::Bottom
@@ -590,10 +647,10 @@ impl Launcher {
                             && what == Touch::Up
                             && x > w - 64.0 * self.k =>
                     {
-                        if self.keys.to == Typing::App {
+                        if self.keys.to == Typing::App && self.keys_shown() {
                             self.hide_keys(false)
                         } else {
-                            self.show_keys(Typing::App)
+                            self.pull_keys()
                         }
                     }
                     Zone::Bottom

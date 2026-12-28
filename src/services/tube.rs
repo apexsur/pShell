@@ -51,7 +51,7 @@ fn server() -> Result<String, String> {
     }
 }
 
-fn get(url: &str) -> Result<Value, String> {
+pub fn get(url: &str) -> Result<Value, String> {
     let o = Command::new("curl")
         .args([
             "-sSL",
@@ -109,7 +109,7 @@ fn response(output: &[u8]) -> Result<Value, String> {
 }
 
 /// For a web address: letters and digits as they are, the rest as %XX.
-fn escape(q: &str) -> String {
+pub fn escape(q: &str) -> String {
     q.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

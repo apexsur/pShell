@@ -10,6 +10,11 @@ pub(super) const SHADOW: f32 = 40.0;
 /// How round a window's corners are.
 const ROUND: f32 = 14.0;
 
+/// How round they are on this screen.
+pub(super) fn round(l: &Launcher) -> i32 {
+    l.px(round::by(ROUND))
+}
+
 impl Launcher {
     /// Draws what changed, and says where. `windows` draws one app's windows into the part given.
     pub fn desk_paint(
@@ -19,6 +24,8 @@ impl Launcher {
     ) -> Option<Rect> {
         // Something of the shell's is on the layer: the desktop is drawn again when it leaves.
         if self.window.is_some() {
+            self.fly_there();
+            self.fly_drawn();
             self.desk.all = true;
             self.desk.dirty.clear();
             return None;
@@ -27,6 +34,7 @@ impl Launcher {
             self.take_thumbs(windows);
             self.panel_draw();
         }
+        self.fly_take(windows);
         let screen = Rect::new(0, 0, self.w, self.h);
         let mut rects: Vec<Rect> = std::mem::take(&mut self.desk.dirty);
         rects.extend(damage.iter().copied());
@@ -40,7 +48,7 @@ impl Launcher {
         if l >= r {
             return None;
         }
-        let d = Rect::new(l, t, r - l, b - t);
+        let d = self.with_glass(Rect::new(l, t, r - l, b - t));
         if std::mem::take(&mut self.desk.stale) {
             self.draw_back();
         }
@@ -49,11 +57,165 @@ impl Launcher {
             s = Surface::new(self.w, self.h);
         }
         self.paint_desk(&mut s, d, windows);
+        self.fly_drawn();
         self.redraws += (d.w * d.h) as u64;
         self.layers[Id::App as usize].s = s;
         self.layers[Id::App as usize].opaque = true;
         self.layers[Id::App as usize].touch(d);
+        if std::mem::take(&mut self.desk.back) {
+            self.glass_again();
+        }
         Some(d)
+    }
+
+    /// The window of another app that is over all others, and its place, while nothing needs to look at its picture
+    /// or lies between it and the screen. The chip can draw that one, if it can.
+    pub fn desk_live(&self) -> Option<(u32, Rect)> {
+        let rests = self.desk.on
+            && self.desk.fly.is_none()
+            && !self.desk_covered()
+            && !self.lock.on
+            && !self.recents.on
+            && self.desk.panel == Panel::None
+            && self.shade.open.x <= 0.0
+            && !self.shade.open.moving();
+        let top = self.desk.wins.iter().rev().find(|w| !w.min)?;
+        let theirs = self.desk.others.iter().any(|o| o.task == top.task);
+        (rests && theirs).then_some((top.task, top.rect))
+    }
+    pub fn desk_hole(&self) -> Option<u32> {
+        self.desk.hole
+    }
+    /// Leaves a window out of the picture from now on, or none.
+    pub fn desk_leave_out(&mut self, task: Option<u32>) {
+        let old = std::mem::replace(&mut self.desk.hole, task);
+        if old != task {
+            self.desk.back = old.is_some();
+            for t in [old, task].into_iter().flatten() {
+                if let Some(r) = self.desk.wins.iter().find(|w| w.task == t).map(|w| w.rect) {
+                    self.dirty(r);
+                }
+            }
+        }
+    }
+    /// What opened while a window was missing in the picture shows it, now that it is back.
+    fn glass_again(&mut self) {
+        if std::mem::take(&mut self.desk.page).is_some() {
+            self.panel_draw();
+        }
+        if self.shade.soft.take().is_some() && self.shade.open.to > 0.0 {
+            self.draw_shade();
+        }
+    }
+    /// What has to be painted for what other apps have drawn: nothing for the window that the chip draws, but now and
+    /// then the glass of the dock that it shines through.
+    pub fn desk_beyond(&mut self, mut damage: Vec<Rect>, t: f64) -> Vec<Rect> {
+        let hole = self.desk.hole;
+        let Some(w) = self.desk.wins.iter().find(|w| Some(w.task) == hole) else {
+            self.desk.seen_through.1 = false;
+            return damage;
+        };
+        if !w.menus.is_empty() {
+            return damage;
+        }
+        let r = w.rect;
+        let far = self.glass_reach();
+        let low = self.h - self.taskbar() - far;
+        let shines = far > 0 && !w.full && self.dock_y() < self.h;
+        let near = r.clip(&Rect::new(0, low, self.w, self.h - low));
+        damage.retain(|d| {
+            let inside = d.clip(&r) == *d;
+            self.desk.seen_through.1 |= inside && shines && !d.clip(&near).empty();
+            !inside
+        });
+        if self.desk.seen_through.1 && t - self.desk.seen_through.0 >= GLASS_AGAIN {
+            self.desk.seen_through = (t, false);
+            damage.push(near);
+        }
+        damage
+    }
+
+    /// From how far away light gets into the dock's glass.
+    fn glass_reach(&self) -> i32 {
+        let far = steel::look(Pane::Bar, &self.theme, self.k).spread * 3.0;
+        if self.blurs() {
+            far.ceil() as i32 + 1
+        } else {
+            0
+        }
+    }
+    /// What has to be drawn again when `d` changes: the dock too, where its glass shows some of that.
+    fn with_glass(&mut self, d: Rect) -> Rect {
+        let (far, y) = (self.glass_reach(), self.h - self.taskbar());
+        if d.y + d.h <= y - far {
+            return d;
+        }
+        self.desk.glass = None;
+        if self.dock_y() >= self.h || self.full_win().is_some() {
+            return d;
+        }
+        let l = (d.x - far).max(0);
+        let r = (d.x + d.w + far).min(self.w);
+        let t = d.y.min(self.dock_y());
+        Rect::new(l, t, r - l, self.h - t)
+    }
+    /// Keeps what is behind the dock, before that is drawn.
+    fn keep_under(
+        &mut self,
+        s: &Surface,
+        d: Rect,
+        windows: &mut dyn FnMut(&mut Surface, Rect, Show),
+    ) {
+        let h = (self.taskbar() + self.glass_reach()).min(self.h);
+        if (self.desk.under.w, self.desk.under.h) != (self.w, h) {
+            self.desk.under = Surface::new(self.w, h);
+        }
+        let top = self.h - h;
+        let r = d.clip(&Rect::new(0, top, self.w, h));
+        for y in r.y..r.y + r.h {
+            let (i, o) = ((y * s.w + r.x) as usize, ((y - top) * s.w + r.x) as usize);
+            let n = r.w as usize;
+            self.desk.under.px[o..o + n].copy_from_slice(&s.px[i..i + n]);
+        }
+        let hole = self
+            .desk
+            .wins
+            .iter()
+            .find(|w| self.desk.hole == Some(w.task));
+        let Some((task, r)) = hole.map(|w| (w.task, w.rect.clip(&r))) else {
+            return;
+        };
+        if r.empty() || !self.blurs() {
+            return;
+        }
+        // Here the window that is left out of the picture has to be in it.
+        let mut pic = Surface::new(self.w, self.h);
+        pic.clear(r, solid(self.theme.surface));
+        windows(&mut pic, r, Show::Window(task));
+        let from = Rect::new(r.x, r.y - top, r.w, r.h);
+        pic.draw(&self.desk.under, from, r.x, r.y, 1.0);
+        for y in r.y..r.y + r.h {
+            let (i, o) = (
+                (y * pic.w + r.x) as usize,
+                ((y - top) * pic.w + r.x) as usize,
+            );
+            let n = r.w as usize;
+            self.desk.under.px[o..o + n].copy_from_slice(&pic.px[i..i + n]);
+        }
+    }
+    /// The glass that all apps and all windows lie on, for the whole screen.
+    pub(super) fn page_glass(&mut self) -> &Surface {
+        let desk = &self.layers[Id::App as usize].s;
+        let from = if (desk.w, desk.h) == (self.w, self.h) {
+            desk
+        } else {
+            &self.wall
+        };
+        if self.desk.page.is_none() {
+            let all = Rect::new(0, 0, self.w, self.h);
+            self.desk.page = Some(self.behind_glass(from, all, Pane::Page, 0.86));
+        }
+        self.desk.page.get_or_insert_default()
     }
 
     /// A small picture of each window, for the task view.
@@ -135,7 +297,9 @@ impl Launcher {
         let from = full
             .and_then(|t| wins.iter().position(|w| w.task == t))
             .unwrap_or(0);
-        for w in wins[from..].iter().filter(|w| !w.min) {
+        let out = self.fly_out();
+        let there = |w: &&Win| !w.min && out != Some(w.task);
+        for w in wins[from..].iter().filter(there) {
             self.paint_window(s, d, w, windows);
         }
         self.desk
@@ -148,11 +312,12 @@ impl Launcher {
             let (m, z) = (self.px(6.0), self.zone_rect(z));
             let r = Rect::new(z.x + m, z.y + m, z.w - 2 * m, z.h - 2 * m);
             self.in_part(s, d, r, |l, s, r| {
-                let radius = l.px(16.0) as f32;
+                let radius = round::by(l.px(16.0) as f32);
                 s.round(r, radius, color(l.theme.primary, 0.20));
                 steel::frame(s, r, radius, &l.theme, l.k);
             });
         }
+        self.keep_under(s, d, windows);
         self.paint_top(s, d);
         self.paint_dock(s, d);
         for w in wins.iter().filter(|w| !w.min) {
@@ -184,7 +349,7 @@ impl Launcher {
         s.draw(&own, from, part.x, part.y, 1.0);
     }
 
-    fn paint_window(
+    pub(super) fn paint_window(
         &mut self,
         s: &mut Surface,
         d: Rect,
@@ -225,7 +390,11 @@ impl Launcher {
             return;
         }
         // The app's picture is a plain rectangle. What is outside of the round corners comes back after it.
-        let round = if w.max || w.full { 0 } else { self.px(ROUND) };
+        let round = if w.max || w.full {
+            0
+        } else {
+            self.px(round::by(ROUND))
+        };
         let g = w.rect;
         let corners: Vec<(Rect, bool, bool)> = [(false, true), (true, true)]
             .into_iter()
@@ -258,6 +427,9 @@ impl Launcher {
                 s.fill(inside, solid(self.theme.surface));
             }
             s.draw(&o.pic, from.clip(&o.pic.bounds()), inside.x, inside.y, 1.0);
+        } else if self.desk.hole == Some(w.task) {
+            // The chip draws it below this picture.
+            s.clear(inside, 0);
         } else {
             // In the colour of the surface until the app has drawn.
             s.fill(inside, solid(self.theme.surface));
@@ -282,7 +454,11 @@ impl Launcher {
         let f = self.frame_of(w);
         let mut s = Surface::new(f.w + 2 * m, f.h + 2 * m);
         let local = Rect::new(m, m, f.w, f.h);
-        let round = if w.max { 0.0 } else { self.px(ROUND) as f32 };
+        let round = if w.max {
+            0.0
+        } else {
+            self.px(round::by(ROUND)) as f32
+        };
         if !w.max {
             let (blur, alpha) = if w.front { (24.0, 0.50) } else { (13.0, 0.28) };
             s.soft_shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);
@@ -387,9 +563,25 @@ impl Launcher {
         if matches!(self.desk.panel, Panel::All | Panel::Tasks)
             && (self.wall.w, self.wall.h) == (self.w, self.h)
         {
-            let g = self.behind_glass(&self.wall, bar, Pane::Page, 0.86);
             let part = bar.clip(&d);
-            s.draw(&g, part, part.x, part.y, 1.0);
+            s.draw(self.page_glass(), part, part.x, part.y, 1.0);
+        }
+        for (i, r) in self.space_dots().into_iter().enumerate() {
+            let on = i == self.desk.space as usize;
+            let full = self.space_holds(i as u8) > 0;
+            let hover = self.desk.hover == Part::Space(i as u8);
+            let (ink, _) = self.ink();
+            self.in_part(s, d, r, |l, s, r| {
+                let (w, h) = (l.px(if on { 15.0 } else { 6.0 }), l.px(6.0));
+                let c = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
+                let much = match (on, hover, full) {
+                    (true, ..) => 0.95,
+                    (_, true, _) => 0.8,
+                    (.., true) => 0.6,
+                    _ => 0.3,
+                };
+                s.round(c, h as f32 / 2.0, color(ink, much));
+            });
         }
         let (notes, control) = self.ends();
         for (part, r, right) in [(Part::Notes, notes, false), (Part::Control, control, true)] {
@@ -485,16 +677,11 @@ impl Launcher {
         let t = self.theme.clone();
         let k = self.k;
         if !bar.clip(&d).empty() {
-            // Frosted, from how the wallpaper looks there.
-            let at = Rect::new(0, self.h - h, self.w, h);
+            // Frosted, from what is there.
+            let u = &self.desk.under;
+            let at = Rect::new(0, u.h - h, self.w, h);
             if self.desk.glass.is_none() {
-                let mut g = if (self.wall.w, self.wall.h) == (self.w, self.h) {
-                    self.behind_glass(&self.wall, at, Pane::Bar, 0.72)
-                } else {
-                    let mut g = Surface::new(at.w, at.h);
-                    g.clear(g.bounds(), solid(t.container));
-                    g
-                };
+                let mut g = self.behind_glass(u, at, Pane::Bar, 0.72);
                 let line = Rect::new(0, 0, at.w, self.px(1.0).max(1));
                 g.fill(line, color(0xffffff, if t.dark { 0.13 } else { 0.75 }));
                 self.desk.glass = Some(g);
@@ -703,7 +890,7 @@ fn restore_corner(s: &mut Surface, kept: &Surface, c: Rect, right: bool, low: bo
             let (a, b) = (s.px[i], kept.at(x, y));
             let t = (out * 256.0) as u32;
             let mix = |sh: u32| (((a >> sh & 255) * (256 - t) + (b >> sh & 255) * t) >> 8) << sh;
-            s.px[i] = 0xff00_0000 | mix(16) | mix(8) | mix(0);
+            s.px[i] = mix(24) | mix(16) | mix(8) | mix(0);
         }
     }
 }

@@ -28,8 +28,9 @@ pub struct Place {
 
 fn defaults() -> Map<String, Value> {
     let v = json!({
-        "seed": "#4285f4", "style": "harpia", "dark": true, "wallpaper": "harpia", "wallpaperInk": "",
+        "seed": "#4285f4", "style": "harpia", "dark": true, "wallpaper": "harpia", "wallpaperInk": "", "wallpaperDaily": false, "wallpaperDay": "", "iconFamily": true,
         "columns": 4, "rows": 4, "drawerColumns": 5, "labels": true, "showSearch": true, "showGlance": true, "clock24": true,
+        "hidden": [], "corners": 1.0,
         "home": ["calculator", "clock", "files", "notes", "settings"],
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
         "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
@@ -38,10 +39,10 @@ fn defaults() -> Map<String, Value> {
     });
     let more = json!({
         "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "wifiStyle": "arcs", "signalStyle": "steps", "signalWord": true, "nightLight": false, "nightAuto": false, "nightWarmth": 0.55, "chargeShow": true, "tapToLock": true, "showNotifIcons": true, "fontScale": 1.0,
-        "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockNotes": true,
-        "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
+        "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockDelay": 0, "lockNotes": true,
+        "displaySize": 1.0, "modes": {}, "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
-        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
+        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "deskSpaces": 4, "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdShow": "always", "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
         "termSize": 13.0, "termKeys": true, "termColors": true, "termAuto": false,
         "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock","desktop"]
     });
@@ -139,7 +140,9 @@ impl Config {
 
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 29] = [
+        const UNSEEN: [&str; 34] = [
+            "wallpaperDaily",
+            "wallpaperDay",
             "nightLight",
             "nightAuto",
             "nightWarmth",
@@ -152,6 +155,7 @@ impl Config {
             "powerSleeps",
             "tapToWake",
             "lockOnStart",
+            "lockDelay",
             "lockGlass",
             "headsUp",
             "dnd",
@@ -169,6 +173,9 @@ impl Config {
             "termSize",
             "termColors",
             "settingsPage",
+            // The session sees to these itself.
+            "displaySize",
+            "modes",
         ];
         !UNSEEN.contains(&key)
     }
@@ -233,6 +240,26 @@ impl Config {
             h.push(id.into());
             self.all.insert("home".into(), json!(h));
         }
+    }
+    /// Hides an app everywhere, or shows it in the app list again.
+    pub fn hide(&mut self, id: &str, on: bool) {
+        let mut l = self.list("hidden");
+        l.retain(|a| a != id);
+        if on {
+            l.push(id.into());
+            let folders: Vec<String> = self.all["folders"]
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            for f in folders {
+                if self.folder(&f).is_some_and(|f| f.1.iter().any(|a| a == id)) {
+                    self.out_of_folder(&f, id);
+                }
+            }
+            self.remove_home(id);
+            self.remove_dock(id);
+        }
+        self.all.insert("hidden".into(), json!(l));
     }
     pub fn add_dock(&mut self, id: &str) {
         let mut d = self.list("dock");
@@ -491,6 +518,16 @@ fn page_navigation_preserves_home_cache() {
     assert!(!old.redraw_needed(&new));
     new.all.insert("labels".into(), false.into());
     assert!(old.redraw_needed(&new));
+}
+
+/// [`Config::hide`] for an app's settings.
+pub fn hide(cfg: &mut Settings, id: &str, on: bool) {
+    let mut c = Config(Settings {
+        file: cfg.file.clone(),
+        all: std::mem::take(&mut cfg.all),
+    });
+    c.hide(id, on);
+    cfg.all = c.0.all;
 }
 
 /// Everything back as it was, except that the setup was done.

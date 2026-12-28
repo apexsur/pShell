@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use super::radio::Which;
 use super::*;
 use std::path::Path;
+
+mod moving;
 
 struct Hand {
     l: Launcher,
@@ -37,6 +40,9 @@ impl Hand {
         for _ in 0..(s * 60.0) as i32 {
             self.t += 1.0 / 60.0;
             self.l.tick(self.t, 1.0 / 60.0);
+            if self.l.desktop() {
+                self.l.desk_paint(&[], &mut |_, _, _| {});
+            }
             let scene = self.l.scene();
             assert!(scene.len() <= 3, "{scene:?}");
             // The first Tegras add up the upper two layers where both are. Allowed only while an icon is carried.
@@ -492,6 +498,168 @@ fn an_app_comes_and_goes() {
     a.wait(1.0);
     assert!(a.l.front().is_none() && a.l.actions() == [Action::Home]);
     assert_eq!(a.l.scene().len(), 2);
+}
+
+/// A program in front, on a phone with its strip or with a home button.
+fn typing_in(show: &str, nav: &str) -> Hand {
+    let set = [("kbdShow", show.into()), ("nav", nav.into())];
+    let mut a = launcher(412, 869, 1, &set);
+    a.l.desk_keyboard(false);
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    a.l.actions();
+    a
+}
+
+#[test]
+fn the_keyboard_can_stay_away() {
+    for (show, real, up) in [
+        ("always", false, true),
+        ("always", true, true),
+        ("auto", false, true),
+        ("auto", true, false),
+        ("never", false, false),
+        ("never", true, false),
+    ] {
+        let mut a = typing_in(show, "swipes");
+        a.l.desk_keyboard(real);
+        let full = a.l.app_area().h;
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.to, Typing::App);
+        assert_eq!(a.l.keys.up.x > 0.0, up, "{show} {real}");
+        assert_eq!(a.l.app_area().h < full, up, "{show} {real}");
+        // Back puts it away first, but only where there is one to see.
+        a.l.go(nav::Go::Back);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.up.x, 0.0);
+        assert_eq!(a.l.actions().contains(&Action::Back), !up, "{show} {real}");
+    }
+}
+
+#[test]
+fn a_real_keyboard_comes_and_goes() {
+    for (show, down) in [("always", false), ("auto", true)] {
+        let mut a = typing_in(show, "swipes");
+        let full = a.l.app_area().h;
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        for _ in 0..2 {
+            a.l.desk_keyboard(true);
+            a.wait(1.0);
+            assert_eq!(a.l.keys.up.x == 0.0, down);
+            assert_eq!(a.l.app_area().h == full, down);
+            assert_eq!(a.l.keys.to, Typing::App);
+            a.l.desk_keyboard(false);
+            a.wait(1.0);
+            assert!(a.l.keys.up.x > 0.0 && a.l.app_area().h < full);
+        }
+        a.write("a");
+        assert_eq!(a.l.actions(), [Action::Type(Key::Char('a'))]);
+        // Nothing is typed into: it doesn't come by itself.
+        a.l.hide_app_keys();
+        a.l.desk_keyboard(true);
+        a.l.desk_keyboard(false);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.up.x, 0.0);
+    }
+}
+
+#[test]
+fn the_keyboard_comes_by_hand() {
+    for show in ["always", "auto", "never"] {
+        for (way, field) in [
+            ("swipes", false),
+            ("swipes", true),
+            ("key", false),
+            ("key", true),
+        ] {
+            let mut a = typing_in(show, way);
+            a.l.desk_keyboard(true);
+            if field && show != "always" {
+                a.l.show_keys(Typing::App);
+                a.wait(0.5);
+                assert_eq!(a.l.keys.up.x, 0.0);
+            }
+            let by_hand = |a: &mut Hand| {
+                if way == "key" {
+                    a.pull((206.0, 867.0), (206.0, 600.0));
+                } else {
+                    a.press(390.0, 860.0);
+                }
+                a.wait(1.0);
+            };
+            by_hand(&mut a);
+            assert!(a.l.keys.up.x > 0.0, "{show} {way} {field}");
+            // The field it opened in may ask again.
+            a.l.show_keys(Typing::App);
+            a.wait(0.5);
+            assert!(a.l.keys.up.x > 0.0);
+            a.l.actions();
+            a.write("a");
+            assert_eq!(a.l.actions(), [Action::Type(Key::Char('a'))]);
+            if way == "key" {
+                a.l.go(nav::Go::Back);
+                a.wait(1.0);
+            } else {
+                by_hand(&mut a);
+            }
+            assert_eq!(a.l.keys.up.x, 0.0, "{show} {way} {field}");
+            // Once only.
+            a.l.show_keys(Typing::App);
+            a.wait(0.5);
+            assert_eq!(a.l.keys.up.x > 0.0, show == "always");
+        }
+    }
+}
+
+#[test]
+fn a_password_always_gets_the_keyboard() {
+    let (mut a, d) = pinned("lockkeys", 412, 869);
+    a.l.cfg.all.insert("kbdShow".into(), "never".into());
+    a.l.desk_keyboard(true);
+    a.l.lock_now();
+    a.wait(0.5);
+    a.pull((206.0, 780.0), (206.0, 430.0));
+    a.wait(1.0);
+    // The account's password instead of the PIN.
+    let other = |h: &&(Rect, locker::Press)| matches!(h.1, locker::Press::Other);
+    let r = a.l.lock.hits.iter().find(other).unwrap().0;
+    a.press(r.middle().0, r.middle().1);
+    a.wait(1.0);
+    assert!(a.l.locked() && a.l.keys.to == Typing::Lock);
+    assert!(a.l.keys.up.x > 0.0);
+    a.write("a");
+    assert_eq!(a.l.lock.typed, "a");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn our_own_fields_without_the_keyboard() {
+    // The app list: a real keyboard searches, and one Back closes it.
+    let mut a = launcher(412, 869, 0, &[("kbdShow", "never".into())]);
+    a.wait(0.1);
+    let (x, y) = a.l.d.search.middle();
+    a.press(x, y);
+    a.wait(1.5);
+    assert!(a.l.opened() && a.l.keys.to == Typing::Search);
+    assert_eq!(a.l.keys.up.x, 0.0);
+    a.l.hard_key(46, 1);
+    assert_eq!(a.l.query, "c");
+    a.l.go(nav::Go::Back);
+    a.wait(1.0);
+    assert!(!a.l.opened());
+    // One of our apps closes with one Back too.
+    a.l.show("notes", "");
+    a.wait(1.0);
+    a.l.show_keys(Typing::Native);
+    a.wait(0.5);
+    assert_eq!(a.l.keys.up.x, 0.0);
+    a.l.go(nav::Go::Back);
+    a.wait(1.0);
+    assert!(a.l.front().is_none());
 }
 
 #[test]
@@ -1058,8 +1226,9 @@ impl Hand {
             self.press((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
         }
         while self.l.lock.busy.is_some() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            self.wait(0.02);
+            // No faster than the check itself, or on a busy computer the screen goes off first.
+            std::thread::sleep(std::time::Duration::from_millis(17));
+            self.wait(1.01 / 60.0);
         }
         self.wait(1.0);
     }
@@ -1386,6 +1555,740 @@ fn unlocking_with_a_finger() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+impl Hand {
+    /// Swipes a lock screen without a PIN away.
+    fn swipe_in(&mut self) {
+        let (x, h) = (self.l.w as f32 / 2.0, self.l.h as f32);
+        self.pull((x, h * 0.8), (x, h * 0.3));
+        assert!(self.l.lock.on && self.l.lock.up.to == h, "it is on its way");
+    }
+    /// One finger along these places, one every frame. The lock screen may only go further away meanwhile.
+    fn along(&mut self, places: &[(f32, f32)], what: &str) {
+        let mut up = self.l.lock.up.x;
+        let last = places.len() - 1;
+        for (i, (x, y)) in places.iter().enumerate() {
+            let t = if i == 0 { Touch::Down } else { Touch::Move };
+            self.l.finger(t, 0, *x, *y, self.t);
+            if i == last {
+                self.l.finger(Touch::Up, 0, *x, *y, self.t);
+            }
+            self.wait(1.01 / 60.0);
+            let l = &self.l.lock;
+            assert!(!l.on || l.up.x >= up, "{what}: back at {i}");
+            up = l.up.x;
+        }
+        self.wait(1.0);
+        assert!(!self.l.lock.on, "{what}: it stays");
+    }
+}
+
+/// Once it is unlocked, no finger brings the lock screen back.
+#[test]
+fn a_lock_screen_that_leaves_is_gone() {
+    use crate::services::finger::Verdict;
+    for (w, h) in [(412, 869), (320, 568), (1280, 800)] {
+        for (glass, blur) in [(true, true), (true, false), (false, false)] {
+            let (mut a, d) = pinned(&format!("leaves{w}{glass}{blur}"), w, h);
+            a.l.cfg.all.insert("lockGlass".into(), glass.into());
+            a.l.cfg.all.insert("blur".into(), blur.into());
+            let (x, y) = (w as f32 / 2.0, h as f32 / 2.0);
+            let tap = vec![(x, y); 3];
+            let hold = vec![(x, y); 50];
+            let way = |y1: f32| (0..=10).map(|i| (x, y + y1 * i as f32 / 10.0)).collect();
+            let (up, down): (Vec<_>, Vec<_>) = (way(-y * 0.7), way(y * 0.7));
+            for by in ["finger", "pad and finger", "swipe"] {
+                if by == "swipe" {
+                    std::fs::remove_file(d.join("lock.json")).unwrap();
+                }
+                for (name, places) in [("tap", &tap), ("hold", &hold), ("up", &up), ("down", &down)]
+                {
+                    for after in [0.0, 0.05, 0.15, 0.3] {
+                        a.l.lock_now();
+                        a.wait(0.5);
+                        if by == "swipe" {
+                            a.swipe_in();
+                        } else {
+                            if by != "finger" {
+                                a.pull((x, h as f32 * 0.9), (x, y));
+                                a.wait(0.5);
+                            }
+                            a.l.finger_said(Verdict::Match);
+                        }
+                        a.wait(after);
+                        a.along(places, &format!("{w} {glass} {by} {name} {after}"));
+                        // Whatever that opened.
+                        a.l.shade.open.jump(0.0);
+                        a.l.close_over();
+                        a.l.home();
+                        a.wait(1.0);
+                    }
+                }
+            }
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+}
+
+/// It is as if it were gone already: what is below it can be used.
+#[test]
+fn touches_reach_what_is_below_a_leaving_lock_screen() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        let mut a = launcher(w, h, 3, &[]);
+        a.wait(0.5);
+        let icon = a.icon(&a.l.placed[0].0.clone());
+        let (x, y) = (w as f32 / 2.0, h as f32);
+        a.l.lock_now();
+        a.wait(0.5);
+        a.swipe_in();
+        a.press(icon.0, icon.1);
+        assert!(a.l.lock.on, "still on its way");
+        assert!(a.l.window.is_some(), "the app opens");
+        a.wait(1.5);
+        a.l.home();
+        a.l.window = None;
+        a.wait(1.0);
+        a.l.lock_now();
+        a.wait(0.5);
+        a.swipe_in();
+        a.pull((x, y * 0.6), (x, y * 0.1));
+        a.wait(1.0);
+        assert!(a.l.opened() && !a.l.lock.on);
+    }
+}
+
+/// A finger that was on the lock screen as it was unlocked in another way does nothing any more.
+#[test]
+fn a_finger_left_on_the_lock_screen_lets_go() {
+    use crate::services::finger::Verdict;
+    for pad in [false, true] {
+        let (mut a, d) = pinned(&format!("lefton{pad}"), 412, 869);
+        a.l.lock_now();
+        a.wait(0.5);
+        if pad {
+            a.pull((206.0, 780.0), (206.0, 430.0));
+            a.wait(0.5);
+        }
+        a.l.finger(Touch::Down, 0, 206.0, 700.0, a.t);
+        a.wait(0.1);
+        a.l.finger(Touch::Move, 0, 206.0, 600.0, a.t);
+        a.l.finger_said(Verdict::Match);
+        a.wait(0.1);
+        let up = a.l.lock.up.x;
+        assert!(up > 0.0, "it doesn't wait for the finger");
+        a.l.finger(Touch::Move, 0, 206.0, 690.0, a.t);
+        a.wait(0.05);
+        assert!(a.l.lock.up.x > up);
+        a.l.finger(Touch::Up, 0, 206.0, 690.0, a.t);
+        a.wait(1.0);
+        assert!(!a.l.lock.on && !a.l.opened() && a.l.front().is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn locking_again_while_it_leaves() {
+    use crate::services::finger::Verdict;
+    for (w, h) in [(412, 869), (1280, 800)] {
+        for desk in [false, true] {
+            let (mut a, d) = pinned(&format!("again{w}{desk}"), w, h);
+            a.l.set_desktop(desk);
+            let (x, y) = (w as f32 / 2.0, h as f32);
+            for power in [false, true] {
+                for after in [0.0, 0.05, 0.15, 0.3] {
+                    a.l.lock_now();
+                    a.wait(0.5);
+                    a.l.finger_said(Verdict::Match);
+                    a.wait(after);
+                    // A finger is busy below it as it locks.
+                    a.l.finger(Touch::Down, 0, x, y * 0.6, a.t);
+                    a.wait(0.02);
+                    assert!(a.l.lock.on && !a.l.locked());
+                    if power {
+                        a.l.power_button(true, a.t);
+                        a.l.power_button(false, a.t);
+                        assert!(a.l.is_dark() && a.l.locked());
+                        a.l.set_screen(true);
+                    } else {
+                        a.l.lock_now();
+                    }
+                    a.l.actions();
+                    a.l.finger(Touch::Move, 0, x, y * 0.1, a.t);
+                    a.l.finger(Touch::Up, 0, x, y * 0.1, a.t);
+                    a.pull((x, 3.0), (x, y * 0.8));
+                    a.press(x, y * 0.5);
+                    a.l.hard_key(125, 1);
+                    a.l.hard_key(125, 0);
+                    for _ in 0..60 {
+                        a.wait(1.01 / 60.0);
+                        assert!(a.l.locked() && a.l.mouse_taps() && a.l.lock.up.x == 0.0);
+                        assert!(a.l.scene().iter().all(|p| p.id == Id::Lock));
+                    }
+                    assert!(a.l.front().is_none() && !a.l.opened() && a.l.shade.open.x == 0.0);
+                    assert!(
+                        !a.l.actions()
+                            .iter()
+                            .any(|x| matches!(x, Action::Launch(_) | Action::Finger(..)))
+                    );
+                }
+            }
+            // And the PIN still opens it.
+            a.pin("1234");
+            assert!(!a.l.lock.on);
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+}
+
+/// The right PIN, but the power button was pressed before it was checked.
+#[test]
+fn a_late_answer_does_not_unlock() {
+    for (n, power) in [false, true].into_iter().enumerate() {
+        let (mut a, d) = pinned(&format!("late{n}"), 412, 869);
+        a.l.lock_now();
+        a.wait(0.5);
+        for c in "1234".chars() {
+            a.l.lock_hard(Key::Char(c));
+        }
+        a.l.lock_hard(Key::Enter);
+        assert!(a.l.lock.busy.is_some());
+        if power {
+            a.l.power_button(true, a.t);
+            a.l.power_button(false, a.t);
+            assert!(a.l.is_dark());
+        } else {
+            a.l.lock_now();
+        }
+        while a.l.lock.busy.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.wait(0.02);
+        }
+        a.wait(1.0);
+        assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+        assert!(a.l.lock.hint.is_empty() && !a.l.lock.asking);
+        // The next one counts again.
+        a.l.set_screen(true);
+        a.wait(0.5);
+        a.pin("1234");
+        assert!(!a.l.lock.on);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+thread_local! {
+    /// How long the device of a test has been on.
+    static UPTIME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+fn later(s: f64) {
+    UPTIME.set(UPTIME.get().map(|t| t + s));
+}
+/// One with a PIN that asks for it so many seconds after the screen went off.
+fn delayed(name: &str, delay: i64) -> (Hand, std::path::PathBuf) {
+    let (mut a, d) = pinned(name, 412, 869);
+    UPTIME.set(Some(5000.0));
+    a.l.lock.uptime = || UPTIME.get();
+    a.l.cfg.all.insert("lockDelay".into(), delay.into());
+    a.wait(0.2);
+    (a, d)
+}
+impl Hand {
+    fn power(&mut self) {
+        self.l.power_button(true, self.t);
+        self.wait(0.1);
+        self.l.power_button(false, self.t);
+        self.wait(1.0);
+    }
+    /// Swipes up on the lock screen. Whether that was enough; otherwise the pad must be there.
+    fn swipe_opens(&mut self) -> bool {
+        assert!(!self.l.is_dark() && self.l.locked() && !self.l.lock.asking);
+        self.pull((206.0, 780.0), (206.0, 260.0));
+        self.wait(1.0);
+        assert_eq!(self.l.lock.on, self.l.lock.asking);
+        !self.l.lock.on
+    }
+}
+
+#[test]
+fn it_asks_again_after_the_delay() {
+    for (n, delay) in [60, 300, 900, 1800, 3600].into_iter().enumerate() {
+        let (mut a, d) = delayed(&format!("delay{n}"), delay);
+        for by_itself in [false, true] {
+            for (after, opens) in [(delay as f64 - 1.0, true), (delay as f64, false)] {
+                if by_itself {
+                    a.l.cfg.all.insert("screenTimeout".into(), 5.into());
+                    a.wait(6.0);
+                    a.l.cfg.all.insert("screenTimeout".into(), 0.into());
+                } else {
+                    a.power();
+                }
+                assert!(a.l.is_dark() && a.l.locked());
+                later(after);
+                a.power();
+                assert_eq!(a.swipe_opens(), opens, "{delay} {by_itself} {after}");
+                if !opens {
+                    a.l.lock_now();
+                    a.pin("1234");
+                }
+                assert!(!a.l.lock.on);
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// Every time is what it does at first, and what it does with a setting that makes no sense.
+#[test]
+fn it_asks_at_once_without_a_delay() {
+    let (mut a, d) = pinned("nodelay", 412, 869);
+    assert_eq!(a.l.cfg.num("lockDelay"), 0.0);
+    a.power();
+    a.power();
+    assert!(!a.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+    for (n, delay) in [0, -60].into_iter().enumerate() {
+        let (mut a, d) = delayed(&format!("nodelay{n}"), delay);
+        a.power();
+        a.power();
+        assert!(!a.swipe_opens(), "{delay}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    let (mut a, d) = delayed("longdelay", i64::MAX);
+    a.power();
+    later(3600.0);
+    a.power();
+    assert!(!a.swipe_opens(), "never longer than an hour");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn the_delay_counts_sleep_and_not_the_date() {
+    let (mut a, d) = delayed("delaysleep", 300);
+    for (slept, opens) in [(290.0, true), (300.0, false)] {
+        a.power();
+        a.l.sleeps(true, false);
+        later(slept);
+        a.l.sleeps(false, true);
+        a.wait(0.5);
+        assert_eq!(a.swipe_opens(), opens, "{slept}");
+        a.l.lock_now();
+        a.pin("1234");
+    }
+    // Sleeping again and again gives no more time, nor does looking at it.
+    a.power();
+    for _ in 0..3 {
+        later(100.0);
+        a.l.sleeps(true, false);
+        a.l.sleeps(false, true);
+        a.wait(0.2);
+        a.power();
+    }
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // Another date is only another date.
+    a.power();
+    a.l.set_time("03:00", "Friday", "1 January");
+    later(299.0);
+    a.power();
+    assert!(a.swipe_opens());
+    a.power();
+    a.l.set_time("14:35", "Monday", "14 December");
+    later(300.0);
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // No clock, or one that went back: it asks.
+    for t in [None, Some(10.0)] {
+        UPTIME.set(Some(5000.0));
+        a.power();
+        UPTIME.set(t);
+        a.power();
+        assert!(!a.swipe_opens(), "{t:?}");
+        a.l.lock_now();
+        a.pin("1234");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn locking_by_hand_asks_within_the_delay() {
+    let (mut a, d) = delayed("delayhand", 3600);
+    let ways: [(&str, fn(&mut Hand)); 5] = [
+        ("logo and L", |a| {
+            a.l.set_desktop(true);
+            a.wait(0.5);
+            a.l.hard_key(125, 1);
+            a.l.hard_key(38, 1);
+            a.l.hard_key(38, 0);
+            a.l.hard_key(125, 0);
+            a.l.set_desktop(false);
+        }),
+        ("menu", |a| {
+            a.l.open_menu();
+            let (r, _) = a.l.lock.choices[0];
+            let (x, y) = r.middle();
+            a.press(x, y);
+        }),
+        ("by name", |a| a.l.lock_now()),
+        ("dark already", |a| {
+            a.power();
+            a.l.lock_now();
+            a.power();
+        }),
+        ("with the screen off after it", |a| {
+            a.l.lock_now();
+            a.power();
+            a.l.sleeps(true, false);
+            a.l.sleeps(false, true);
+            a.wait(0.5);
+        }),
+    ];
+    for (name, lock) in ways {
+        lock(&mut a);
+        a.wait(0.5);
+        assert!(!a.swipe_opens(), "{name}");
+        a.l.lock_now();
+        a.pin("1234");
+        assert!(!a.l.lock.on, "{name}");
+    }
+    // The tile.
+    a.pull((206.0, 3.0), (206.0, 800.0));
+    a.wait(1.0);
+    a.pull((206.0, 200.0), (206.0, 800.0));
+    a.wait(1.0);
+    let tile = a.l.shade.hits.iter().find(|h| h.1 == shade::Item::Lock);
+    let (x, y) = tile.expect("the tile is there").0.middle();
+    a.press(x, y);
+    a.wait(0.5);
+    assert!(!a.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_restart_asks_within_the_delay() {
+    let (mut a, d) = delayed("delaystart", 3600);
+    a.power();
+    let l = Launcher::new(
+        412,
+        869,
+        1.0,
+        Config::load(&d.join("settings.json")),
+        vec![],
+    );
+    let mut b = Hand {
+        l: l.unwrap(),
+        t: 1.0,
+    };
+    b.l.lock.uptime = a.l.lock.uptime;
+    b.l.cfg.all.insert("lockDelay".into(), 3600.into());
+    b.l.lock_at_start();
+    b.wait(0.5);
+    b.power();
+    b.power();
+    assert!(!b.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn wrong_tries_ask_within_the_delay() {
+    use crate::services::finger::Verdict;
+    let (mut a, d) = delayed("delaywrong", 3600);
+    // A wrong finger, while a swipe would have been enough.
+    a.power();
+    a.power();
+    a.l.finger_said(Verdict::No);
+    assert!(!a.swipe_opens());
+    // A wrong PIN, then the right finger: that PIN is not forgotten.
+    a.l.lock_now();
+    a.pin("9999");
+    a.l.lock_now();
+    a.wait(0.5);
+    a.l.finger_said(Verdict::Match);
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    a.power();
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    a.power();
+    a.power();
+    assert!(a.swipe_opens(), "the right one settles it");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn what_opens_it_within_the_delay() {
+    let (mut a, d) = delayed("delayopen", 60);
+    // A password typed out of habit stays out of what is below.
+    a.power();
+    a.power();
+    for c in "12".chars() {
+        a.l.lock_hard(Key::Char(c));
+    }
+    assert!(a.l.locked() && a.l.lock.typed.is_empty() && !a.l.lock.asking);
+    a.l.lock_hard(Key::Enter);
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    a.power();
+    a.power();
+    a.l.lock_home();
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    // The time is over while a finger lifts it: it falls back, and then it asks.
+    a.power();
+    a.power();
+    a.l.finger(Touch::Down, 0, 206.0, 780.0, a.t);
+    a.wait(0.05);
+    a.l.finger(Touch::Move, 0, 206.0, 300.0, a.t);
+    assert!(a.l.lock.up.x > 400.0);
+    later(60.0);
+    a.l.finger(Touch::Up, 0, 206.0, 300.0, a.t);
+    a.wait(1.0);
+    assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // Touches work at once, also while it is still on its way up.
+    a.power();
+    a.power();
+    a.swipe_in();
+    let places: Vec<_> = (0..=10).map(|i| (206.0, 400.0 + 30.0 * i as f32)).collect();
+    a.along(&places, "within the delay");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// What notifications say stays hidden as long as it is locked, whatever opens it.
+#[test]
+fn hidden_notifications_stay_hidden_within_the_delay() {
+    let (mut a, d) = delayed("delaynotes", 3600);
+    a.l.cfg.all.insert("lockNotes".into(), false.into());
+    a.l.cfg.all.insert("headsUp".into(), false.into());
+    let mut looks = vec![];
+    for body in ["The first secret", "Something else entirely"] {
+        a.l.note(Note {
+            id: 7,
+            app: "Mail".into(),
+            from: String::new(),
+            title: "Anna".into(),
+            body: body.into(),
+            opens: true,
+            urgent: false,
+        });
+        a.power();
+        a.power();
+        a.wait(1.0);
+        assert_eq!(a.l.shade.notes.len(), 1);
+        looks.push(a.l.layers[Id::Lock as usize].s.px.clone());
+        assert!(a.swipe_opens());
+    }
+    assert!(looks[0] == looks[1], "it shows what they say");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+impl Hand {
+    /// Waits for what is done on threads.
+    fn until(&mut self, what: &str, f: impl Fn(&Hand) -> bool) {
+        for _ in 0..500 {
+            if f(self) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.wait(0.02);
+        }
+        panic!("{what}");
+    }
+    fn rows(&self) -> Vec<String> {
+        let rows = self.prefs().view.body.iter();
+        rows.filter_map(|i| match i {
+            crate::native::Item::Row(r) => Some(r.title.clone()),
+            _ => None,
+        })
+        .collect()
+    }
+    fn method(&self) -> crate::users::lock::Method {
+        crate::users::lock::Vault::load(self.l.cfg.dir()).method()
+    }
+}
+const OWN: &str = "Use your phone's password";
+
+/// Somebody with a PIN keeps it, until they choose the password and type both.
+#[test]
+fn from_a_pin_to_the_password() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("topassword", 412, 869);
+    let kept = std::fs::read(d.join("lock.json")).unwrap();
+    a.l.show("prefs", "Security");
+    a.until("the offer", |a| a.rows().iter().any(|r| r == OWN));
+    a.wait(1.0);
+    assert_eq!(std::fs::read(d.join("lock.json")).unwrap(), kept);
+    for (now, password, to) in [
+        ("", "secret", Method::Pin),
+        ("9999", "secret", Method::Pin),
+        ("1234", "wrong", Method::Pin),
+        ("1234", "secret", Method::Password),
+    ] {
+        a.choose((13, 2));
+        assert!(a.l.host_asks());
+        a.write(now);
+        a.l.typed(Key::Enter);
+        a.wait(0.1);
+        a.write(password);
+        a.l.typed(Key::Enter);
+        a.until("an answer", |a| {
+            let v = &a.prefs().view;
+            v.said == "Done"
+                || v.dialog.as_ref().is_some_and(|d| {
+                    d.body.iter().any(|i| {
+                        matches!(i, crate::native::Item::Text { text, .. } if text.starts_with("That is"))
+                    })
+                })
+        });
+        assert_eq!(a.method(), to, "{now} {password}");
+        if a.l.host_asks() {
+            a.choose((12, 0));
+        }
+    }
+    a.wait(0.5);
+    assert!(!a.rows().iter().any(|r| r == OWN));
+    // Its delay is a choice there too.
+    let list = a.chips("Ask for the password");
+    assert!(list.len() == 6 && list[0].1);
+    a.choose(list[2].2);
+    assert_eq!(a.l.cfg.num("lockDelay"), 300.0);
+    assert!(a.l.actions().contains(&Action::Save(vec!["lockDelay"])));
+    // And the lock screen wants that one.
+    a.l.lock_now();
+    a.wait(0.5);
+    for c in "secret".chars() {
+        a.l.lock_hard(Key::Char(c));
+    }
+    assert_eq!(a.l.pad_says(), "Your phone's password");
+    a.l.lock_hard(Key::Enter);
+    a.until("it opens", |a| !a.l.lock.on);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Where the account can't be checked nobody can choose it, and a PIN still works.
+#[test]
+fn settings_without_a_password_to_check() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("unable", 412, 869);
+    a.l.show("prefs", "Security");
+    a.until("the offer", |a| a.rows().iter().any(|r| r == OWN));
+    a.wait(1.0);
+    let no = crate::native::Able(Err("Your account has no password".into()));
+    a.l.hosts.send.send(("@prefs", Box::new(no))).unwrap();
+    a.until("no offer", |a| !a.rows().iter().any(|r| r == OWN));
+    a.choose((13, 2));
+    assert!(!a.l.host_asks() && a.method() == Method::Pin);
+    assert_eq!(
+        a.prefs().view.said,
+        "Your account has no password. You can use a PIN."
+    );
+    a.choose((13, 1));
+    assert!(a.l.host_asks(), "another PIN can be set");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn setup_offers_the_password_first() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("setuppass", 412, 869);
+    std::fs::remove_file(d.join("lock.json")).unwrap();
+    a.l.show("setup", "");
+    a.wait(1.0);
+    for _ in 0..4 {
+        a.choose((100, 0));
+        a.wait(0.5);
+    }
+    assert_eq!(a.rows()[..3], ["Your phone's password", "PIN", "Swipe"]);
+    a.choose((13, 2));
+    a.write("secret");
+    a.l.typed(Key::Enter);
+    a.until("it is set", |a| a.method() == Method::Password);
+    a.l.lock_at_start();
+    assert!(a.l.locked());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn half_a_swipe_does_not_unlock() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        let (x, y) = (w as f32 / 2.0, h as f32 * 0.7);
+        a.l.lock_now();
+        a.wait(0.5);
+        for _ in 0..2 {
+            a.l.finger(Touch::Down, 0, x, y, a.t);
+            for i in 1..=30 {
+                a.wait(1.01 / 60.0);
+                let up = h as f32 * 0.15 * i as f32 / 30.0;
+                a.l.finger(Touch::Move, 0, x, y - up, a.t);
+            }
+            a.wait(0.3);
+            assert!(a.l.locked() && a.l.lock.up.x > 0.0);
+            a.l.finger(Touch::Up, 0, x, y - h as f32 * 0.15, a.t);
+            // It is still locked as it falls back: a tap there is the lock screen's.
+            a.wait(0.05);
+            assert!(a.l.locked());
+            a.press(x, y);
+            a.wait(1.0);
+            assert!(a.l.locked() && a.l.lock.up.x == 0.0 && a.l.front().is_none());
+        }
+    }
+}
+
+/// With windows the session asks who gets the mouse and the fingers: the desktop, as soon as it is unlocked.
+#[test]
+fn the_desktop_can_be_used_while_the_lock_screen_leaves() {
+    for finger in [false, true] {
+        for after in [0.0, 0.05, 0.15, 0.3] {
+            let mut a = launcher(1280, 800, 0, &[]);
+            a.l.set_desktop(true);
+            a.l.desk_windows(vec![super::desktop::Win {
+                task: 1,
+                app: "clock".into(),
+                rect: Rect::new(300, 200, 400, 300),
+                front: true,
+                bar: true,
+                ..Default::default()
+            }]);
+            a.l.lock_now();
+            a.wait(0.5);
+            assert!(a.l.mouse_taps(), "the lock screen gets it");
+            a.swipe_in();
+            a.wait(after);
+            let mut up = a.l.lock.up.x;
+            for (i, x) in [500.0, 520.0, 560.0, 600.0].into_iter().enumerate() {
+                // By the title bar, to the right.
+                assert!(!a.l.mouse_taps() && a.l.lock.on);
+                if finger {
+                    let t = if i == 0 { Touch::Down } else { Touch::Move };
+                    a.l.desk_finger(t, 0, x, 185.0);
+                } else {
+                    a.l.desk_move(x, 185.0);
+                    if i == 0 {
+                        a.l.desk_button(0x110, true);
+                    }
+                }
+                a.wait(1.01 / 60.0);
+                assert!(a.l.lock.up.x > up || !a.l.lock.on);
+                up = a.l.lock.up.x;
+            }
+            if finger {
+                a.l.desk_finger(Touch::Up, 0, 600.0, 185.0);
+            } else {
+                a.l.desk_button(0x110, false);
+            }
+            assert_eq!(a.l.desk.wins[0].rect.x, 400, "the window came along");
+            a.wait(1.0);
+            assert!(!a.l.lock.on && !a.l.mouse_taps());
+        }
+    }
+}
+
 #[test]
 fn recent_apps() {
     for (w, h) in [(412, 869), (1280, 800)] {
@@ -1394,7 +2297,7 @@ fn recent_apps() {
         let up_and_hold = |a: &mut Hand| {
             a.l.finger(Touch::Down, 1, wf / 2.0, hf - 2.0, a.t);
             for i in 1..=10 {
-                a.wait(0.016);
+                a.wait(0.02);
                 a.l.finger(Touch::Move, 1, wf / 2.0, hf - 2.0 - 20.0 * i as f32, a.t);
             }
             a.wait(0.5);
@@ -1450,6 +2353,52 @@ fn recent_apps() {
         a.l.window_gone("x0");
         assert_eq!(ids(&a), ["@notes"]);
     }
+}
+
+/// Windows of the portal, such as for choosing a file, when no other app is in front.
+#[test]
+fn a_question_comes_forward_and_goes_back() {
+    let mut a = launcher(412, 892, 3, &[]);
+    let asked = |a: &mut Hand| {
+        a.l.ask();
+        let launch = |x: &Action| matches!(x, Action::Launch(p) if p.id == ASKED);
+        let n = a.l.actions().iter().filter(|x| launch(x)).count();
+        a.l.window_ready(ASKED);
+        a.wait(1.0);
+        n
+    };
+    // From the home screen, and back to it. The server may ask more than once.
+    assert_eq!((asked(&mut a), asked(&mut a)), (1, 0));
+    assert!(a.l.front() == Some(ASKED) && a.l.settled());
+    a.l.window_gone(ASKED);
+    a.wait(1.0);
+    assert!(a.l.front().is_none());
+    // Over one of our own apps, which comes back.
+    a.l.show("notes", "");
+    a.wait(1.0);
+    assert_eq!(asked(&mut a), 1);
+    assert_eq!(a.l.front(), Some(ASKED));
+    a.l.window_gone(ASKED);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@notes"));
+    assert!(a.l.recents.list.iter().all(|r| r.0 != ASKED));
+    // Swiped away: it stays among the recent apps, under a name, until it is answered.
+    asked(&mut a);
+    a.l.leave_window();
+    a.wait(1.0);
+    assert!(a.l.front().is_none() && a.l.recents.list.iter().any(|r| r.0 == ASKED));
+    assert!(!a.l.label(ASKED).is_empty());
+    a.l.window_gone(ASKED);
+    assert!(a.l.recents.list.iter().all(|r| r.0 != ASKED));
+    // Not over a finger or the lock screen, but after them.
+    a.l.finger(Touch::Down, 1, 200.0, 400.0, a.t);
+    assert_eq!(asked(&mut a), 0);
+    a.l.finger(Touch::Up, 1, 200.0, 400.0, a.t);
+    a.l.lock.on = true;
+    a.l.ask();
+    assert!(a.l.front().is_none());
+    a.l.lock.on = false;
+    assert_eq!(asked(&mut a), 1);
 }
 
 #[test]
@@ -1639,7 +2588,7 @@ fn home_and_recents_from_the_app_list() {
         assert!(a.l.opened());
         a.l.finger(Touch::Down, 1, 640.0, 798.0, a.t);
         for i in 1..=10 {
-            a.wait(0.016);
+            a.wait(0.02);
             a.l.finger(Touch::Move, 1, 640.0, 798.0 - 20.0 * i as f32, a.t);
         }
         if hold {
@@ -1874,7 +2823,7 @@ fn tablet_settings_show_the_list_beside_the_page() {
         "the list is taller than the screen, so it scrolls"
     );
     let x = v.x as f32 + v.w as f32 / 2.0;
-    let (from, to) = ((v.y + v.h * 3 / 4) as f32, (v.y + v.h / 2) as f32);
+    let (from, to) = ((v.y + v.h * 3 / 4) as f32, (v.y + v.h / 4) as f32);
     a.l.finger(Touch::Down, 1, x, from, a.t);
     for i in 1..=10 {
         a.wait(1.0 / 60.0);
@@ -3452,7 +4401,12 @@ fn gesture_speed() {
         let mut v = vec![(Touch::Down, a.0, a.1, 0.0)];
         for i in 1..=12 {
             let k = i as f32 / 12.0;
-            v.push((Touch::Move, a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, 0.0));
+            v.push((
+                Touch::Move,
+                a.0 + (b.0 - a.0) * k,
+                a.1 + (b.1 - a.1) * k,
+                0.0,
+            ));
         }
         v.push((Touch::Up, b.0, b.1, 1.0));
         v
@@ -3467,14 +4421,26 @@ fn gesture_speed() {
             run(&mut l, "shade, slider", &drag((x, y), (x, y - 90.0)));
         }
     }
-    run(&mut l, "shade, closed", &drag((400.0, 1500.0), (400.0, 300.0)));
+    run(
+        &mut l,
+        "shade, closed",
+        &drag((400.0, 1500.0), (400.0, 300.0)),
+    );
     run(&mut l, "shade, again", &drag((400.0, 4.0), (400.0, 900.0)));
-    run(&mut l, "shade, closed", &drag((400.0, 1500.0), (400.0, 300.0)));
+    run(
+        &mut l,
+        "shade, closed",
+        &drag((400.0, 1500.0), (400.0, 300.0)),
+    );
     let from = Instant::now();
     l.open_settings();
     println!("settings: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
     run(&mut l, "settings open", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
-    run(&mut l, "settings scrolled", &drag((400.0, 1300.0), (400.0, 800.0)));
+    run(
+        &mut l,
+        "settings scrolled",
+        &drag((400.0, 1300.0), (400.0, 800.0)),
+    );
     for page in ["Display", "Home", "Users", "About"] {
         let from = Instant::now();
         l.show("prefs", page);
@@ -3646,4 +4612,727 @@ fn text_can_be_read_on_any_wallpaper() {
             assert_ne!(launcher(390, 844, 0, &set).l.ink().0, DARK_INK);
         }
     }
+}
+
+/// Every picture larger than a quarter of the screen that the launcher keeps, in megabytes.
+fn kept(l: &Launcher) -> (f64, String) {
+    let mut all: Vec<(String, &Surface)> = (l.layers.iter().enumerate())
+        .map(|(i, x)| (format!("layer {i}"), &x.s))
+        .collect();
+    all.push(("wall".into(), &l.wall));
+    all.extend(l.wall_under.iter().map(|s| ("wall_under".into(), s)));
+    all.extend(l.other_wall.iter().map(|s| ("other_wall".into(), s)));
+    all.extend(l.keys_back.iter().map(|s| ("keys_back".into(), s)));
+    all.extend(l.shade.soft.iter().map(|s| ("shade.soft".into(), s)));
+    all.extend(l.lock_pictures());
+    let mb = |s: &Surface| s.px.capacity() as f64 * 4.0 / 1048576.0;
+    all.retain(|s| s.1.px.capacity() as i32 > l.w * l.h / 4);
+    let sum = all.iter().map(|s| mb(s.1)).sum();
+    let list: Vec<_> = (all.iter())
+        .map(|s| format!("{} {:.1}", s.0, mb(s.1)))
+        .collect();
+    (sum, list.join(", "))
+}
+
+/// Says what a phone keeps in memory: `cargo test memory_of_a_phone -- --ignored --nocapture`.
+#[test]
+#[ignore = "only prints"]
+fn memory_of_a_phone() {
+    let mut h = launcher(1080, 2400, 12, &[("blur", true.into())]);
+    let (w, t) = (1080.0, 2400.0);
+    let say = |h: &Hand, what: &str| {
+        let (sum, list) = kept(&h.l);
+        eprintln!("{what}: {sum:.1} MB ({list})");
+    };
+    // Without the checks of `wait`: a phone's display takes larger layers than the Xoom's.
+    let wait = |h: &mut Hand, s: f64| {
+        for _ in 0..(s * 60.0) as i32 {
+            h.t += 1.0 / 60.0;
+            h.l.tick(h.t, 1.0 / 60.0);
+            h.l.scene();
+        }
+    };
+    wait(&mut h, 3.0);
+    say(&h, "started");
+    h.down(w * 0.5, t * 0.6);
+    for i in 1..=18 {
+        wait(&mut h, 1.01 / 60.0);
+        let y = t * (0.6 - 0.5 * i as f32 / 18.0);
+        h.l.touch(Touch::Move, w * 0.5, y, h.t);
+    }
+    h.l.touch(Touch::Up, w * 0.5, t * 0.1, h.t);
+    wait(&mut h, 3.0);
+    say(&h, "app list");
+    h.l.home();
+    wait(&mut h, 3.0);
+    say(&h, "home again");
+    h.l.show("prefs", "");
+    wait(&mut h, 3.0);
+    say(&h, "settings");
+    h.l.home();
+    wait(&mut h, 3.0);
+    say(&h, "home after settings");
+    h.l.lock_now();
+    wait(&mut h, 3.0);
+    say(&h, "locked");
+    h.l.power_button(true, h.t);
+    h.l.power_button(false, h.t);
+    wait(&mut h, 1.0);
+    h.l.unlock();
+    wait(&mut h, 4.0);
+    say(&h, "unlocked");
+}
+
+/// Row by row, it is the same picture as one layer after the other.
+#[test]
+fn composing_in_rows_changes_nothing() {
+    let mut l = launcher(800, 1280, 0, &[]).l;
+    let mut n = 1u32;
+    let mut some = move || {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        n >> 8
+    };
+    let mut fill = |l: &mut Launcher, id: Id, w, h, solid: bool| {
+        let mut s = Surface::new(w, h);
+        for p in &mut s.px {
+            let a = if solid {
+                1.0
+            } else {
+                [0.0, 1.0, 0.4][some() as usize % 3]
+            };
+            *p = crate::draw::surface::color(some() & 0xff_ffff, a);
+        }
+        l.layers[id as usize].s = s;
+        l.layers[id as usize].opaque = solid;
+    };
+    fill(&mut l, Id::Base, 800, 1280, true);
+    fill(&mut l, Id::Sheet, 800, 2000, false);
+    fill(&mut l, Id::Fab, 90, 90, false);
+    let put = |id, from: [i32; 4], to: [i32; 4]| {
+        let r = |v: [i32; 4]| Rect::new(v[0], v[1], v[2], v[3]);
+        Put {
+            id,
+            from: r(from),
+            to: r(to),
+        }
+    };
+    let base = put(Id::Base, [0, 0, 800, 1280], [0, 0, 800, 1280]);
+    for scene in [
+        vec![base],
+        vec![base, put(Id::Sheet, [0, 300, 800, 900], [0, 380, 800, 900])],
+        vec![
+            put(Id::Sheet, [0, 0, 800, 700], [0, 100, 800, 700]),
+            put(Id::Fab, [0, 0, 90, 90], [750, -20, 90, 90]),
+        ],
+        vec![base, put(Id::Fab, [0, 0, 90, 90], [-40, 900, 333, 501])],
+        vec![
+            put(Id::Base, [20, 32, 760, 1216], [0, 0, 800, 1280]),
+            put(Id::Fab, [5, 5, 60, 60], [3, 1250, 60, 60]),
+        ],
+        vec![put(Id::Base, [0, 200, 800, 1080], [0, 0, 800, 1080])],
+        vec![],
+    ] {
+        let mut want = Surface::new(800, 1280);
+        want.clear(want.bounds(), 0xff00_0000);
+        for p in &scene {
+            let s = &l.layers[p.id as usize].s;
+            if (p.from.w, p.from.h) == (p.to.w, p.to.h) {
+                want.draw(s, p.from, p.to.x, p.to.y, 1.0);
+            } else {
+                want.stretch(s, p.from, p.to);
+            }
+        }
+        let mut have = Surface::new(800, 1280);
+        l.compose_scene(&mut have, &scene);
+        assert!(have == want, "{scene:?}");
+        l.compose_rows(800, 1280, &scene, |y, row| {
+            assert!(row == &want.px[y as usize * 800..][..800], "{scene:?}")
+        });
+    }
+}
+
+/// At rest, only the home screen and what it is made of are there.
+#[test]
+fn a_phone_at_rest_keeps_little() {
+    let mut h = launcher(720, 1280, 0, &[("blur", true.into())]);
+    let gone = |h: &Hand, id: Id| h.l.layers[id as usize].s.w <= 1;
+    h.wait(2.0);
+    assert!(gone(&h, Id::App) && gone(&h, Id::Behind));
+    h.l.show("notes", "");
+    h.wait(2.0);
+    assert!(!gone(&h, Id::App));
+    h.l.home_button(true, h.t);
+    h.l.home_button(false, h.t);
+    h.wait(4.0);
+    assert!(h.l.front().is_none());
+    for id in [Id::App, Id::List, Id::Behind, Id::Past] {
+        assert!(gone(&h, id), "{id:?}");
+    }
+    // And all of it comes back.
+    h.l.show("notes", "");
+    h.wait(2.0);
+    assert_eq!(h.l.layers[Id::App as usize].s.w, 720);
+    h.l.lock_now();
+    h.wait(1.0);
+    h.l.unlock();
+    h.wait(3.0);
+    assert!(h.l.lock_pictures().iter().all(|p| p.1.w <= 1));
+}
+
+/// What needs no camera, microphone or /proc: the pages open, answer and close.
+#[test]
+fn apps_open_without_what_they_need() {
+    for (w, h) in [(412, 869), (1280, 800), (869, 412)] {
+        for id in [
+            "camera",
+            "recorder",
+            "monitor",
+            "weather",
+            "contacts",
+            "tasks",
+            "editor",
+            "converter",
+            "mines",
+        ] {
+            let mut a = launcher(w, h, 0, &[]);
+            a.l.show(id, "");
+            a.wait(1.0);
+            assert_eq!(a.l.front().map(|f| &f[1..]), Some(id));
+            a.l.typed(Key::Back);
+            a.wait(0.5);
+        }
+    }
+}
+
+/// A page that is drawn again while it opens has its own corners afterwards, not those it had before.
+#[test]
+fn corners_are_those_of_the_page() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.show("recorder", "");
+    for _ in 0..200 {
+        if a.l.moves() {
+            break;
+        }
+        a.wait(0.02);
+    }
+    assert!(a.l.moves(), "it opens as a card");
+    // The page starts below the status bar, inside the round corner.
+    let at = |l: &Launcher| l.layers[Id::App as usize].s.at(0, l.d.status + 1);
+    let light = a.l.cfg.on("dark");
+    a.l.cfg.all["dark"] = (!light).into();
+    a.l.reload();
+    a.l.host_again();
+    a.wait(2.0);
+    assert!(!a.l.moves());
+    let now = at(&a.l);
+    a.l.host_again();
+    assert_eq!(now, at(&a.l), "{now:x}");
+}
+
+/// The answer stands in the field, and Enter goes on with it.
+#[test]
+fn the_drawer_calculates() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.query = "5 km in m".into();
+    a.l.search();
+    assert!(a.l.listed.is_empty());
+    a.l.launch_first_result();
+    assert_eq!(a.l.query, "5000 m");
+}
+
+#[test]
+fn weather_and_tasks_on_the_home_screen() {
+    let d = std::env::temp_dir().join(format!("pshell-cards-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mut a = launcher(720, 1440, 0, &[]);
+    a.l.cfg.0.file = d.join("settings.json");
+    a.l.add_widget(widgets::Kind::Tasks);
+    a.l.add_widget(widgets::Kind::Weather);
+    let list = format!(
+        r#"[{{"text": "Water the plants", "due": "{}"}}, {{"text": "old", "done": true}}]"#,
+        crate::native::agenda::now().date()
+    );
+    crate::native::write(&d.join("apps/tasks.json"), list.as_bytes()).unwrap();
+    let before = a.l.layers[Id::Pages as usize].s.px.clone();
+    assert!(a.l.refresh_widgets(), "there is something new");
+    a.l.draw_pages();
+    assert!(before != a.l.layers[Id::Pages as usize].s.px);
+    assert!(!a.l.refresh_widgets(), "and now there isn't");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Where something in the shade is on the screen.
+fn in_shade(a: &Hand, i: shade::Item) -> Option<(f32, f32)> {
+    let r = a.l.shade.hits.iter().find(|h| h.1 == i)?.0;
+    let at = a.l.shade_at();
+    let mid = r.middle();
+    Some((mid.0 + at.x as f32, mid.1 + at.y as f32))
+}
+fn with_radios(w: i32, h: i32) -> Hand {
+    let mut a = launcher(w, h, 0, &[]);
+    a.l.set_system(System {
+        wifi: Some(true),
+        bluetooth: Some(true),
+        volume: Some(0.5),
+        brightness: Some(0.5),
+        ..Default::default()
+    });
+    a.swipe((w as f32 / 2.0, 3.0), (w as f32 / 2.0, h as f32 * 0.8));
+    a.wait(1.0);
+    assert_eq!(a.l.shade.open.x, 1.0);
+    a.l.actions.clear();
+    a
+}
+
+#[test]
+fn holding_wifi_shows_the_networks() {
+    use crate::services::wifi;
+    for (w, h) in [(320, 568), (412, 892), (568, 320), (1280, 800)] {
+        let mut a = with_radios(w, h);
+        let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+        a.down(x, y);
+        a.wait(0.6);
+        a.up(x, y);
+        // It wasn't switched off, and looks for networks.
+        assert_eq!(a.l.system.wifi, Some(true));
+        assert_eq!(a.l.actions, [Action::Radio(Radio::Watch(Which::Wifi))]);
+        let nets = wifi::look(true).unwrap_or_default();
+        if nets.is_empty() {
+            return; // a real device without a radio
+        }
+        a.l.radio_news(News::Nets(nets.clone()));
+        a.l.actions.clear();
+        // Nothing sticks out of the screen, and what is below can't be touched.
+        for (r, _) in &a.l.shade.hits {
+            let at = a.l.shade_at();
+            assert!(r.y >= 0 && r.y + r.h <= at.h && r.w > 0, "{w}x{h} {r:?}");
+        }
+        assert!(in_shade(&a, shade::Item::Sound).is_none());
+        // One that is open connects right here.
+        if let Some(i) = nets
+            .iter()
+            .position(|n| n.kind == wifi::Kind::Open && !n.active)
+            && let Some((x, y)) = in_shade(&a, shade::Item::QuickRow(i))
+        {
+            a.tap(x, y);
+            assert_eq!(a.l.actions, [Action::Radio(Radio::Join(nets[i].clone()))]);
+            a.l.radio_news(News::Done(Err("Couldn't connect".into())));
+            a.l.actions.clear();
+        }
+        // Beside the card it goes away, and the shade stays.
+        a.tap(w as f32 / 2.0, h as f32 - 4.0);
+        assert!(a.l.shade.quick.is_none(), "{w}x{h}");
+        assert_eq!(a.l.actions, [Action::Radio(Radio::Rest)]);
+        assert!(in_shade(&a, shade::Item::Sound).is_some());
+    }
+}
+
+#[test]
+fn a_new_network_asks_for_its_password() {
+    use crate::services::wifi::{Kind, Net};
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+    a.down(x, y);
+    a.wait(0.6);
+    a.up(x, y);
+    let net = Net {
+        raw: b"Garden".to_vec(),
+        kind: Kind::Psk,
+        strength: 80,
+        active: false,
+        known: false,
+        path: "/1".into(),
+    };
+    a.l.radio_news(News::Nets(vec![net]));
+    let (x, y) = in_shade(&a, shade::Item::QuickRow(0)).unwrap();
+    a.tap(x, y);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@prefs"));
+    assert_eq!(a.l.shade.open.x, 0.0);
+}
+
+#[test]
+fn pairing_from_the_shade_shows_the_code() {
+    use crate::services::blue::Gadget;
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Bluetooth).unwrap();
+    a.down(x, y);
+    a.wait(0.6);
+    a.up(x, y);
+    let g = Gadget {
+        path: "/x".into(),
+        name: "Buds".into(),
+        near: true,
+        ..Default::default()
+    };
+    a.l.radio_news(News::Gadgets(vec![g.clone()]));
+    a.l.actions.clear();
+    let (x, y) = in_shade(&a, shade::Item::QuickRow(0)).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.actions, [Action::Radio(Radio::Switch(g))]);
+    a.l.actions.clear();
+    a.l.radio_news(News::Code(Some(("012345".into(), true))));
+    let (x, y) = in_shade(&a, shade::Item::QuickCode(true)).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.actions, [Action::Radio(Radio::Answer(true))]);
+    // Closing the shade stops the search.
+    a.l.actions.clear();
+    a.l.shade.open.go(0.0, 0.0);
+    a.wait(1.0);
+    assert!(a.l.actions.contains(&Action::Radio(Radio::Rest)));
+}
+
+#[test]
+fn a_short_tap_still_switches() {
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.system.wifi, Some(false));
+    assert!(a.l.shade.quick.is_none());
+}
+
+#[test]
+fn apps_come_and_go_by_themselves() {
+    let mut a = launcher(
+        412,
+        892,
+        0,
+        &[("home", serde_json::json!(["clock", "new"]))],
+    );
+    let n = a.l.listed.len();
+    let mut all = a.l.apps.clone();
+    all.push(App {
+        id: "new".into(),
+        name: "Newcomer".into(),
+        glyph: "apps".into(),
+        file: "/usr/share/applications/new.desktop".into(),
+        ..Default::default()
+    });
+    a.l.set_apps(all.clone());
+    assert_eq!(a.l.listed.len(), n + 1);
+    assert!(a.l.placed.iter().any(|p| p.0 == "new"));
+    a.wait(0.2);
+    all.retain(|a| a.id != "new");
+    a.l.set_apps(all);
+    assert_eq!(a.l.listed.len(), n);
+    assert!(!a.l.placed.iter().any(|p| p.0 == "new"));
+    // Its place on the home screen is kept for when it comes back.
+    assert!(a.l.cfg.list("home").contains(&"new".to_string()));
+}
+
+#[test]
+fn hidden_apps_are_nowhere() {
+    let folder =
+        serde_json::json!({"folder-1": {"name": "F", "apps": ["files", "notes", "clock"]}});
+    let set = [
+        ("home", serde_json::json!(["calculator", "folder-1"])),
+        ("dock", serde_json::json!(["phone", "files"])),
+        ("folders", folder),
+    ];
+    let mut a = launcher(412, 892, 0, &set);
+    let n = a.l.listed.len();
+    a.l.run(Do::Hide("files".into()));
+    a.wait(0.2);
+    assert_eq!(a.l.listed.len(), n - 1);
+    assert_eq!(a.l.cfg.list("hidden"), ["files"]);
+    assert_eq!(a.l.cfg.list("dock"), ["phone"]);
+    assert!(!a.l.cfg.list("home").contains(&"files".to_string()));
+    let f = a.l.cfg.folder("folder-1").unwrap().1;
+    assert_eq!(f, ["notes", "clock"]);
+    // Searching for it doesn't find it either.
+    a.l.query = "files".into();
+    a.l.search();
+    assert!(!a.l.listed.iter().any(|i| a.l.apps[*i].id == "files"));
+    a.l.query.clear();
+    crate::config::hide(&mut a.l.cfg.0, "files", false);
+    a.l.reload();
+    assert_eq!(a.l.listed.len(), n);
+}
+
+#[test]
+fn corners_from_square_to_round() {
+    use crate::draw::round;
+    let menu = |much: f32| {
+        let mut a = launcher(412, 892, 0, &[("corners", much.into())]);
+        a.l.menu(
+            vec![("Open", "apps", Do::AllApps)],
+            Rect::new(100, 300, 1, 1),
+        );
+        let m = a.l.px(16.0);
+        a.l.layers[Id::Over as usize].s.at(m + 1, m + 1) >> 24
+    };
+    // The very corner of the card: there when it is square, only shadow when it is round.
+    assert_eq!(menu(0.0), 255);
+    assert!(menu(1.0) < 200);
+    assert!(menu(1.6) <= menu(1.0));
+    round::set(1.6);
+    assert_eq!((round::by(10.0), round::end(20)), (16.0, 10.0));
+    round::set(1.0);
+}
+
+/// The display as Settings hears of it from the session.
+fn display(k: f32, w: i32, h: i32) -> crate::display::Display {
+    use crate::display::{Display, Mode, sizes};
+    let mode = |w, h, hz| Mode { w, h, hz };
+    Display {
+        sizes: sizes(k, w, h),
+        size: 1.0,
+        modes: vec![
+            mode(1920, 1080, 60),
+            mode(1920, 1080, 50),
+            mode(1280, 720, 60),
+        ],
+        ..Default::default()
+    }
+}
+impl Hand {
+    fn prefs(&self) -> &host::Host {
+        &self.l.hosts.all[self.l.host_at().expect("an app of ours is open")]
+    }
+    /// Taps something in Settings by what it says.
+    fn choose(&mut self, m: crate::native::Msg) {
+        let (r, roll) = self.prefs().tap_at(m).expect("it is there");
+        let at = self.l.host_at().unwrap();
+        self.l.hosts.all[at].roll.x = roll;
+        self.wait(0.1);
+        let (x, y) = r.middle();
+        self.press(x, y);
+        self.wait(0.3);
+    }
+    fn chips(&self, name: &str) -> Vec<(String, bool, crate::native::Msg)> {
+        let mut all = self.prefs().view.body.iter();
+        all.find_map(|i| match i {
+            crate::native::Item::Chips { title, list } if title == name => Some(list.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+    }
+}
+
+#[test]
+fn display_size_and_resolution_on_every_screen() {
+    let all = [
+        (320, 568, 1.0),
+        (568, 320, 1.0),
+        (640, 1136, 2.0),
+        (1136, 640, 2.0),
+        (1280, 800, 1.0),
+        (1920, 1080, 1.0),
+        (2560, 1600, 2.0),
+    ];
+    at_once(&all, |&(w, h, base)| {
+        for size in crate::display::sizes(base, w, h) {
+            let mut a = launcher(w, h, 0, &[]);
+            a.l.set_scale(base * size);
+            a.l.resize(w, h, 0);
+            a.l.set_display(crate::display::Display {
+                size,
+                ..display(base, w, h)
+            });
+            a.l.show("prefs", "Display");
+            a.wait(1.0);
+            assert_eq!(a.l.front(), Some("@prefs"), "{w}x{h} {size}");
+            // Every choice can be reached, on the screen.
+            let sizes = a.chips("Display size");
+            let modes = a.chips("Resolution");
+            assert_eq!(sizes.len() > 1, crate::display::sizes(base, w, h).len() > 1);
+            assert_eq!(modes.len(), 4);
+            assert!(modes[0].1 && modes[0].0 == "Automatic");
+            for (_, _, m) in sizes.iter().chain(&modes) {
+                let (r, _) = a.prefs().tap_at(*m).unwrap();
+                let v = a.prefs().viewport;
+                assert_eq!(r.clip(&v), r, "{w}x{h} {size} {m:?}");
+            }
+            // So can the question.
+            a.l.actions();
+            a.choose(modes[3].2);
+            let mode = a.l.display().modes[2];
+            let try_it = Action::Change(Change::Mode(Some(mode)));
+            assert!(a.l.actions().contains(&try_it), "{w}x{h} {size}");
+            for (keep, n) in [(true, 1), (false, 0)] {
+                a.l.set_display(crate::display::Display {
+                    left: Some(15),
+                    ..display(base, w, h)
+                });
+                assert!(a.l.host_asks());
+                let (r, _) = a.prefs().tap_at((36, n)).unwrap();
+                assert_eq!(r.clip(&Rect::new(0, 0, w, h)), r, "{w}x{h} {size}");
+                a.choose((36, n));
+                assert!(a.l.actions().contains(&Action::Change(Change::Keep(keep))));
+                assert!(!a.l.host_asks());
+            }
+        }
+    });
+}
+
+#[test]
+fn a_display_with_one_mode_offers_none() {
+    let mut a = launcher(640, 1136, 0, &[]);
+    a.l.set_scale(2.0);
+    a.l.resize(640, 1136, 0);
+    let mut d = display(2.0, 640, 1136);
+    d.modes.truncate(1);
+    a.l.set_display(d);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    assert!(a.chips("Resolution").is_empty());
+    assert_eq!(a.chips("Display size").len(), 3);
+}
+
+#[test]
+fn another_display_size_at_once() {
+    let mut a = launcher(640, 1136, 40, &[]);
+    a.l.set_scale(2.0);
+    a.l.resize(640, 1136, 0);
+    a.two_pages();
+    a.l.reload();
+    a.l.page.jump(640.0);
+    a.l.set_display(display(2.0, 640, 1136));
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    let small = a.chips("Display size")[0].clone();
+    assert_eq!(small.0, "80%");
+    a.l.actions();
+    a.choose(small.2);
+    assert_eq!(a.l.cfg.all["displaySize"], serde_json::json!(0.8));
+    assert!(a.l.actions().contains(&Action::Save(vec!["displaySize"])));
+    // What the session does then. Settings stays open, and so does the page of the home screen.
+    let before = a.prefs().view.body.len();
+    a.l.set_scale(1.6);
+    a.l.resize(640, 1136, 0);
+    a.wait(0.5);
+    assert_eq!((a.l.w, a.l.scale()), (640, 1.6));
+    assert_eq!(a.l.front(), Some("@prefs"));
+    assert_eq!(a.prefs().view.body.len(), before);
+    assert_eq!(a.l.page_now(), 1);
+    assert_eq!(a.l.d.icon, (56.0f32 * 1.6).round() as i32);
+}
+
+/// Harpia is steel whatever the colour is: choosing one there has to do something all the same.
+#[test]
+fn a_chosen_colour_is_seen() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.show("prefs", "Colour");
+    a.wait(1.0);
+    assert_eq!(a.l.cfg.str("style"), "harpia");
+    let steel = a.l.theme.primary;
+    a.choose((3, 6));
+    a.wait(0.5);
+    let red = a.l.theme.primary;
+    assert_eq!(
+        (a.l.cfg.str("style"), a.l.cfg.str("seed")),
+        ("tonal", "#c5221f")
+    );
+    a.choose((3, 2));
+    a.wait(0.5);
+    let green = a.l.theme.primary;
+    assert!(steel != red && red != green && green != steel);
+    // Another style that has colours stays.
+    a.l.cfg.all.insert("style".into(), "vibrant".into());
+    a.choose((3, 0));
+    assert_eq!(a.l.cfg.str("style"), "vibrant");
+}
+
+/// With the device's home button: out of a page of Settings, and back into it through the recent apps.
+#[test]
+fn settings_come_back_as_they_were_left() {
+    let mut a = launcher(412, 869, 3, &[("nav", "key".into())]);
+    let push = |a: &mut Hand, n: usize| {
+        for _ in 0..n {
+            a.l.home_button(true, a.t);
+            a.wait(0.05);
+            a.l.home_button(false, a.t);
+            a.wait(0.1);
+        }
+        a.wait(1.2);
+    };
+    let title = |a: &Hand| a.prefs().view.title.clone();
+    a.l.open_settings();
+    a.wait(1.0);
+    a.l.show("prefs", "StatusBar");
+    a.wait(1.0);
+    a.pull((200.0, 700.0), (200.0, 300.0));
+    a.wait(1.5);
+    let at = a.l.host_at().unwrap();
+    let (page, rolled) = (title(&a), a.l.hosts.all[at].roll.x);
+    assert!(rolled > 0.0);
+    for _ in 0..3 {
+        push(&mut a, 1);
+        assert_eq!(a.l.front(), None);
+        push(&mut a, 2);
+        assert!(a.l.recents.on);
+        a.press(206.0, 400.0);
+        a.wait(1.2);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        assert_eq!(
+            (title(&a), a.l.hosts.all[at].roll.x),
+            (page.clone(), rolled)
+        );
+    }
+    // Another page can still be asked for.
+    a.l.show("prefs", "Display");
+    a.wait(0.5);
+    assert_ne!(title(&a), page);
+    // Thrown away, it begins with its list again.
+    push(&mut a, 1);
+    push(&mut a, 2);
+    a.pull((206.0, 434.0), (206.0, 100.0));
+    a.wait(0.8);
+    assert!(a.l.recents.list.iter().all(|r| r.0 != settings::PANEL));
+    assert!(a.l.hosts.all.is_empty());
+}
+
+/// The same with a program: it is started once, never closed, and only comes forward again.
+#[test]
+fn programs_stay_through_the_recent_apps() {
+    for way in ["key", "buttons", "swipes"] {
+        let mut a = launcher(412, 869, 3, &[("nav", way.into())]);
+        a.l.launch("x0");
+        a.l.window_ready("x0");
+        a.wait(1.0);
+        for _ in 0..3 {
+            a.l.actions();
+            a.l.go(nav::Go::Home);
+            a.wait(1.2);
+            a.l.go(nav::Go::Recents);
+            a.wait(1.0);
+            a.press(206.0, 400.0);
+            // Its last picture grows from the card, not the one for an app that starts.
+            let w = a.l.window.as_ref().unwrap();
+            assert!(w.z.x > 0.3, "{way}: {}", w.z.x);
+            a.l.window_ready("x0");
+            a.wait(1.2);
+            assert_eq!(a.l.front(), Some("x0"), "{way}");
+            let acts = a.l.actions();
+            assert!(!acts.iter().any(|x| matches!(x, Action::Close(_))), "{way}");
+            // The last word is that it is in front.
+            let last = acts
+                .iter()
+                .rev()
+                .find(|x| matches!(x, Action::Launch(_) | Action::Home));
+            assert!(matches!(last, Some(Action::Launch(_))), "{way}: {acts:?}");
+        }
+    }
+}
+
+/// Who uses the device is at the top of the list and goes away with it.
+#[test]
+fn the_account_scrolls_with_the_settings() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.open_settings();
+    a.wait(1.0);
+    let v = a.l.panel.viewport;
+    let i = (a.l.panel.hits.iter())
+        .position(|h| h.1 == settings::Control::Page("Users"))
+        .unwrap();
+    let r = a.l.panel.hits[i].0;
+    assert!(i >= a.l.panel.list_at && r.y == v.y);
+    a.pull((200.0, 800.0), (200.0, 500.0));
+    a.wait(2.0);
+    assert!(a.l.settings_list().unwrap().from.y > r.h / 2);
+    a.pull((200.0, 500.0), (200.0, 850.0));
+    a.wait(2.0);
+    a.press(r.middle().0, r.middle().1);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@prefs"));
 }

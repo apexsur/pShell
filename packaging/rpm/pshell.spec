@@ -1,4 +1,4 @@
-# Built by packaging/build-rpm.sh, which compiles the program first: it is one static file.
+# Built by packaging/build-rpm.sh, which compiles the program first.
 Name:           pshell
 Version:        %{version_}
 Release:        1
@@ -12,6 +12,12 @@ Requires:       hicolor-icon-theme
 Requires:       dbus-daemon
 Requires:       (rsms-inter-fonts or google-noto-sans-fonts or dejavu-sans-fonts)
 Recommends:     (arara or poopterm)
+# Drawing on the graphics chip. The program looks for them when it starts.
+Recommends:     libglvnd-egl
+Recommends:     libglvnd-gles
+Recommends:     mesa-libEGL
+Recommends:     mesa-libgbm
+Recommends:     mesa-dri-drivers
 Recommends:     NetworkManager
 Recommends:     google-noto-color-emoji-fonts
 Recommends:     pulseaudio-utils
@@ -19,6 +25,7 @@ Recommends:     ModemManager
 Recommends:     greetd
 Recommends:     fprintd
 Recommends:     qt6ct
+Recommends:     xdg-desktop-portal-gtk
 Suggests:       waydroid
 Suggests:       mpv
 
@@ -28,7 +35,8 @@ Suggests:       mpv
 %description
 Home screen, app drawer, quick settings, recent apps, lock screen, on-screen
 keyboard, phone, messages and other apps of its own, for touchscreens. It
-draws without a GPU, and gives GTK and Qt apps the same colours.
+draws with the display hardware or the graphics chip where it can, needs
+neither, and gives GTK and Qt apps the same colours.
 
 %install
 cd %{here}
@@ -43,6 +51,10 @@ DESTDIR=%{buildroot} PREFIX=%{_prefix} SYSCONFDIR=%{_sysconfdir} PAM=system-auth
 %{_datadir}/%{name}
 %{_datadir}/wayland-sessions/%{name}.desktop
 %{_datadir}/icons/hicolor/scalable/apps/%{name}.svg
+%dir %{_datadir}/xdg-desktop-portal
+%dir %{_datadir}/xdg-desktop-portal/portals
+%{_datadir}/xdg-desktop-portal/%{name}-portals.conf
+%{_datadir}/xdg-desktop-portal/portals/%{name}.portal
 %{_datadir}/doc/%{name}
 %{_prefix}/lib/udev/rules.d/90-%{name}.rules
 %config(noreplace) %{_sysconfdir}/pam.d/%{name}

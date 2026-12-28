@@ -2,10 +2,13 @@
 //! The shell on a real screen, from start to end: one round of the loop looks at the clock, the hands, what the
 //! launcher wants done, what the services report and what apps drew, shows a frame, and waits for the next thing.
 
+use crate::display::{self, Display, TRIAL, Trial};
 use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
+use crate::screen::backlight;
 use crate::screen::demo::{Demo, Meter};
+use crate::screen::gpu::Live;
 #[cfg(not(feature = "nested"))]
 use crate::screen::kms::Screen;
 #[cfg(feature = "nested")]
@@ -19,7 +22,8 @@ use crate::screen::turn::{self, Spin};
 use crate::screen::wl::{Look, News, Server};
 use crate::services::{
     player,
-    status::{self, Traffic},
+    portal::{Look as Looks, Portal},
+    status::{self, Power, Traffic},
     system::{self, Device, Report},
 };
 use crate::{Options, act, apps::App, clock, config::Config};
@@ -73,10 +77,21 @@ struct Session<'a> {
     o: &'a Options,
     screen: Screen,
     plugs: Option<Plugs>,
+    /// The mode of the display has to be looked at again, and one that waits for somebody to confirm it.
+    again: bool,
+    trial: Option<Trial>,
     l: Launcher,
     /// The server for other apps. The login screen has none: nobody is logged in yet.
     apps: Option<Server>,
+    /// What the chip shows of the app in front, straight from the app's own memory. Its layer has an older picture then.
+    live: Option<Live>,
+    /// The app whose picture is on the layer, all of it.
+    copied: Option<String>,
+    /// It was started as a desktop, whatever the settings say, and nobody turned that off since.
+    as_desktop: bool,
     device: Device,
+    /// Tells other programs of the shell's looks.
+    portal: Option<Portal>,
     inputs: Inputs,
     events: Vec<Event>,
     mouse_down: bool,
@@ -98,6 +113,11 @@ struct Session<'a> {
     /// When to look at the clock, and at what changes slowly.
     minute: f64,
     slow: f64,
+    /// Whether the charger is in.
+    power: Power,
+    /// The folders of installed programs as they were read, as they were last, and when to look again.
+    folders: (crate::apps::Stamp, crate::apps::Stamp, f64),
+    reads: Option<std::thread::JoinHandle<Vec<crate::apps::App>>>,
     /// When the last frame was, and whether things still move, there is something new, or the display is busy.
     last: f64,
     moving: bool,
@@ -142,11 +162,21 @@ impl<'a> Session<'a> {
     fn new(o: &'a Options, cfg: Config, apps: Vec<App>) -> Result<Session<'a>, String> {
         // Before the screen, so that no change after it is missed.
         let mut plugs = Plugs::new();
-        let mut screen = Screen::wait(plugs.as_mut())?;
+        let mut screen = Screen::wait(plugs.as_mut(), &cfg.all["modes"])?;
+        // The one before may have ended while the screen slept. The output itself is on since the line above.
+        if !cfg!(feature = "nested") {
+            backlight::set(backlight::ALL.as_ref(), true);
+        }
         let scale = scale_of(o, &screen);
-        let mut l = Launcher::new(screen.w, screen.h, scale, cfg, apps)?;
+        let size = display::size(cfg.num("displaySize"), scale, screen.w, screen.h);
+        let mut l = Launcher::new(screen.w, screen.h, scale * size, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
-        let desktop = !o.greeter && (o.desktop || l.cfg.on("desktop"));
+        let as_desktop = o.desktop && !o.greeter;
+        if as_desktop {
+            // As if it were set, so that the switch shows it and turns it off.
+            l.cfg.all.insert("desktop".into(), true.into());
+        }
+        let desktop = !o.greeter && l.cfg.on("desktop");
         if desktop {
             l.set_desktop(true);
         }
@@ -194,17 +224,19 @@ impl<'a> Session<'a> {
         let mut apps = if o.greeter {
             None
         } else {
-            Server::new(l.w, l.h, scale, area_of(&l))
+            Server::new(l.w, l.h, l.scale(), area_of(&l))
                 .inspect_err(|e| eprintln!("apps can't open: {e}"))
                 .ok()
         };
+        if let Some(a) = &mut apps {
+            a.s.set_scale(l.scale(), size != 1.0);
+        }
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
         }
-        #[cfg(feature = "nested")]
-        if let Some((a, o)) = apps.as_mut().zip(screen.take_offer()) {
-            a.s.offer(o);
-        }
+        // A window is a guest: other programs keep to the desktop around it.
+        let portal = (!o.greeter && !o.dry && !cfg!(feature = "nested"))
+            .then(|| Portal::start(looks(&l), apps.as_ref().map(|a| a.name.clone())));
         // SIGUSR1 keeps the developer preview path in the session runtime folder.
         // SAFETY: the handler only sets a flag.
         unsafe { libc::signal(libc::SIGUSR1, shot as *const () as libc::sighandler_t) };
@@ -215,9 +247,15 @@ impl<'a> Session<'a> {
             o,
             screen,
             plugs,
+            again: false,
+            trial: None,
             l,
             apps,
+            live: None,
+            copied: None,
+            as_desktop,
             device,
+            portal,
             inputs: Inputs::new(),
             events: vec![],
             mouse_down: false,
@@ -233,6 +271,9 @@ impl<'a> Session<'a> {
             drawn: 0.0,
             minute: 0.0,
             slow: 0.0,
+            power: Default::default(),
+            folders: (crate::apps::stamp(), vec![], 0.0),
+            reads: None,
             last: 1.0,
             moving: false,
             warm: (0.0, 0.0),
@@ -244,6 +285,7 @@ impl<'a> Session<'a> {
         s.l.found_home_button(s.inputs.home_button());
         s.l.desk_keyboard(s.inputs.keyboard());
         s.saved = s.written();
+        s.show_display();
         Ok(s)
     }
 
@@ -257,7 +299,7 @@ impl<'a> Session<'a> {
             .ok()
     }
     fn wants_desktop(&self) -> bool {
-        !self.o.greeter && (self.o.desktop || self.l.cfg.on("desktop"))
+        !self.o.greeter && self.l.cfg.on("desktop")
     }
 
     /// Everything there is to do now.
@@ -266,7 +308,7 @@ impl<'a> Session<'a> {
         self.shot_saved();
         // A monitor that is pulled out may never say that it showed the last frame.
         self.waiting &= t - self.given < 2.0;
-        if t >= self.minute {
+        if t >= self.minute || self.plugs.as_ref().is_some_and(|p| p.power) {
             self.look_around(t);
         }
         let shown = |d: &Demo| d.next >= d.steps.len() && !self.moving;
@@ -277,6 +319,7 @@ impl<'a> Session<'a> {
         if self.screen.closed() {
             return Ok(Next::End);
         }
+        self.trial_ends(t);
         self.plugged();
         self.turn_along(t);
         self.warm_up(t);
@@ -298,12 +341,14 @@ impl<'a> Session<'a> {
         let l = &mut self.l;
         let (time, day, date) = clock(l.cfg.on("clock24"), l.cfg.on("clockSeconds"));
         l.set_time(&time, &day, &date);
-        if t >= self.slow {
+        let news = self.plugs.as_mut().is_some_and(|p| p.charger());
+        if self.power.due(t, news) || t >= self.slow {
             if std::env::var_os("PSHELL_STILL").is_none() {
-                l.set_status(status::battery(), status::wifi());
+                l.set_status(self.power.battery(t), status::wifi());
             }
             self.slow = t + 10.0;
         }
+        self.look_at_apps(t);
         if self.written() != self.saved {
             self.settings_changed();
         }
@@ -318,18 +363,53 @@ impl<'a> Session<'a> {
         self.minute = t + 1.0;
     }
 
+    /// Programs that were installed or removed: read again on a thread once their folders are quiet.
+    fn look_at_apps(&mut self, t: f64) {
+        if let Some(job) = self
+            .reads
+            .take_if(|j| j.is_finished() && self.l.untouched())
+            && let Ok(all) = job.join()
+        {
+            self.l.set_apps(all);
+        }
+        if self.o.greeter || self.reads.is_some() || t < self.folders.2 {
+            return;
+        }
+        self.folders.2 = t + 2.0;
+        let now = crate::apps::stamp();
+        let quiet = now == self.folders.1;
+        if quiet && now != self.folders.0 {
+            self.folders.0 = now;
+            self.reads = Some(std::thread::spawn(|| crate::apps::all(true)));
+        } else {
+            self.folders.1 = now;
+        }
+    }
+
     /// Another program wrote the settings file.
     fn settings_changed(&mut self) {
         self.saved = self.written();
-        let new = Config::load(&self.file);
+        let mut new = Config::load(&self.file);
+        if self.as_desktop {
+            new.all.insert("desktop".into(), true.into());
+        }
         let repaint = self.l.cfg.redraw_needed(&new);
+        self.again |= self.l.cfg.all["modes"] != new.all["modes"];
         self.l.cfg = new;
         self.follow_desktop();
+        self.follow_size();
         if repaint {
             self.l.reload();
             if let Some(a) = &mut self.apps {
                 a.s.all_again();
             }
+        }
+        self.tell_looks();
+    }
+
+    fn tell_looks(&self) {
+        if let Some(p) = &self.portal {
+            p.tell(looks(&self.l));
         }
     }
 
@@ -357,33 +437,139 @@ impl<'a> Session<'a> {
 
     /// A monitor came, went or changed: goes on with the one there is now.
     fn plugged(&mut self) {
+        if self.waiting || self.spin.is_some() {
+            return;
+        }
         #[cfg(feature = "nested")]
         let news = self.screen.resized();
         #[cfg(not(feature = "nested"))]
         let news = self.plugs.as_mut().is_some_and(|p| p.news());
-        if self.waiting || self.spin.is_some() || !news {
+        if !(std::mem::take(&mut self.again) || news) {
             return;
         }
-        match self.screen.look_again() {
-            Ok(false) => return,
-            Ok(true) => {}
+        self.settle();
+        let modes = (self.trial.as_ref()).map_or(&self.l.cfg.all["modes"], |t| &t.modes);
+        let looked = self.screen.look_again(modes);
+        // The new mode was refused, or that display is gone: back to what is saved.
+        let s = &self.screen;
+        let over = |t: &mut Trial| looked.is_err() || t.failed(&s.name, s.refused);
+        if self.trial.take_if(over).is_some() {
+            self.again = looked.is_ok();
+            let (title, body) = ("Resolution", "The display didn't take it.");
+            self.l.local_note("Settings", "prefs", title, body);
+        }
+        match looked {
+            Ok(false) => return self.show_display(),
+            Ok(true) => {
+                if let Some(a) = self.apps.as_mut().filter(|a| a.s.has_chip()) {
+                    a.s.change_chip(self.screen.for_apps());
+                }
+            }
             Err(e) => {
                 // The old one stays, and the next change is another chance.
                 eprintln!("{e}");
-                return;
+                return self.show_display();
             }
         }
-        let k = scale_of(self.o, &self.screen);
         self.screen.turn = self.screen.turned(self.l.turn(), &self.l.cfg);
         // Another screen is not warm yet.
         self.warm = (0.0, 0.0);
         self.l.set_can_warm(self.screen.warms());
+        self.lay_out();
+        self.show_display();
+        if self.l.is_dark() {
+            // A new mode lights it.
+            self.screen.light(false);
+        }
+    }
+
+    /// Another mode was chosen in Settings. It is only saved once somebody can see it.
+    fn try_mode(&mut self, mode: Option<display::Mode>) {
+        let (s, saved) = (&mut self.screen, &self.l.cfg.all["modes"]);
+        // It gets another chance.
+        s.refused = None;
+        let modes = display::with(saved, &s.name, mode);
+        let new = display::choose(&s.modes, mode, None);
+        if s.modes.get(new).is_none_or(|l| l.mode == s.mode()) {
+            // Nothing changes that anybody could see.
+            return self.keep_modes(modes);
+        }
+        self.trial = Some(Trial {
+            display: s.name.clone(),
+            modes,
+            until: self.now() + TRIAL,
+        });
+        self.again = true;
+    }
+    /// Whether the new mode stays.
+    fn end_trial(&mut self, keep: bool) {
+        let Some(t) = self.trial.take() else { return };
+        if keep {
+            self.keep_modes(t.modes);
+        } else {
+            self.again = true;
+            self.show_display();
+        }
+    }
+    fn keep_modes(&mut self, modes: serde_json::Value) {
+        self.l.cfg.all.insert("modes".into(), modes);
+        act(&self.l, Action::Save(vec!["modes"]), self.o.dry);
+        self.saved = self.written();
+        self.show_display();
+    }
+    /// Nobody confirmed the new mode in time. Until then Settings counts the seconds.
+    fn trial_ends(&mut self, t: f64) {
+        let left = self.trial.as_ref().map(|v| v.left(t));
+        match left {
+            Some(None) => self.end_trial(false),
+            Some(left) if left != self.l.display().left => self.show_display(),
+            _ => {}
+        }
+    }
+
+    /// The scale this screen has by itself, and the step of the display size that was chosen for it.
+    fn size(&self) -> (f32, f32) {
+        let s = &self.screen;
+        let k = scale_of(self.o, s);
+        let saved = self.l.cfg.num("displaySize");
+        (k, display::size(saved, k, s.w, s.h))
+    }
+    /// Another display size was chosen.
+    fn follow_size(&mut self) {
+        let (k, size) = self.size();
+        if k * size != self.l.scale() {
+            self.settle();
+            // It is drawn again in its new size.
+            self.screen.no_pointer();
+            self.lay_out();
+        }
+        self.show_display();
+    }
+    /// Tells Settings what there is to choose from.
+    fn show_display(&mut self) {
+        let ((k, size), t, s) = (self.size(), self.now(), &self.screen);
+        let modes = (self.trial.as_ref()).map_or(&self.l.cfg.all["modes"], |t| &t.modes);
+        let all = display::modes(&s.modes);
+        self.l.set_display(Display {
+            sizes: display::sizes(k, s.w, s.h),
+            size,
+            mode: display::wish(modes, &s.name)
+                .filter(|m| all.contains(m) && s.refused != Some(*m)),
+            modes: all,
+            left: self.trial.as_ref().and_then(|v| v.left(t)),
+        });
+    }
+
+    /// Everything gets the size and the scale that the screen has now.
+    fn lay_out(&mut self) {
+        let (k, size) = self.size();
+        let k = k * size;
         let (w, h) = self.screen.turn.size();
         self.l.set_scale(k);
         self.l.resize(w, h, self.screen.turn.n);
         self.all_again();
         if let Some(a) = &mut self.apps {
-            a.s.set_scale(k);
+            a.s.set_scale(k, size != 1.0);
             a.s.set_size(w, h);
             a.s.set_area(area_of(&self.l));
             a.s.set_desktop(self.l.desktop(), self.l.desk_bar());
@@ -436,6 +622,8 @@ impl<'a> Session<'a> {
             return;
         }
         let (from, to) = (screen.turn, screen.turned(n, &self.l.cfg));
+        self.settle();
+        let screen = &mut self.screen;
         let mut old = Surface::new(self.l.w, self.l.h);
         self.l.compose(&mut old);
         let (w, h) = to.size();
@@ -463,21 +651,18 @@ impl<'a> Session<'a> {
     // --- fingers, mice and keys --------------------------------------------
 
     fn hands(&mut self, t: f64) {
-        // What a hand begins may need the app's picture: to shrink it, or to blur it.
-        #[cfg(feature = "nested")]
-        if (self.events.iter()).any(|e| !matches!(e, Event::Touch(Touch::Move, ..)))
-            || self
-                .screen
-                .ahead()
-                .is_some_and(|a| a.elapsed().as_millis() > 300)
-        {
-            self.screen.fetch(&mut self.l);
-        }
         #[cfg(feature = "nested")]
         if !self.moving {
             self.screen.fetch_behind(&mut self.l);
         }
         for e in std::mem::take(&mut self.events) {
+            // It may be the start of something that moves the app or keeps a small picture of it.
+            use Event::{Go, Home, Power, Touch as Finger};
+            if matches!(e, Finger(Touch::Down, ..) | Home(_) | Go(_) | Power(_))
+                && !self.l.desktop()
+            {
+                self.settle();
+            }
             self.dirty |= self.hand(e, t);
         }
     }
@@ -494,6 +679,14 @@ impl<'a> Session<'a> {
                 l.power_button(true, t);
                 l.power_button(false, t);
             }
+            return true;
+        }
+        // Only a mouse wakes a dark screen by itself. For fingers there is a setting, and keys see to it themselves.
+        let mouse = matches!(
+            e,
+            Event::Move(..) | Event::Click(..) | Event::Wheel(..) | Event::Pointer(..)
+        );
+        if !l.hand_at(t, mouse) {
             return true;
         }
         match e {
@@ -668,8 +861,12 @@ impl<'a> Session<'a> {
         };
         match a {
             Action::Launch(a) => {
+                // Only now: finding the chip takes memory, and without other apps nobody needs it.
+                if !s.s.has_chip() {
+                    s.s.offer_chip(self.screen.for_apps());
+                }
                 if let Err(e) = s.open(&a) {
-                    eprintln!("{}: {e}", a.argv[0]);
+                    eprintln!("{}: {e}", a.argv.first().unwrap_or(&a.id));
                     self.l.window_gone(&a.id);
                 }
             }
@@ -687,6 +884,8 @@ impl<'a> Session<'a> {
     fn do_it(&mut self, a: Action) {
         use crate::services::sounds::Ask;
         match a {
+            Action::Change(Change::Mode(m)) => self.try_mode(m),
+            Action::Change(Change::Keep(yes)) => self.end_trial(yes),
             Action::Change(c) => self.device.change(c),
             Action::Open(p) => system::open_file(&p),
             Action::Run(a) => system::start(&a),
@@ -703,13 +902,21 @@ impl<'a> Session<'a> {
                 }
             }
             Action::NoteOpen(n) => self.device.note(n, true),
+            Action::Radio(r) => self.device.radio(r),
             Action::NoteGone(n) => self.device.note(n, false),
-            Action::Save(_) => {
+            a @ Action::Save(_) => {
                 if !self.o.greeter && !self.o.dry {
                     theme_others(&self.l);
                 }
+                self.tell_looks();
                 crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
+                crate::draw::round::set(self.l.cfg.num("corners"));
+                // Whoever turned it off meant it, however it was started.
+                self.as_desktop &= self.l.cfg.on("desktop");
                 self.follow_desktop();
+                self.follow_size();
+                // All settings may be as they were at first.
+                self.again |= matches!(&a, Action::Save(k) if k.contains(&"modes"));
                 act(&self.l, a, self.o.dry);
                 self.saved = self.written();
             }
@@ -743,6 +950,7 @@ impl<'a> Session<'a> {
                     s.brightness = self.device.brightness();
                     l.set_system(s);
                 }
+                Report::Radio(n) => l.radio_news(n),
                 Report::Note(n) => l.note(n),
                 Report::Phone(h) => l.hear(h),
                 Report::Media(m) => {
@@ -785,7 +993,14 @@ impl<'a> Session<'a> {
                 News::Keys(false) => l.hide_app_keys(),
             }
         }
+        if s.s.asks() {
+            l.ask();
+        }
         s.s.set_area(area_of(l));
+        s.s.sweep();
+        let live = self.show_live();
+        let l = &mut self.l;
+        let Some(s) = &mut self.apps else { return };
         if l.desktop() {
             // What happened to the windows may give the next one a turn.
             l.desk_windows(s.s.windows());
@@ -797,22 +1012,40 @@ impl<'a> Session<'a> {
         let l = &mut self.l;
         let Some(s) = &mut self.apps else { return };
         if !waiting {
-            let mut idle = true;
+            let mut idle = !live;
             if l.desktop() {
                 l.desk_windows(s.s.windows());
-                let damage = s.s.take_damage();
+                let over = l
+                    .desk_live()
+                    .filter(|_| self.screen.draws_apps())
+                    .and_then(|(id, area)| Some((id, area, s.s.window_parts(id)?)));
+                l.desk_leave_out(over.as_ref().map(|o| o.0));
+                if self.meter.talk && over.is_some() != self.live.is_some() {
+                    eprintln!("the chip draws the window in front: {}", over.is_some());
+                }
+                self.live = over.map(|(_, area, parts)| Live {
+                    area,
+                    back: l.background(),
+                    parts,
+                    below: true,
+                });
+                self.screen.live(self.live.clone());
+                let mut damage = s.s.take_damage();
+                self.dirty |= self.live.is_some() && !damage.is_empty();
+                damage = l.desk_beyond(damage, t);
                 let mut draw = |on: &mut Surface, r, what| s.s.draw_show(on, r, what);
                 self.dirty |= l.desk_paint(&damage, &mut draw).is_some();
-            } else if s.s.dirty() && s.s.front_app() == l.front() && !l.moves() {
+            } else if l.front().is_some()
+                && s.s.dirty()
+                && s.s.front_app() == l.front()
+                && !l.moves()
+            {
                 let back = l.background();
                 let layer = &mut l.layers[Id::App as usize];
                 for r in s.s.draw(&mut layer.s, back) {
                     layer.touch(r);
                 }
-                #[cfg(feature = "nested")]
-                {
-                    self.dirty |= self.screen.give(s.s.take_jobs());
-                }
+                self.copied = l.front().map(String::from);
                 idle = false;
             }
             if idle && s.s.waiting() && t - self.drawn > 0.015 {
@@ -822,6 +1055,85 @@ impl<'a> Session<'a> {
             }
         }
         s.flush();
+    }
+
+    /// Shows what the app in front has drawn without copying it, where that is possible. True for something new.
+    fn show_live(&mut self) -> bool {
+        // The desktop sees to it itself, once it knows where its windows are.
+        if self.l.desktop() && self.l.desk_hole().is_some() == self.live.is_some() {
+            self.copied = None;
+            return false;
+        }
+        let Some(s) = &mut self.apps else {
+            return false;
+        };
+        let same = s.s.front_app() == self.l.front() && self.l.front().is_some();
+        let can = same
+            && self.copied.as_deref() == self.l.front()
+            && self.screen.draws_apps()
+            && self.l.app_rests();
+        if !can {
+            if !same {
+                self.copied = None;
+            }
+            self.settle();
+            return false;
+        }
+        if self.waiting || !s.s.dirty() {
+            return false;
+        }
+        let Some(parts) = s.s.parts() else {
+            self.settle();
+            return false;
+        };
+        s.s.take_damage();
+        if self.meter.talk && self.live.is_none() {
+            eprintln!("the app's own buffers are on the screen");
+        }
+        self.live = Some(Live {
+            area: area_of(&self.l),
+            back: self.l.background(),
+            parts,
+            below: false,
+        });
+        self.screen.live(self.live.clone());
+        self.dirty = true;
+        true
+    }
+    /// Copies what the chip shows of the app to its layer, for all that needs it there.
+    fn settle(&mut self) {
+        let Some(Live {
+            area, parts, below, ..
+        }) = self.live.take()
+        else {
+            return;
+        };
+        self.screen.live(None);
+        if below {
+            // The window comes back into the picture.
+            self.l.desk_leave_out(None);
+        }
+        let Some(a) = &self.apps else { return };
+        if below {
+            if self.l.desktop() {
+                let mut draw = |on: &mut Surface, r, what| a.s.draw_show(on, r, what);
+                self.l.desk_paint(&[], &mut draw);
+            }
+            self.dirty = true;
+            return;
+        }
+        // The app may be drawing into the older ones already.
+        let same = a.s.front_app() == self.l.front();
+        let parts = same.then(|| a.s.parts()).flatten().unwrap_or(parts);
+        let back = self.l.background();
+        let begin = Instant::now();
+        self.l
+            .repaint_app(area, |on| a.s.fetch_all(on, area, back, &parts));
+        if self.meter.talk {
+            let ms = begin.elapsed().as_secs_f64() * 1000.0;
+            eprintln!("the app's picture was copied to its layer in {ms:.1} ms");
+        }
+        self.dirty = true;
     }
 
     // --- pictures of the screen --------------------------------------------
@@ -855,6 +1167,7 @@ impl<'a> Session<'a> {
         if !self.l.can_screenshot() {
             return;
         }
+        self.settle();
         let image = std::sync::Arc::new(screenshot::frame(&mut self.l));
         if !debug {
             self.l.shot_taken(&image);
@@ -894,9 +1207,13 @@ impl<'a> Session<'a> {
         };
         self.moving = self.l.tick(t, dt);
         self.last = t;
-        #[cfg(feature = "nested")]
-        if self.shots.take || self.shots.debug {
-            self.screen.fetch(&mut self.l);
+        let rests = if self.live.as_ref().is_some_and(|v| v.below) {
+            self.l.desk_live().map(|w| w.0) == self.l.desk_hole()
+        } else {
+            self.l.app_rests()
+        };
+        if self.live.is_some() && !rests {
+            self.settle();
         }
         self.take_shot();
         if self.spin.is_some() {
@@ -945,7 +1262,7 @@ impl<'a> Session<'a> {
         if self.waiting {
             return 100.0;
         }
-        if self.moving {
+        if self.moving || self.again {
             return 4.0;
         }
         if self.shots.saving.is_some()
@@ -957,6 +1274,7 @@ impl<'a> Session<'a> {
         }
         let step = self.demo.as_ref().and_then(|d| d.steps.get(d.next));
         let next = step.map_or(f64::MAX, |s| s.0).min(self.minute);
+        let next = self.trial.as_ref().map_or(next, |v| next.min(v.until));
         ((next - self.now()) * 1000.0).clamp(1.0, 1000.0 * self.l.clock_wait())
     }
 
@@ -1041,6 +1359,15 @@ fn accepted(r: io::Result<()>) -> Result<bool, String> {
         Ok(()) => Ok(true),
         Err(e) if e.raw_os_error() == Some(libc::EBUSY) => Ok(false),
         Err(e) => Err(format!("screen: {e}")),
+    }
+}
+
+/// What the portal says of the shell's looks.
+fn looks(l: &Launcher) -> Looks {
+    let t = l.theme();
+    Looks {
+        dark: t.dark,
+        accent: t.primary,
     }
 }
 

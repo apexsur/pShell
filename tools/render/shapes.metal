@@ -33,3 +33,17 @@ inline float handset(float2 q, float thick, float cup) {
     // Where both end at the same line the soft joint would bulge, so that line cuts it.
     return max(smn(grip, end, .15), rb(u, float2(0, .235), float2(.78, .235), .10)) * .86;
 }
+// What both the carved and the flat icons have, with the round end `k` thicker or thinner.
+inline float cloud(float2 q) { return smn(smn(length(q - float2(-.24, -.08)) - .27, length(q - float2(.13, .04)) - .36, .06), rb(q, float2(0, -.24), float2(.62, .21), .20), .06); }
+inline float person(float2 q) { return min(length(q - float2(0, .22)) - .17, max(rb(q, float2(0, -.32), float2(.32, .30), .28), -.30 - q.y)); }
+inline float tick(float2 q, float s) { return min(seg(q, float2(-.32, .00) * s, float2(-.08, -.25) * s), seg(q, float2(-.08, -.25) * s, float2(.36, .25) * s)); }
+inline float letter(float2 q) { return min(min(seg(q, float2(-.52, -.44), float2(-.16, .48)), seg(q, float2(-.16, .48), float2(.20, -.44))), seg(q, float2(-.37, -.13), float2(.05, -.13))); }
+inline float arrow(float2 q, float2 a, float2 b, float w) { float2 e = normalize(b - a), n = float2(-e.y, e.x); return min(seg(q, a, b), min(seg(q, b, b - e * w + n * w), seg(q, b, b - e * w - n * w))); }
+inline float burst(float2 q, float r, float w) { float d = length(q) - r; for (int i = 0; i < 4; i++) { float2 t = ro(q, 45. * i); d = min(d, seg(t, float2(0, -r - .24), float2(0, r + .24)) - w); } return d; }
+inline float globe(float2 q, float r) { float e = abs(length(q * float2(2.15, 1.)) - r) * .62; return max(min(min(e, abs(q.y)), abs(q.x)), length(q) - r); }
+inline float page(float2 q) { return smx(rb(q, float2(0), float2(.53, .68), .12), (q.x + q.y - .86) * .7071, .02); }
+inline float fold(float2 q) { return max(tri(q, float2(.20, .66), float2(.51, .35), float2(.22, .37)) - .02, (q.x + q.y - .86) * .7071); }
+inline float gamepad(float2 q) { float2 t = float2(abs(q.x), q.y); return smn(rb(q, float2(0, .10), float2(.62, .30), .28), length(t - float2(.52, -.16)) - .25, .16); }
+inline float palette(float2 q) { float d = smn(length(q * float2(.94, 1.06) - float2(-.02, .02)) - .66, 9., .1); return smx(d, .17 - length(q - float2(.38, -.38)), .10); }
+inline float leaf(float2 q, float s) { q.x *= s; return smx(rb(q, float2(.36, -.02), float2(.37, .50), .09), (q.y - .40 - .16 * sin(q.x * 4.2)) * .9, .04); }
+inline float pin(float2 q) { float2 c = q - float2(0, .24); return smn(length(c) - .36, tri(q, float2(-.27, .02), float2(.27, .02), float2(0, -.50)) - .03, .10); }

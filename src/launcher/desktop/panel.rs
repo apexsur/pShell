@@ -2,6 +2,7 @@
 //! What opens over the desktop: the start menu, all apps, the open windows, menus, and how to divide the screen.
 //! There is one at a time, on a layer of its own.
 
+use super::super::calculator::answer;
 use super::*;
 use crate::launcher::shade::solid;
 
@@ -40,12 +41,17 @@ pub(crate) enum Tap {
     Snap(u32, Zone),
     Pin(String),
     Unpin(String),
+    Hide(String),
+    Uninstall(String),
     /// Onto the desktop, or off it.
     Put(String),
     Away(String),
     Card(&'static str),
     Tasks,
     Desktop,
+    /// Another of the desktops, and a window on it.
+    Space(u8),
+    Send(u32, u8),
     /// Everything in one bar at the bottom, or a second one at the top.
     Layout,
     /// The dock makes room for windows, or doesn't.
@@ -68,7 +74,7 @@ pub(crate) struct View {
     pub zoom: Zoom,
     /// Where it grows from.
     from: (f32, f32),
-    query: String,
+    pub query: String,
     /// The first line of apps that is seen, and how many there are too many.
     scroll: (i32, i32),
     /// The one the keyboard is on.
@@ -153,6 +159,7 @@ impl Launcher {
         if std::mem::take(&mut self.desk.panel) == Panel::None {
             return;
         }
+        self.desk.page = None;
         let v = &mut self.desk.view;
         v.hits.clear();
         v.thumbs.clear();
@@ -202,7 +209,9 @@ impl Launcher {
     /// The apps that fit what was typed.
     fn found(&self) -> Vec<String> {
         let q = self.desk.view.query.to_lowercase();
+        let hidden = self.cfg.list("hidden");
         let mut all: Vec<&App> = (self.apps.iter())
+            .filter(|a| !hidden.contains(&a.id))
             .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q))
             .collect();
         all.sort_by_key(|a| {
@@ -215,13 +224,14 @@ impl Launcher {
     }
     /// The apps used last, and then those that are always at hand.
     fn recent(&self) -> Vec<String> {
+        let hidden = self.cfg.list("hidden");
         let mut out: Vec<String> = vec![];
         for id in (self.desk.used.iter().cloned())
             .chain(self.cfg.list("dock"))
             .chain(self.cfg.list("home"))
             .chain(self.apps.iter().map(|a| a.id.clone()))
         {
-            if !out.contains(&id) && self.app(&id).is_some() {
+            if !out.contains(&id) && !hidden.contains(&id) && self.app(&id).is_some() {
                 out.push(id);
             }
         }
@@ -234,7 +244,7 @@ impl Launcher {
             return vec![];
         };
         let max = if w.max { "Restore" } else { "Maximise" };
-        vec![
+        let mut rows = vec![
             ("crop_square", max.into(), Tap::Max(t)),
             ("remove", "Minimise".into(), Tap::Min(t)),
             ("arrow_back", "Left half".into(), Tap::Snap(t, ZONES[0][0])),
@@ -243,8 +253,12 @@ impl Launcher {
                 "Right half".into(),
                 Tap::Snap(t, ZONES[0][1]),
             ),
-            ("close", "Close".into(), Tap::Close(t)),
-        ]
+        ];
+        for n in (0..self.spaces()).filter(|n| *n != self.desk.space && w.parent == 0) {
+            rows.push(("computer", format!("To desktop {}", n + 1), Tap::Send(t, n)));
+        }
+        rows.push(("close", "Close".into(), Tap::Close(t)));
+        rows
     }
     pub(super) fn dock_rows(&self, id: &str, t: Option<u32>) -> Vec<Row> {
         let id = if id == "prefs" { "settings" } else { id };
@@ -280,6 +294,12 @@ impl Launcher {
         if !self.cfg.list("home").iter().any(|a| a == id) {
             out.push(("crop_square", "Put on desktop".into(), Tap::Put(id.into())));
         }
+        if id != "settings" {
+            out.push(("visibility_off", "Hide app".into(), Tap::Hide(id.into())));
+        }
+        if self.app(id).is_some_and(|a| !a.file.as_os_str().is_empty()) {
+            out.push(("delete", "Remove app".into(), Tap::Uninstall(id.into())));
+        }
         out
     }
     pub(super) fn bar_rows(&self) -> Vec<Row> {
@@ -313,6 +333,8 @@ impl Launcher {
             ("star", "Icons".into(), Tap::Dress),
             (there("clock"), "Clock".into(), Tap::Card("clock")),
             (there("agenda"), "Calendar".into(), Tap::Card("agenda")),
+            (there("weather"), "Weather".into(), Tap::Card("weather")),
+            (there("tasks"), "Tasks".into(), Tap::Card("tasks")),
             (there("music"), "Music".into(), Tap::Card("music")),
             (there("battery"), "Battery".into(), Tap::Card("battery")),
             (
@@ -404,16 +426,16 @@ impl Launcher {
         if whole {
             let wall = (self.wall.w, self.wall.h) == (self.w, self.h);
             if wall {
-                s = self.behind_glass(&self.wall, at, Pane::Page, 0.86);
+                s.draw(self.page_glass(), at, 0, 0, 1.0);
             } else {
                 s.clear(r, solid(self.theme.surface));
             }
         } else {
-            let radius = self.px(if self.desk.panel == Panel::Menu {
+            let radius = round::by(self.px(if self.desk.panel == Panel::Menu {
                 14.0
             } else {
                 22.0
-            }) as f32;
+            }) as f32);
             let t = &self.theme;
             s.soft_shadow(r, radius, self.px(18.0) as f32, self.px(6.0), 0.42);
             let face = if t.dark { t.container_high } else { t.plate };
@@ -536,13 +558,23 @@ impl Launcher {
         );
         let q = self.desk.view.query.clone();
         let empty = q.is_empty();
-        let what = if empty { "Search apps" } else { &q };
+        let what = if empty {
+            "Search apps, or 5 km in miles"
+        } else {
+            &q
+        };
         let x = r.x + self.px(42.0);
         let max = (r.w - self.px(60.0)) as f32;
         let l = self.text.line(what, 14.5 * k, Weight::Regular, max);
         let ink = if empty { t.text_dim } else { t.text };
         let base = r.y as f32 + r.h as f32 / 2.0 + 5.0 * k;
         self.text.draw(s, &l, x as f32, base, solid(ink));
+        if let Some(a) = answer(&q) {
+            let room = max - l.width - 16.0 * k;
+            let a = (self.text).line(&format!("= {a}"), 14.5 * k, Weight::Strong, room.max(1.0));
+            let x = (r.x + r.w - self.px(18.0)) as f32 - a.width;
+            self.text.draw(s, &a, x, base, solid(t.primary));
+        }
         if !empty {
             let c = Rect::new(
                 x + l.width as i32 + self.px(2.0),
@@ -681,7 +713,11 @@ impl Launcher {
         let left = r.x + (r.w - cols * cw) / 2;
         if apps.is_empty() {
             let k = self.k;
-            let l = (self.text).line("Nothing found", 15.0 * k, Weight::Regular, r.w as f32);
+            let text = match answer(&self.desk.view.query) {
+                Some(_) => "Enter goes on with the result",
+                None => "Nothing found",
+            };
+            let l = (self.text).line(text, 15.0 * k, Weight::Regular, r.w as f32);
             let ink = solid(self.theme.text_dim);
             let x = r.x as f32 + (r.w as f32 - l.width) / 2.0;
             self.text.draw(s, &l, x, top as f32 + 40.0 * k, ink);
@@ -790,6 +826,37 @@ impl Launcher {
     /// All windows, each as large as there is room for.
     fn draw_tasks(&mut self, s: &mut Surface, r: Rect, hits: &mut Vec<(Rect, Tap)>) {
         let (k, t) = (self.k, self.theme.clone());
+        // The desktops, and how much is on each.
+        let mut r = r;
+        let n = self.spaces();
+        if n > 1 {
+            let (w, h, gap) = (self.px(118.0), self.px(34.0), self.px(8.0));
+            let w = w.min((r.w - gap) / n as i32 - gap);
+            let mut x = r.x + (r.w - n as i32 * (w + gap) + gap) / 2;
+            for i in 0..n {
+                let c = Rect::new(x, r.y + self.px(14.0), w, h);
+                x += w + gap;
+                let on = i == self.desk.space;
+                let round = h as f32 / 2.0;
+                if on {
+                    steel::lit(s, c, [round; 4], &t, k);
+                } else {
+                    steel::plate(s, c, [round; 4], t.container_high, &t, k);
+                }
+                let text = match self.space_holds(i) {
+                    0 => format!("Desktop {}", i + 1),
+                    m => format!("Desktop {} · {m}", i + 1),
+                };
+                let l = (self.text).line(&text, 13.0 * k, Weight::Medium, w as f32 - 12.0 * k);
+                let ink = if on { t.on_primary } else { t.text };
+                let at = c.x as f32 + (w as f32 - l.width) / 2.0;
+                let base = (c.y + h / 2) as f32 + 4.6 * k;
+                self.text.draw(s, &l, at, base, solid(ink));
+                hits.push((c, Tap::Space(i)));
+            }
+            let used = self.px(48.0);
+            (r.y, r.h) = (r.y + used, r.h - used);
+        }
         // The one in front comes first, and after it the one that was there before.
         let mut wins = self.tasks();
         wins.sort_by_key(|w| w.min);
@@ -841,7 +908,7 @@ impl Launcher {
                 tw,
                 th + head,
             );
-            let radius = self.px(14.0) as f32;
+            let radius = round::by(self.px(14.0) as f32);
             s.soft_shadow(c, radius, self.px(14.0) as f32, self.px(5.0), 0.4);
             steel::plate(s, c, [radius; 4], t.container_high, &t, k);
             let f = self
@@ -922,6 +989,14 @@ impl Launcher {
                 l.push(id);
                 self.desk_set("dock", l.into());
             }
+            Tap::Hide(id) => {
+                self.cfg.hide(&id, true);
+                self.apps_again();
+                self.actions.push(Action::Save(vec![
+                    "hidden", "home", "homeAt", "folders", "dock",
+                ]));
+            }
+            Tap::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
             Tap::Unpin(id) => {
                 let mut l = self.cfg.list("dock");
                 l.retain(|a| *a != id);
@@ -948,6 +1023,14 @@ impl Launcher {
             }
             Tap::Tasks => self.desk_show(Panel::Tasks),
             Tap::Desktop => self.show_desktop(),
+            Tap::Space(n) => {
+                self.desk_go(n);
+                // Its windows, to choose from.
+                if self.desk.panel != Panel::Tasks {
+                    self.desk_show(Panel::Tasks);
+                }
+            }
+            Tap::Send(t, n) => self.desk_send(t, n),
             Tap::Layout => {
                 let to = if self.desk_low() { "top" } else { "bottom" };
                 self.desk_set("deskLayout", to.into());
@@ -998,6 +1081,11 @@ impl Launcher {
     pub(crate) fn panel_enter(&mut self) {
         if let Some(i) = self.tap_of_pick() {
             self.panel_press(i);
+        } else if self.desk.panel == Panel::All
+            && let Some(a) = answer(&self.desk.view.query)
+        {
+            self.desk.view.query = a;
+            self.panel_draw();
         }
     }
     pub(super) fn panel_arrow(&mut self, code: u16) {
