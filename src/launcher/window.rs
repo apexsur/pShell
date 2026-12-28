@@ -514,7 +514,7 @@ impl Launcher {
         if self.card.cut.is_some() {
             return;
         }
-        let r = self.px(34.0);
+        let r = self.px(round::by(34.0)).max(1);
         let a = &mut self.layers[Id::App as usize];
         let (w, h) = (a.s.w, a.s.h);
         if (w, h) != (self.w, self.h) || 2 * r > w.min(h) {

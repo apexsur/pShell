@@ -605,7 +605,7 @@ impl Launcher {
             r.y += y;
             self.layers[layer as usize].s.round(
                 r,
-                self.px(24.0) as f32,
+                round::by(self.px(24.0) as f32),
                 color(self.theme.primary, 0.30),
             );
             areas.push(r);
@@ -621,7 +621,7 @@ impl Launcher {
         // Drawn by itself, because the layer has nothing below it yet.
         let mut s = Surface::new(r.w, r.h);
         let all = s.bounds();
-        let radius = (24.0 * k).min(r.h as f32 / 2.0);
+        let radius = round::by(24.0 * k).min(r.h as f32 / 2.0);
         if let Some(kind) = edit {
             steel::lit(&mut s, all, [radius; 4], &t, k);
             let (title, hint) = match kind {
@@ -928,7 +928,7 @@ impl Launcher {
         let all = s.bounds();
         let d = (s.h - px(24.0)).clamp(px(20.0), px(72.0));
         let at = Rect::new(px(12.0), (s.h - d) / 2, d, d);
-        let corner = (14.0 * k).min(d as f32 / 3.0);
+        let corner = round::by(14.0 * k).min(d as f32 / 3.0);
         let media = self.pop.media.clone();
         if let Some(a) = media.as_ref().and_then(|m| m.art.as_ref()) {
             let mut a = a.0.covering(d, d);

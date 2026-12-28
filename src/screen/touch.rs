@@ -143,6 +143,22 @@ fn keys(f: &File) -> [u8; 96] {
     v
 }
 
+fn called(f: &File) -> String {
+    let mut v = [0u8; 80];
+    // EVIOCGNAME.
+    let ask = 2u32 << 30 | (v.len() as u32) << 16 | (b'E' as u32) << 8 | 0x06;
+    // SAFETY: the kernel writes at most the length given.
+    unsafe { libc::ioctl(f.as_raw_fd(), ask as _, v.as_mut_ptr()) };
+    let end = v.iter().position(|c| *c == 0).unwrap_or(v.len());
+    String::from_utf8_lossy(&v[..end]).into_owned()
+}
+
+/// The touch keyboard for the text console of postmarketOS and Orchard. It types what is touched below our picture,
+/// where nobody sees it, and is no keyboard that somebody has.
+fn of_the_console(name: &str) -> bool {
+    name.to_lowercase().contains("buffyboard")
+}
+
 /// Whether what touches it is right on the picture, as on a touchscreen.
 fn direct(f: &File) -> bool {
     let mut v = [0u8; 4];
@@ -258,8 +274,12 @@ impl Device {
         let pad = has(ON_PAD) && fingers.is_some() && !direct(&file);
         let pointer = pointer && !mouse;
         let keyboard = has(KEY_A);
-        if keyboard {
-            // Otherwise what is typed, passwords too, also goes to the text console below.
+        if keyboard && of_the_console(&called(&file)) {
+            return None;
+        }
+        // Otherwise what is typed, passwords too, also goes to the text console below. And that may have a keyboard
+        // for touchscreens, which would type along. The kernel lets go of them when the shell ends, however it ends.
+        if keyboard || fingers.is_some() && direct(&file) {
             // SAFETY: EVIOCGRAB takes a number.
             unsafe { libc::ioctl(file.as_raw_fd(), 0x4004_4590u32 as _, 1) };
         }
@@ -715,6 +735,12 @@ mod tests {
                 Event::Key(30, 1)
             ]
         );
+    }
+
+    #[test]
+    fn the_keyboard_of_the_console_is_none() {
+        assert!(of_the_console("buffyboard") && of_the_console("Buffyboard keyboard"));
+        assert!(!of_the_console("Apple Wireless Keyboard") && !of_the_console(""));
     }
 
     #[test]

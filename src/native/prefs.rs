@@ -3,10 +3,13 @@
 
 use super::storage::bytes;
 use super::*;
+use crate::apps::App as Program;
+use crate::apps::remove::{self, Source};
 use crate::draw::signs;
 use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
+use crate::services::blue::{self, Gadget};
 use crate::services::mixer;
 use crate::services::wifi::{self, Kind, Net};
 use crate::users::lock::{Method, Vault};
@@ -223,6 +226,8 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Colour" => (
             "Wallpaper and colour",
             &[
+                Head("Shape"),
+                Range("corners", "Corner roundness", 0.0, 1.6, 0.1, Percent),
                 Head("Wallpaper"),
                 Wallpapers,
                 Switch(
@@ -573,6 +578,8 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         ),
         "Android" => ("Android apps", &[]),
         "IconPicker" => ("Choose an app", &[]),
+        "Apps" => ("Apps", &[]),
+        "Bluetooth" => ("Bluetooth", &[]),
         _ => ("About this device", &[]),
     }
 }
@@ -632,6 +639,11 @@ const TEST: u16 = 24;
 const TERM: u16 = 25;
 const FINGER: u16 = 26;
 const SIDE: u16 = 27; // a page in the list beside it
+const BLUE: u16 = 31; // a Bluetooth device
+const UNPAIR: u16 = 32;
+const CODE: u16 = 33; // whether a pairing code is right
+const HIDE: u16 = 29; // an app, whether it is shown
+const AWAY: u16 = 30; // an app, to remove
 const MIX: u16 = 28; // one app's volume
 /// The search field above that list.
 const FIND: u16 = 9;
@@ -645,12 +657,17 @@ enum Ask {
     Lock(Method),
     Add,
     Remove(Person),
+    /// An app, and what it came with once that is known.
+    Uninstall(Program, Option<Result<Source, String>>),
 }
 
 /// Results of slow work.
 struct Nets(Option<Vec<Net>>);
 struct Streams(Vec<mixer::Stream>);
 struct Mixed;
+struct Blues(Option<Vec<Gadget>>);
+struct Blued(Result<(), String>);
+struct From(String, Result<Source, String>);
 struct Joined(Result<(), String>);
 struct Did(Result<(), String>);
 struct Langs(Vec<(String, String)>);
@@ -669,6 +686,12 @@ pub struct Prefs {
     ask: Ask,
     fields: [String; 4],
     nets: Option<Vec<Net>>,
+    blues: Option<Vec<Gadget>>,
+    /// The one that is being paired or connected, and the code for it.
+    joins: String,
+    /// A network somebody chose elsewhere, to ask for its password.
+    wants: String,
+    code: Option<(String, bool)>,
     people: Vec<Person>,
     langs: Vec<(String, String)>,
     droid: (&'static str, String),
@@ -694,12 +717,14 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 19] = [
+pub const PAGES: [&str; 21] = [
     "Network",
+    "Bluetooth",
     "Display",
     "Notifications",
     "Colour",
     "Home",
+    "Apps",
     "Desktop",
     "Icons",
     "StatusBar",
@@ -740,6 +765,7 @@ fn pin(mut f: Item) -> Item {
 
 impl Prefs {
     fn go(&mut self, page: &'static str, cx: &mut Cx) {
+        self.blue_rests(page);
         *self = Prefs {
             from: if page == "IconPicker" {
                 "Icons"
@@ -764,6 +790,10 @@ impl Prefs {
             "Network" => {
                 cx.change(Change::Refresh);
                 cx.work(|| Nets(wifi::look(true)));
+            }
+            "Bluetooth" => {
+                cx.change(Change::Refresh);
+                cx.work(|| Blues(blue::look(true)));
             }
             "Notifications" => {
                 self.streams = None;
@@ -874,6 +904,18 @@ impl Prefs {
         if crate::config::Config::shows(key) {
             cx.out.push(Out::Reload);
         }
+    }
+    fn hide(&mut self, id: &str, on: bool, cx: &mut Cx) {
+        crate::config::hide(cx.cfg, id, on);
+        cx.out.extend([
+            Out::Save(vec!["hidden", "home", "homeAt", "folders", "dock"]),
+            Out::Reload,
+        ]);
+    }
+    fn uninstall(&mut self, a: Program, cx: &mut Cx) {
+        let b = a.clone();
+        self.ask(Ask::Uninstall(a, None), None, cx);
+        cx.work(move || From(b.id.clone(), remove::source(&b)));
     }
     fn ask(&mut self, a: Ask, focus: Option<u16>, cx: &mut Cx) {
         (self.ask, self.fields, self.note) = (a, Default::default(), String::new());
@@ -1076,6 +1118,64 @@ impl Prefs {
         }
     }
 
+    /// Searching takes power: only while the list is there.
+    fn blue_rests(&self, next: &str) {
+        if self.page == "Bluetooth" && next != "Bluetooth" {
+            blue::answer(false);
+            std::thread::spawn(blue::rest);
+        }
+    }
+    fn bluetooth(&self, body: &mut Vec<Item>, cx: &Cx) {
+        match cx.sys.bluetooth {
+            Some(on) => body.push(Item::switch("bluetooth", "Bluetooth", "", on, (RADIO, 1))),
+            None => {
+                body.push(Item::info("bluetooth", "Bluetooth", "Not available"));
+                return;
+            }
+        }
+        if cx.sys.bluetooth != Some(true) {
+            return;
+        }
+        let Some(all) = &self.blues else {
+            body.push(Item::text("Looking for devices…"));
+            return;
+        };
+        let row = |(i, g): (usize, &Gadget)| {
+            let i = i as i64;
+            Item::Row(Row {
+                glyph: g.glyph,
+                title: g.name.clone(),
+                sub: if self.busy && self.joins == g.path {
+                    "One moment…".into()
+                } else {
+                    g.state()
+                },
+                end: if g.paired {
+                    End::Buttons(vec![("delete", (UNPAIR, i))])
+                } else {
+                    End::None
+                },
+                on: g.connected,
+                msg: Some((BLUE, i)),
+                ..Default::default()
+            })
+        };
+        let some = |known: bool| {
+            let of = move |g: &(usize, &Gadget)| (g.1.paired || g.1.connected) == known;
+            all.iter().enumerate().filter(of).map(row)
+        };
+        if some(true).next().is_some() {
+            body.push(Item::Head("Your devices".into()));
+            body.extend(some(true));
+        }
+        body.push(Item::Head("Around you".into()));
+        body.extend(some(false));
+        body.push(Item::text(
+            "Tap one of yours to connect or disconnect it. To pair something new, set it to pairing \
+             mode, then tap it here.",
+        ));
+    }
+
     fn network(&self, body: &mut Vec<Item>, cx: &Cx) {
         let y = cx.sys;
         let mut radio = |g, name, on: Option<bool>, n| {
@@ -1085,7 +1185,6 @@ impl Prefs {
             });
         };
         radio("wifi", "Wi-Fi", y.wifi, 0);
-        radio("bluetooth", "Bluetooth", y.bluetooth, 1);
         radio("flight", "Airplane mode", y.airplane, 2);
         if y.wifi != Some(true) {
             return;
@@ -1165,6 +1264,21 @@ impl Prefs {
     }
 
     fn dialog(&self, cx: &Cx) -> Option<Dialog> {
+        if let Some((code, asks)) = &self.code {
+            let say = if *asks {
+                "Does the other device show the same code?"
+            } else {
+                "Type this code on the other device, then Enter."
+            };
+            let mut b = vec![press("Cancel", Look::Quiet, (CODE, 0))];
+            if *asks {
+                b.push(press("Yes, pair", Look::Filled, (CODE, 1)));
+            }
+            return Some(Dialog {
+                title: code.clone(),
+                body: vec![Item::text(say), Item::Buttons(b)],
+            });
+        }
         let f = |i: usize| self.fields[i].as_str();
         let (title, mut body, ok) = match &self.ask {
             Ask::Nothing => return None,
@@ -1212,6 +1326,29 @@ impl Prefs {
                 ],
                 "Add",
             ),
+            Ask::Uninstall(a, from) => {
+                let (mut b, mut ok) = (vec![], "Remove");
+                match from {
+                    None => b.push(Item::text("Looking where it came from…")),
+                    Some(Err(e)) => {
+                        b.push(Item::text(e.clone()));
+                        ok = if a.id == "settings" { "OK" } else { "Hide it" };
+                    }
+                    Some(Ok(Source::Package(n, _))) => b.extend([
+                        Item::text(format!(
+                            "This removes the package {n} for everyone on this device. Your files stay."
+                        )),
+                        field(3, "Your own password", f(3), true),
+                    ]),
+                    Some(Ok(Source::Flatpak(..))) => {
+                        b.push(Item::text("This removes the Flatpak. Your files stay."))
+                    }
+                    Some(Ok(Source::Entry)) => b.push(Item::text(
+                        "Only its entry in the app list goes, into the trash. The program itself stays.",
+                    )),
+                }
+                (format!("Remove {}?", a.name), b, ok)
+            }
             Ask::Remove(p) => (
                 format!("Remove {}?", p.full),
                 vec![
@@ -1233,7 +1370,7 @@ impl Prefs {
                 middle: false,
             });
         }
-        let look = if matches!(self.ask, Ask::Remove(_)) {
+        let look = if matches!(self.ask, Ask::Remove(_) | Ask::Uninstall(_, Some(Ok(_)))) {
             Look::Danger
         } else {
             Look::Filled
@@ -1269,6 +1406,22 @@ impl Prefs {
                 }
                 let (to, dir) = (*to, cx.cfg.dir().to_owned());
                 cx.work(move || Did(Vault::load(&dir).change(&f[0], to, &f[1])));
+            }
+            Ask::Uninstall(_, None) => return,
+            Ask::Uninstall(a, Some(Err(_))) => {
+                let id = a.id.clone();
+                self.ask(Ask::Nothing, None, cx);
+                return if id != "settings" {
+                    self.hide(&id, true, cx)
+                };
+            }
+            Ask::Uninstall(a, Some(Ok(from))) => {
+                if from.asks() && f[3].is_empty() {
+                    self.note = "Type your password first".into();
+                    return;
+                }
+                let (a, from) = (a.clone(), from.clone());
+                cx.work(move || Did(remove::remove(&a, &from, &f[3])));
             }
             Ask::Add => cx.work(move || Did(people::add(&f[3], &f[1], &f[0], &f[2]))),
             Ask::Remove(p) => {
@@ -1603,6 +1756,8 @@ fn languages(listed: &str) -> Vec<(String, String)> {
 
 impl App for Prefs {
     fn opened(&mut self, what: &str, cx: &mut Cx) {
+        // A page, and maybe what it is about.
+        let (what, about) = what.split_once(':').unwrap_or((what, ""));
         let name = PAGES
             .iter()
             .copied()
@@ -1616,6 +1771,14 @@ impl App for Prefs {
             .or_else(|| std::env::var("USER").ok())
             .unwrap_or_else(|| "You".into());
         self.go(name, cx);
+        if name == "Apps"
+            && let Some(a) = cx.apps.iter().find(|a| a.id == about).cloned()
+        {
+            self.uninstall(a, cx);
+        }
+        if name == "Network" {
+            self.wants = about.into();
+        }
     }
 
     fn view(&mut self, cx: &Cx) -> View {
@@ -1629,6 +1792,7 @@ impl App for Prefs {
         };
         match self.page {
             "Network" => self.network(&mut body, cx),
+            "Bluetooth" => self.bluetooth(&mut body, cx),
             "Security" => {
                 // The PIN and the like first, then how the lock screen looks.
                 let look = std::mem::take(&mut body);
@@ -1711,6 +1875,46 @@ impl App for Prefs {
                 }
             }
             "Terminal" => self.term.view(&mut body, TERM, self.busy),
+            "Apps" => {
+                let hidden = cx.cfg.list("hidden");
+                let row = |(i, a): (usize, &Program)| {
+                    let i = i as i64;
+                    let own = a.file.as_os_str().is_empty();
+                    let mut end = vec![];
+                    if hidden.contains(&a.id) {
+                        end.push(("add", (HIDE, i)));
+                    } else if a.id != "settings" {
+                        end.push(("visibility_off", (HIDE, i)));
+                    }
+                    if !own {
+                        end.push(("delete", (AWAY, i)));
+                    }
+                    Item::Row(Row {
+                        glyph: (GLYPHS.iter().copied())
+                            .find(|g| *g == a.glyph)
+                            .unwrap_or("apps"),
+                        title: a.name.clone(),
+                        sub: if own {
+                            "Part of the shell"
+                        } else {
+                            "Installed"
+                        }
+                        .into(),
+                        end: End::Buttons(end),
+                        ..Default::default()
+                    })
+                };
+                let all = || cx.apps.iter().enumerate();
+                if !hidden.is_empty() {
+                    body.push(Item::Head("Hidden".into()));
+                    body.extend(all().filter(|a| hidden.contains(&a.1.id)).map(row));
+                }
+                body.push(Item::Head("In the app list".into()));
+                body.extend(all().filter(|a| !hidden.contains(&a.1.id)).map(row));
+                body.push(Item::text(
+                    "The crossed-out eye hides an app, the plus shows it again. Hidden apps stay installed.",
+                ));
+            }
             "IconPicker" => {
                 let custom = &cx.cfg.all["icons"];
                 body.extend(cx.apps.iter().enumerate().map(|(i, a)| {
@@ -1860,6 +2064,27 @@ impl App for Prefs {
                     self.ask(Ask::Join(net), Some(0), cx);
                 }
             }
+            BLUE | UNPAIR => {
+                let Some(g) = self.blues.as_ref().and_then(|l| l.get(at)).cloned() else {
+                    return;
+                };
+                if self.busy {
+                    return;
+                }
+                (self.busy, self.joins) = (true, g.path.clone());
+                self.note.clear();
+                cx.work(move || {
+                    Blued(match kind {
+                        UNPAIR => blue::forget(&g),
+                        _ if g.connected => blue::leave(&g),
+                        _ => blue::join(&g),
+                    })
+                });
+            }
+            CODE => {
+                self.code = None;
+                blue::answer(n == 1);
+            }
             FORGET => {
                 if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned() {
                     self.note = format!("Forgetting {}", net.name());
@@ -1929,6 +2154,17 @@ impl App for Prefs {
                 self.note = "Settings are as they were at first".into();
             }
             RESET => self.sure = true,
+            HIDE => {
+                if let Some(id) = cx.apps.get(at).map(|a| a.id.clone()) {
+                    let on = !cx.cfg.list("hidden").contains(&id);
+                    self.hide(&id, on, cx);
+                }
+            }
+            AWAY => {
+                if let Some(a) = cx.apps.get(at).cloned() {
+                    self.uninstall(a, cx);
+                }
+            }
             APP => {
                 if let Some(a) = cx.apps.get(at) {
                     self.app = a.id.clone();
@@ -2087,6 +2323,8 @@ impl App for Prefs {
         // Passwords that were typed don't stay.
         (self.ask, self.fields) = (Ask::Nothing, Default::default());
         self.fingers.stop();
+        self.blue_rests("");
+        (self.code, self.joins) = (None, String::new());
         let _ = cx;
     }
 
@@ -2101,9 +2339,36 @@ impl App for Prefs {
         };
         if let Some(Streams(l)) = r.downcast_ref() {
             self.streams = Some(l.clone());
+        } else if let Some(Blues(l)) = r.downcast_ref() {
+            self.blues = Some(l.clone().unwrap_or_default());
+        } else if let Some(Blued(r)) = r.downcast_ref() {
+            (self.busy, self.code) = (false, None);
+            self.joins.clear();
+            if let Err(e) = r {
+                self.note = e.clone();
+            }
+            cx.change(Change::Refresh);
+            cx.work(|| Blues(blue::look(true)));
+        } else if let Some(From(id, s)) = r.downcast_ref() {
+            if let Ask::Uninstall(a, from) = &mut self.ask
+                && a.id == *id
+            {
+                *from = Some(s.clone());
+                if s.as_ref().is_ok_and(|s| s.asks()) {
+                    cx.focus(Some(3));
+                }
+            }
         } else if r.is::<Mixed>() {
         } else if let Some(Nets(l)) = r.downcast_ref() {
             self.nets = Some(l.clone().unwrap_or_default());
+            let wants = std::mem::take(&mut self.wants);
+            let new = |n: &&Net| n.name() == wants && !n.known && !n.active;
+            if !wants.is_empty()
+                && !self.asking()
+                && let Some(n) = self.nets.iter().flatten().find(new).cloned()
+            {
+                self.ask(Ask::Join(n), Some(0), cx);
+            }
         } else if let Some(Joined(r)) = r.downcast_ref() {
             self.busy = false;
             match r {
@@ -2169,6 +2434,8 @@ impl App for Prefs {
     fn every(&self) -> Option<f64> {
         match self.page {
             "Network" => Some(10.0),
+            // A pairing code may come at any moment.
+            "Bluetooth" => Some(if self.busy { 0.5 } else { 3.0 }),
             "Android" => Some(3.0),
             "About" => Some(30.0),
             "Security" if self.fingers.busy() => Some(0.2),
@@ -2180,6 +2447,8 @@ impl App for Prefs {
             "Network" if !self.busy && cx.sys.wifi == Some(true) => {
                 cx.work(|| Nets(wifi::look(true)))
             }
+            "Bluetooth" if self.busy => self.code = blue::question(),
+            "Bluetooth" if cx.sys.bluetooth == Some(true) => cx.work(|| Blues(blue::look(true))),
             "Android" => self.droid_look(cx),
             "About" => cx.work(|| Facts(about::all(), about::overview())),
             "Security" => self.fingers.beat(cx),

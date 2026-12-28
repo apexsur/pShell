@@ -300,7 +300,7 @@ impl Launcher {
             let (m, z) = (self.px(6.0), self.zone_rect(z));
             let r = Rect::new(z.x + m, z.y + m, z.w - 2 * m, z.h - 2 * m);
             self.in_part(s, d, r, |l, s, r| {
-                let radius = l.px(16.0) as f32;
+                let radius = round::by(l.px(16.0) as f32);
                 s.round(r, radius, color(l.theme.primary, 0.20));
                 steel::frame(s, r, radius, &l.theme, l.k);
             });
@@ -378,7 +378,11 @@ impl Launcher {
             return;
         }
         // The app's picture is a plain rectangle. What is outside of the round corners comes back after it.
-        let round = if w.max || w.full { 0 } else { self.px(ROUND) };
+        let round = if w.max || w.full {
+            0
+        } else {
+            self.px(round::by(ROUND))
+        };
         let g = w.rect;
         let corners: Vec<(Rect, bool, bool)> = [(false, true), (true, true)]
             .into_iter()
@@ -438,7 +442,11 @@ impl Launcher {
         let f = self.frame_of(w);
         let mut s = Surface::new(f.w + 2 * m, f.h + 2 * m);
         let local = Rect::new(m, m, f.w, f.h);
-        let round = if w.max { 0.0 } else { self.px(ROUND) as f32 };
+        let round = if w.max {
+            0.0
+        } else {
+            self.px(round::by(ROUND)) as f32
+        };
         if !w.max {
             let (blur, alpha) = if w.front { (24.0, 0.50) } else { (13.0, 0.28) };
             s.shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);

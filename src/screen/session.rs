@@ -15,7 +15,7 @@ use crate::screen::turn::{self, Spin};
 use crate::screen::wl::{Look, News, Server};
 use crate::services::{
     player,
-    status::{self, Traffic},
+    status::{self, Power, Traffic},
     system::{self, Device, Report},
 };
 use crate::{Options, act, apps::App, clock, config::Config};
@@ -100,6 +100,11 @@ struct Session<'a> {
     /// When to look at the clock, and at what changes slowly.
     minute: f64,
     slow: f64,
+    /// Whether the charger is in.
+    power: Power,
+    /// The folders of installed programs as they were read, as they were last, and when to look again.
+    folders: (crate::apps::Stamp, crate::apps::Stamp, f64),
+    reads: Option<std::thread::JoinHandle<Vec<crate::apps::App>>>,
     /// When the last frame was, and whether things still move, there is something new, or the display is busy.
     last: f64,
     moving: bool,
@@ -225,6 +230,9 @@ impl<'a> Session<'a> {
             drawn: 0.0,
             minute: 0.0,
             slow: 0.0,
+            power: Default::default(),
+            folders: (crate::apps::stamp(), vec![], 0.0),
+            reads: None,
             last: 1.0,
             moving: false,
             warm: (0.0, 0.0),
@@ -258,7 +266,7 @@ impl<'a> Session<'a> {
         self.shot_saved();
         // A monitor that is pulled out may never say that it showed the last frame.
         self.waiting &= t - self.given < 2.0;
-        if t >= self.minute {
+        if t >= self.minute || self.plugs.as_ref().is_some_and(|p| p.power) {
             self.look_around(t);
         }
         let shown = |d: &Demo| d.next >= d.steps.len() && !self.moving;
@@ -286,12 +294,14 @@ impl<'a> Session<'a> {
         let l = &mut self.l;
         let (time, day, date) = clock(l.cfg.on("clock24"), l.cfg.on("clockSeconds"));
         l.set_time(&time, &day, &date);
-        if t >= self.slow {
+        let news = self.plugs.as_mut().is_some_and(|p| p.charger());
+        if self.power.due(t, news) || t >= self.slow {
             if std::env::var_os("PSHELL_STILL").is_none() {
-                l.set_status(status::battery(), status::wifi());
+                l.set_status(self.power.battery(t), status::wifi());
             }
             self.slow = t + 10.0;
         }
+        self.look_at_apps(t);
         if self.written() != self.saved {
             self.settings_changed();
         }
@@ -304,6 +314,29 @@ impl<'a> Session<'a> {
             self.l.set_speed(v);
         }
         self.minute = t + 1.0;
+    }
+
+    /// Programs that were installed or removed: read again on a thread once their folders are quiet.
+    fn look_at_apps(&mut self, t: f64) {
+        if let Some(job) = self
+            .reads
+            .take_if(|j| j.is_finished() && self.l.untouched())
+            && let Ok(all) = job.join()
+        {
+            self.l.set_apps(all);
+        }
+        if self.o.greeter || self.reads.is_some() || t < self.folders.2 {
+            return;
+        }
+        self.folders.2 = t + 2.0;
+        let now = crate::apps::stamp();
+        let quiet = now == self.folders.1;
+        if quiet && now != self.folders.0 {
+            self.folders.0 = now;
+            self.reads = Some(std::thread::spawn(|| crate::apps::all(true)));
+        } else {
+            self.folders.1 = now;
+        }
     }
 
     /// Another program wrote the settings file.
@@ -693,12 +726,14 @@ impl<'a> Session<'a> {
                 }
             }
             Action::NoteOpen(n) => self.device.note(n, true),
+            Action::Radio(r) => self.device.radio(r),
             Action::NoteGone(n) => self.device.note(n, false),
             Action::Save(_) => {
                 if !self.o.greeter && !self.o.dry {
                     theme_others(&self.l);
                 }
                 crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
+                crate::draw::round::set(self.l.cfg.num("corners"));
                 // Whoever turned it off meant it, however it was started.
                 self.as_desktop &= self.l.cfg.on("desktop");
                 self.follow_desktop();
@@ -735,6 +770,7 @@ impl<'a> Session<'a> {
                     s.brightness = self.device.brightness();
                     l.set_system(s);
                 }
+                Report::Radio(n) => l.radio_news(n),
                 Report::Note(n) => l.note(n),
                 Report::Phone(h) => l.hear(h),
                 Report::Media(m) => {

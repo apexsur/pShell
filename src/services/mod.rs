@@ -2,6 +2,7 @@
 //! What the device and its system services offer.
 
 pub mod about;
+pub mod blue;
 pub mod camera;
 pub mod finger;
 pub mod line;
@@ -12,7 +13,8 @@ pub mod mixer;
 pub mod modem;
 pub mod player;
 pub mod sounds;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod status;
 #[cfg(target_os = "linux")]
 pub mod system;

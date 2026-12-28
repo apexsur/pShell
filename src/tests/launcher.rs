@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use super::radio::Which;
 use super::*;
 use std::path::Path;
 
@@ -1874,7 +1875,7 @@ fn tablet_settings_show_the_list_beside_the_page() {
         "the list is taller than the screen, so it scrolls"
     );
     let x = v.x as f32 + v.w as f32 / 2.0;
-    let (from, to) = ((v.y + v.h * 3 / 4) as f32, (v.y + v.h / 2) as f32);
+    let (from, to) = ((v.y + v.h * 3 / 4) as f32, (v.y + v.h / 4) as f32);
     a.l.finger(Touch::Down, 1, x, from, a.t);
     for i in 1..=10 {
         a.wait(1.0 / 60.0);
@@ -3733,4 +3734,213 @@ fn weather_and_tasks_on_the_home_screen() {
     assert!(before != a.l.layers[Id::Pages as usize].s.px);
     assert!(!a.l.refresh_widgets(), "and now there isn't");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Where something in the shade is on the screen.
+fn in_shade(a: &Hand, i: shade::Item) -> Option<(f32, f32)> {
+    let r = a.l.shade.hits.iter().find(|h| h.1 == i)?.0;
+    let at = a.l.shade_at();
+    let mid = r.middle();
+    Some((mid.0 + at.x as f32, mid.1 + at.y as f32))
+}
+fn with_radios(w: i32, h: i32) -> Hand {
+    let mut a = launcher(w, h, 0, &[]);
+    a.l.set_system(System {
+        wifi: Some(true),
+        bluetooth: Some(true),
+        volume: Some(0.5),
+        brightness: Some(0.5),
+        ..Default::default()
+    });
+    a.swipe((w as f32 / 2.0, 3.0), (w as f32 / 2.0, h as f32 * 0.8));
+    a.wait(1.0);
+    assert_eq!(a.l.shade.open.x, 1.0);
+    a.l.actions.clear();
+    a
+}
+
+#[test]
+fn holding_wifi_shows_the_networks() {
+    use crate::services::wifi;
+    for (w, h) in [(320, 568), (412, 892), (568, 320), (1280, 800)] {
+        let mut a = with_radios(w, h);
+        let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+        a.down(x, y);
+        a.wait(0.6);
+        a.up(x, y);
+        // It wasn't switched off, and looks for networks.
+        assert_eq!(a.l.system.wifi, Some(true));
+        assert_eq!(a.l.actions, [Action::Radio(Radio::Watch(Which::Wifi))]);
+        let nets = wifi::look(true).unwrap_or_default();
+        if nets.is_empty() {
+            return; // a real device without a radio
+        }
+        a.l.radio_news(News::Nets(nets.clone()));
+        a.l.actions.clear();
+        // Nothing sticks out of the screen, and what is below can't be touched.
+        for (r, _) in &a.l.shade.hits {
+            let at = a.l.shade_at();
+            assert!(r.y >= 0 && r.y + r.h <= at.h && r.w > 0, "{w}x{h} {r:?}");
+        }
+        assert!(in_shade(&a, shade::Item::Sound).is_none());
+        // One that is open connects right here.
+        if let Some(i) = nets
+            .iter()
+            .position(|n| n.kind == wifi::Kind::Open && !n.active)
+            && let Some((x, y)) = in_shade(&a, shade::Item::QuickRow(i))
+        {
+            a.tap(x, y);
+            assert_eq!(a.l.actions, [Action::Radio(Radio::Join(nets[i].clone()))]);
+            a.l.radio_news(News::Done(Err("Couldn't connect".into())));
+            a.l.actions.clear();
+        }
+        // Beside the card it goes away, and the shade stays.
+        a.tap(w as f32 / 2.0, h as f32 - 4.0);
+        assert!(a.l.shade.quick.is_none(), "{w}x{h}");
+        assert_eq!(a.l.actions, [Action::Radio(Radio::Rest)]);
+        assert!(in_shade(&a, shade::Item::Sound).is_some());
+    }
+}
+
+#[test]
+fn a_new_network_asks_for_its_password() {
+    use crate::services::wifi::{Kind, Net};
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+    a.down(x, y);
+    a.wait(0.6);
+    a.up(x, y);
+    let net = Net {
+        raw: b"Garden".to_vec(),
+        kind: Kind::Psk,
+        strength: 80,
+        active: false,
+        known: false,
+        path: "/1".into(),
+    };
+    a.l.radio_news(News::Nets(vec![net]));
+    let (x, y) = in_shade(&a, shade::Item::QuickRow(0)).unwrap();
+    a.tap(x, y);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@prefs"));
+    assert_eq!(a.l.shade.open.x, 0.0);
+}
+
+#[test]
+fn pairing_from_the_shade_shows_the_code() {
+    use crate::services::blue::Gadget;
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Bluetooth).unwrap();
+    a.down(x, y);
+    a.wait(0.6);
+    a.up(x, y);
+    let g = Gadget {
+        path: "/x".into(),
+        name: "Buds".into(),
+        near: true,
+        ..Default::default()
+    };
+    a.l.radio_news(News::Gadgets(vec![g.clone()]));
+    a.l.actions.clear();
+    let (x, y) = in_shade(&a, shade::Item::QuickRow(0)).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.actions, [Action::Radio(Radio::Switch(g))]);
+    a.l.actions.clear();
+    a.l.radio_news(News::Code(Some(("012345".into(), true))));
+    let (x, y) = in_shade(&a, shade::Item::QuickCode(true)).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.actions, [Action::Radio(Radio::Answer(true))]);
+    // Closing the shade stops the search.
+    a.l.actions.clear();
+    a.l.shade.open.go(0.0, 0.0);
+    a.wait(1.0);
+    assert!(a.l.actions.contains(&Action::Radio(Radio::Rest)));
+}
+
+#[test]
+fn a_short_tap_still_switches() {
+    let mut a = with_radios(412, 892);
+    let (x, y) = in_shade(&a, shade::Item::Wifi).unwrap();
+    a.tap(x, y);
+    assert_eq!(a.l.system.wifi, Some(false));
+    assert!(a.l.shade.quick.is_none());
+}
+
+#[test]
+fn apps_come_and_go_by_themselves() {
+    let mut a = launcher(
+        412,
+        892,
+        0,
+        &[("home", serde_json::json!(["clock", "new"]))],
+    );
+    let n = a.l.listed.len();
+    let mut all = a.l.apps.clone();
+    all.push(App {
+        id: "new".into(),
+        name: "Newcomer".into(),
+        glyph: "apps".into(),
+        file: "/usr/share/applications/new.desktop".into(),
+        ..Default::default()
+    });
+    a.l.set_apps(all.clone());
+    assert_eq!(a.l.listed.len(), n + 1);
+    assert!(a.l.placed.iter().any(|p| p.0 == "new"));
+    a.wait(0.2);
+    all.retain(|a| a.id != "new");
+    a.l.set_apps(all);
+    assert_eq!(a.l.listed.len(), n);
+    assert!(!a.l.placed.iter().any(|p| p.0 == "new"));
+    // Its place on the home screen is kept for when it comes back.
+    assert!(a.l.cfg.list("home").contains(&"new".to_string()));
+}
+
+#[test]
+fn hidden_apps_are_nowhere() {
+    let folder =
+        serde_json::json!({"folder-1": {"name": "F", "apps": ["files", "notes", "clock"]}});
+    let set = [
+        ("home", serde_json::json!(["calculator", "folder-1"])),
+        ("dock", serde_json::json!(["phone", "files"])),
+        ("folders", folder),
+    ];
+    let mut a = launcher(412, 892, 0, &set);
+    let n = a.l.listed.len();
+    a.l.run(Do::Hide("files".into()));
+    a.wait(0.2);
+    assert_eq!(a.l.listed.len(), n - 1);
+    assert_eq!(a.l.cfg.list("hidden"), ["files"]);
+    assert_eq!(a.l.cfg.list("dock"), ["phone"]);
+    assert!(!a.l.cfg.list("home").contains(&"files".to_string()));
+    let f = a.l.cfg.folder("folder-1").unwrap().1;
+    assert_eq!(f, ["notes", "clock"]);
+    // Searching for it doesn't find it either.
+    a.l.query = "files".into();
+    a.l.search();
+    assert!(!a.l.listed.iter().any(|i| a.l.apps[*i].id == "files"));
+    a.l.query.clear();
+    crate::config::hide(&mut a.l.cfg.0, "files", false);
+    a.l.reload();
+    assert_eq!(a.l.listed.len(), n);
+}
+
+#[test]
+fn corners_from_square_to_round() {
+    use crate::draw::round;
+    let menu = |much: f32| {
+        let mut a = launcher(412, 892, 0, &[("corners", much.into())]);
+        a.l.menu(
+            vec![("Open", "apps", Do::AllApps)],
+            Rect::new(100, 300, 1, 1),
+        );
+        let m = a.l.px(16.0);
+        a.l.layers[Id::Over as usize].s.at(m + 1, m + 1) >> 24
+    };
+    // The very corner of the card: there when it is square, only shadow when it is round.
+    assert_eq!(menu(0.0), 255);
+    assert!(menu(1.0) < 200);
+    assert!(menu(1.6) <= menu(1.0));
+    round::set(1.6);
+    assert_eq!((round::by(10.0), round::end(20)), (16.0, 10.0));
+    round::set(1.0);
 }

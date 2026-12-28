@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bundled apps and the installed `.desktop` entries.
 
+pub mod remove;
 pub mod terminal;
 pub mod theming;
 pub mod waydroid;
@@ -18,6 +19,8 @@ pub struct App {
     pub color: Option<u32>,
     pub argv: Vec<String>,
     pub env: Vec<(&'static str, String)>,
+    /// The entry it comes from; empty for our own.
+    pub file: PathBuf,
 }
 
 const BUNDLED: [(&str, &str, &str, u32); 20] = [
@@ -154,6 +157,7 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
         color: None,
         argv,
         env: vec![],
+        file: PathBuf::new(),
     })
 }
 
@@ -192,6 +196,7 @@ fn installed_in(roots: &[String], lang: &str, out: &mut Vec<App>) {
                     .ok()
                     .and_then(|t| parse(&id, &t, lang))
             {
+                a.file = f;
                 if terminal::id(&id) == terminal::ID {
                     if out.iter().any(|a| a.id == terminal::ID) {
                         continue; // it is there under its other name
@@ -218,29 +223,88 @@ pub fn all(installed: bool) -> Vec<App> {
         })
         .collect();
     if installed {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let var = |k: &str, d: String| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or(d);
-        let mut roots = vec![var("XDG_DATA_HOME", format!("{home}/.local/share"))];
-        roots.extend(
-            var("XDG_DATA_DIRS", "/usr/local/share:/usr/share".into())
-                .split(':')
-                .map(String::from),
-        );
-        roots.extend([
-            format!("{home}/.local/share/flatpak/exports/share"),
-            "/var/lib/flatpak/exports/share".into(),
-        ]);
         let lang = var("LC_MESSAGES", var("LANG", String::new()));
         let lang = lang.split('.').next().unwrap_or("");
-        installed_in(&roots, lang, &mut out);
+        installed_in(&roots(), lang, &mut out);
     }
     out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+fn var(k: &str, d: String) -> String {
+    std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or(d)
+}
+/// Where entries are, the first folder first.
+fn roots() -> Vec<String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut roots = vec![var("XDG_DATA_HOME", format!("{home}/.local/share"))];
+    roots.extend(
+        var("XDG_DATA_DIRS", "/usr/local/share:/usr/share".into())
+            .split(':')
+            .map(String::from),
+    );
+    roots.extend([
+        format!("{home}/.local/share/flatpak/exports/share"),
+        "/var/lib/flatpak/exports/share".into(),
+    ]);
+    roots
+}
+
+/// When each folder of entries changed last. It costs a few looks at the file system and no reading.
+pub type Stamp = Vec<(PathBuf, std::time::SystemTime)>;
+pub fn stamp() -> Stamp {
+    stamp_of(&roots())
+}
+fn stamp_of(roots: &[String]) -> Stamp {
+    fn add(p: PathBuf, out: &mut Stamp, deep: u8) {
+        // Follows links: Flatpak's entries are links into another folder.
+        let Some(at) = std::fs::metadata(&p).ok().filter(|m| m.is_dir()) else {
+            return;
+        };
+        if deep > 0 {
+            for e in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    add(e.path(), out, deep - 1);
+                }
+            }
+        }
+        out.extend(at.modified().ok().map(|t| (p, t)));
+    }
+    let mut out = vec![];
+    for r in roots {
+        add(Path::new(r).join("applications"), &mut out, 3);
+    }
+    out.sort();
+    out.dedup();
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_tell_when_a_program_comes_or_goes() {
+        let top = std::env::temp_dir().join(format!("pshell-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let roots = [top.to_string_lossy().into_owned()];
+        let none = stamp_of(&roots);
+        assert!(none.is_empty());
+        let dir = top.join("applications/sub");
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = stamp_of(&roots);
+        assert_eq!(empty.len(), 2);
+        assert_eq!(empty, stamp_of(&roots));
+        let step = std::time::Duration::from_millis(20);
+        std::thread::sleep(step);
+        std::fs::write(dir.join("a.desktop"), "[Desktop Entry]").unwrap();
+        let one = stamp_of(&roots);
+        assert_ne!(one, empty);
+        std::thread::sleep(step);
+        std::fs::remove_file(dir.join("a.desktop")).unwrap();
+        assert_ne!(stamp_of(&roots), one);
+        let _ = std::fs::remove_dir_all(&top);
+    }
 
     #[test]
     fn commands() {

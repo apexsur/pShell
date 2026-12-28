@@ -45,7 +45,7 @@ fn read(passwd: &str, me: &str) -> Vec<Person> {
 }
 
 /// Runs a command as root with sudo. The password goes through a pipe, never the command line.
-fn root(password: &str, argv: &[&str], input: &str) -> Result<(), String> {
+pub(crate) fn root(password: &str, argv: &[&str], input: &str) -> Result<(), String> {
     let mut c = Command::new("sudo")
         .args(["-S", "-k", "-p", "", "--"])
         .args(argv)
@@ -54,7 +54,7 @@ fn root(password: &str, argv: &[&str], input: &str) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "Managing users needs sudo")?;
+        .map_err(|_| "This needs sudo")?;
     if let Some(mut i) = c.stdin.take() {
         let _ = i.write_all(format!("{password}\n{input}").as_bytes());
     }

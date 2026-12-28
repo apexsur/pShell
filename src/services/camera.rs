@@ -701,19 +701,23 @@ mod device {
         }
     }
 
-    /// `modprobe vivid`, then `cargo test with_a_camera -- --ignored`.
+    /// `modprobe vivid`, then `cargo test with_a_camera -- --ignored`. `CAMERA=1` takes the second one.
     #[test]
     #[ignore = "needs a camera"]
     fn with_a_camera_photos_are_taken() {
         let cams = super::all();
         eprintln!("{cams:?}");
-        let s = Stream::start(cams.first().expect("no camera"), 640);
+        let which = std::env::var("CAMERA").map_or(0, |n| n.parse().unwrap());
+        let s = Stream::start(cams.get(which).expect("no camera"), 640);
         let to = std::env::temp_dir().join(format!("pshell-{}.jpg", std::process::id()));
         let (mut frames, mut shot) = (0, None);
         let start = Instant::now();
         while start.elapsed().as_secs_f32() < 4.0 && (shot.is_none() || frames < 10) {
             if let Some(p) = s.take() {
                 assert!(p.w.max(p.h) <= 640 && p.px.iter().any(|c| *c != p.px[0]));
+                if frames == 0 {
+                    eprintln!("the first after {:?}", start.elapsed());
+                }
                 frames += 1;
                 if frames == 3 {
                     s.shoot(to.clone());
@@ -726,7 +730,19 @@ mod device {
         assert!(frames >= 10, "{frames}");
         assert_eq!(shot, Some(Ok(to.clone())));
         let photo = Surface::open(&to).unwrap();
-        eprintln!("{frames} frames, a photo of {}x{}", photo.w, photo.h);
+        let mean = |at: u32| {
+            let all: u64 = photo.px.iter().map(|p| (p >> at & 255) as u64).sum();
+            all / photo.px.len() as u64
+        };
+        eprintln!(
+            "{frames} frames until {:?}, a photo of {}x{}, red {} green {} blue {}",
+            start.elapsed(),
+            photo.w,
+            photo.h,
+            mean(16),
+            mean(8),
+            mean(0)
+        );
         std::fs::remove_file(to).unwrap();
         // Nobody looks any more: it goes off by itself.
         std::thread::sleep(std::time::Duration::from_millis(2600));

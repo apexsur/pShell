@@ -4,12 +4,18 @@ use super::*;
 
 pub(super) const PANEL: &str = "@settings";
 /// Each page: its name in prefs, symbol, title and what it holds.
-pub const PAGES: [(&str, &str, &str, &str); 17] = [
+pub const PAGES: [(&str, &str, &str, &str); 19] = [
     (
         "Network",
         "wifi",
         "Network",
-        "Wi-Fi, Bluetooth and mobile data",
+        "Wi-Fi, airplane mode and mobile data",
+    ),
+    (
+        "Bluetooth",
+        "bluetooth",
+        "Bluetooth",
+        "Headphones, keyboards and more",
     ),
     (
         "Display",
@@ -30,6 +36,7 @@ pub const PAGES: [(&str, &str, &str, &str); 17] = [
         "Background, accent and style",
     ),
     ("Home", "home", "Home screen", "Grid, dock and search bar"),
+    ("Apps", "apps", "Apps", "Hide or remove apps"),
     (
         "Desktop",
         "computer",
@@ -88,11 +95,13 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
             "battery percent number pill seconds time clock notch camera cutout punch hole s10 island"
         }
         "Desktop" => "taskbar mouse pointer laptop monitor start menu recent split",
+        "Apps" => "uninstall delete hidden show programs packages",
+        "Colour" => "accent material theme background corners round radius",
         "Home" => "labels apps rows columns date glance",
         "Display" => "font scale dark theme sleep timeout animations motion",
-        "Colour" => "accent material theme background",
         "Notifications" => "volume mute dnd",
-        "Network" => "wifi cellular internet airplane bluetooth",
+        "Network" => "wifi cellular internet airplane",
+        "Bluetooth" => "pair connect devices speaker mouse",
         "Keys" => "height borders typing",
         "Gestures" => "swipe pill edges navigation three buttons home button back",
         "Security" => "security unlock fingerprint",
@@ -108,10 +117,12 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
 pub fn page_colour(page: &str, dark: bool) -> u32 {
     let c = match page {
         "Network" => 0x3e7bf6,
+        "Bluetooth" => 0x2f6fe0,
         "Display" => 0xf0a630,
         "Notifications" => 0xe2574c,
         "Colour" => 0xd65aa6,
         "Home" => 0x5e8e3e,
+        "Apps" => 0x7c6bd0,
         "Desktop" => 0x4f86a8,
         "Icons" => 0x8a63d2,
         "StatusBar" => 0x3d9c94,
@@ -277,7 +288,7 @@ impl Launcher {
         steel::page(s, area, self.head_fade, t);
         if !home {
             let back = Rect::new(pad + cx0, top + dp(12.), dp(44.), dp(44.));
-            steel::plate(s, back, [22. * k; 4], t.container_high, t, k);
+            steel::plate(s, back, [round::by(22. * k); 4], t.container_high, t, k);
             let g = icons::glyph("arrow_back", dp(20.), t.text);
             s.draw(
                 &g,
@@ -307,7 +318,7 @@ impl Launcher {
         {
             let inset = if home { 0 } else { left - pad - cx0 };
             let r = Rect::new(pad + cx0 + inset, y, col - inset, dp(52.));
-            steel::groove(s, r, 26. * k, t, k);
+            steel::groove(s, r, round::by(26. * k).min(r.h as f32 / 2.), t, k);
             let g = icons::glyph("search", dp(22.), t.text_dim);
             s.draw(&g, g.bounds(), r.x + dp(16.), r.y + dp(15.), 1.);
             label(
@@ -339,7 +350,7 @@ impl Launcher {
                 .or_else(|| std::env::var("USER").ok())
                 .unwrap_or_else(|| "You".into());
             let r = Rect::new(pad + cx0, y, col, dp(84.));
-            steel::plate(s, r, [26. * k; 4], t.plate, t, k);
+            steel::plate(s, r, [round::by(26. * k); 4], t.plate, t, k);
             let d = dp(54.);
             let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
             steel::raised(s, face, d as f32 / 2., t, k);
@@ -436,7 +447,7 @@ impl Launcher {
             let last = i + 1 == n || places[i + 1] != places[i] + row;
             let (x, y) = (ox + cx0, oy + places[i]);
             let r = Rect::new(x, y, col, row);
-            steel::row(canvas, r, 24. * k, (first, last), t.plate, t, k);
+            steel::row(canvas, r, round::by(24. * k), (first, last), t.plate, t, k);
             let mid = y + r.h / 2;
             let d = dp(38.);
             let hue = page_colour(

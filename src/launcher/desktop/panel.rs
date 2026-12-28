@@ -41,6 +41,8 @@ pub(crate) enum Tap {
     Snap(u32, Zone),
     Pin(String),
     Unpin(String),
+    Hide(String),
+    Uninstall(String),
     /// Onto the desktop, or off it.
     Put(String),
     Away(String),
@@ -207,7 +209,9 @@ impl Launcher {
     /// The apps that fit what was typed.
     fn found(&self) -> Vec<String> {
         let q = self.desk.view.query.to_lowercase();
+        let hidden = self.cfg.list("hidden");
         let mut all: Vec<&App> = (self.apps.iter())
+            .filter(|a| !hidden.contains(&a.id))
             .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q))
             .collect();
         all.sort_by_key(|a| {
@@ -220,13 +224,14 @@ impl Launcher {
     }
     /// The apps used last, and then those that are always at hand.
     fn recent(&self) -> Vec<String> {
+        let hidden = self.cfg.list("hidden");
         let mut out: Vec<String> = vec![];
         for id in (self.desk.used.iter().cloned())
             .chain(self.cfg.list("dock"))
             .chain(self.cfg.list("home"))
             .chain(self.apps.iter().map(|a| a.id.clone()))
         {
-            if !out.contains(&id) && self.app(&id).is_some() {
+            if !out.contains(&id) && !hidden.contains(&id) && self.app(&id).is_some() {
                 out.push(id);
             }
         }
@@ -288,6 +293,12 @@ impl Launcher {
         let mut out = self.dock_rows(id, None);
         if !self.cfg.list("home").iter().any(|a| a == id) {
             out.push(("crop_square", "Put on desktop".into(), Tap::Put(id.into())));
+        }
+        if id != "settings" {
+            out.push(("visibility_off", "Hide app".into(), Tap::Hide(id.into())));
+        }
+        if self.app(id).is_some_and(|a| !a.file.as_os_str().is_empty()) {
+            out.push(("delete", "Remove app".into(), Tap::Uninstall(id.into())));
         }
         out
     }
@@ -420,11 +431,11 @@ impl Launcher {
                 s.clear(r, solid(self.theme.surface));
             }
         } else {
-            let radius = self.px(if self.desk.panel == Panel::Menu {
+            let radius = round::by(self.px(if self.desk.panel == Panel::Menu {
                 14.0
             } else {
                 22.0
-            }) as f32;
+            }) as f32);
             let t = &self.theme;
             s.shadow(r, radius, self.px(18.0) as f32, self.px(6.0), 0.42);
             let face = if t.dark { t.container_high } else { t.plate };
@@ -897,7 +908,7 @@ impl Launcher {
                 tw,
                 th + head,
             );
-            let radius = self.px(14.0) as f32;
+            let radius = round::by(self.px(14.0) as f32);
             s.shadow(c, radius, self.px(14.0) as f32, self.px(5.0), 0.4);
             steel::plate(s, c, [radius; 4], t.container_high, &t, k);
             let f = self
@@ -978,6 +989,14 @@ impl Launcher {
                 l.push(id);
                 self.desk_set("dock", l.into());
             }
+            Tap::Hide(id) => {
+                self.cfg.hide(&id, true);
+                self.apps_again();
+                self.actions.push(Action::Save(vec![
+                    "hidden", "home", "homeAt", "folders", "dock",
+                ]));
+            }
+            Tap::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
             Tap::Unpin(id) => {
                 let mut l = self.cfg.list("dock");
                 l.retain(|a| *a != id);

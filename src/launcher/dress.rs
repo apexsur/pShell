@@ -88,7 +88,7 @@ impl Launcher {
         let (m, w, h) = (r.card.x, r.card.w + 2 * r.card.x, r.card.h + 2 * r.card.y);
         let low = self.h - self.nav().max(self.px(8.0));
         let at = Rect::new((self.w - w) / 2, low - r.card.h - m, w, h);
-        let radius = 28.0 * self.k;
+        let radius = round::by(28.0 * self.k);
         let mut back = Surface::new(w, h);
         back.shadow(r.card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
         if self.blurs() {

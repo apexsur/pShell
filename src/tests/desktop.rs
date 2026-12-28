@@ -392,6 +392,7 @@ fn apps_from_the_menu_get_the_terminals_theme() {
             color: None,
             argv: vec!["ara".into()],
             env: vec![],
+            ..Default::default()
         },
     );
     l.desk_show(Panel::All);

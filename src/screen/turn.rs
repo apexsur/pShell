@@ -266,12 +266,6 @@ impl Sensor {
         {
             mount = matrix(&m).unwrap_or(mount);
         }
-        // The Xoom's device tree has left and right the wrong way round.
-        if std::fs::read("/proc/device-tree/compatible")
-            .is_ok_and(|c| String::from_utf8_lossy(&c).contains("motorola,xoom"))
-        {
-            mount[0] = mount[0].map(|v| -v);
-        }
         Some(Sensor { dir, mount })
     }
     fn read(&self) -> Option<[f32; 3]> {
@@ -299,7 +293,9 @@ fn matrix(t: &str) -> Option<[[f32; 3]; 3]> {
     (v.len() == 9).then(|| [[v[0], v[1], v[2]], [v[3], v[4], v[5]], [v[6], v[7], v[8]]])
 }
 
-/// Which turn makes the picture upright. None when the device lies flat or is halfway between two.
+/// Which turn makes the picture upright. The signs are those of iio-sensor-proxy, which mount matrices are made for:
+/// y is negative when upright, and x is positive when the left edge is up.
+/// None when the device lies flat or is halfway between two.
 fn upright([x, y, z]: [f32; 3]) -> Option<u8> {
     let all = (x * x + y * y + z * z).sqrt();
     let (a, b) = (x.abs(), y.abs());
@@ -308,7 +304,7 @@ fn upright([x, y, z]: [f32; 3]) -> Option<u8> {
     }
     Some(if b > a {
         if y < 0.0 { 0 } else { 2 }
-    } else if x > 0.0 {
+    } else if x < 0.0 {
         1
     } else {
         3
@@ -420,6 +416,22 @@ mod tests {
         );
     }
 
+    /// As measured on an iPhone 6 with Orchard, with the matrix that is right for it. Its picture has its top at the
+    /// panel's right edge when the home button is on the right, and at its left edge when that is on the left.
+    #[test]
+    fn an_iphone_in_all_four_positions() {
+        let m = matrix("-1, 0, 0; 0, -1, 0; 0, 0, 1").unwrap();
+        for (raw, turn) in [
+            ([1.02, 8.36, 5.74], 0),
+            ([9.30, -0.07, 4.23], 1),
+            ([0.12, -8.96, 4.02], 2),
+            ([-7.97, 0.65, 5.69], 3),
+        ] {
+            let v = m.map(|r| r.iter().zip(raw).map(|(a, b)| a * b).sum());
+            assert_eq!(upright(v), Some(turn), "{raw:?}");
+        }
+    }
+
     #[test]
     fn where_down_is() {
         assert_eq!(
@@ -436,7 +448,7 @@ mod tests {
                 [7.0, 7.0, 0.0]
             ]
             .map(upright),
-            [Some(0), Some(1), Some(2), Some(3), None, None]
+            [Some(0), Some(3), Some(2), Some(1), None, None]
         );
     }
 }

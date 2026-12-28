@@ -359,7 +359,7 @@ impl Launcher {
         if let Some(f) = &self.keys_back {
             s.draw(f, all, all.x, all.y, 1.0);
         }
-        let radius = 9.0 * self.k;
+        let radius = round::by(9.0 * self.k).min(r.h as f32 / 2.0);
         if bright {
             steel::lit(s, r, [radius; 4], &t, self.k);
         } else if !bare {
@@ -922,12 +922,20 @@ impl Launcher {
 
     /// Which apps the list shows for what was typed: names that start with it first, then words that do, then any part.
     pub(super) fn search(&mut self) {
+        self.relist();
+        (self.roll.x, self.roll.v, self.roll.to) = (0.0, 0.0, None);
+        self.draw_sheet();
+    }
+    /// Which apps the list has now.
+    pub(super) fn relist(&mut self) {
         let q = self.query.trim().to_lowercase();
+        let hidden = self.cfg.list("hidden");
         let words: Vec<_> = q.split_whitespace().collect();
         let mut found: Vec<(u8, usize)> = self
             .apps
             .iter()
             .enumerate()
+            .filter(|(_, a)| !hidden.contains(&a.id))
             .filter_map(|(i, a)| {
                 let n = a.name.to_lowercase();
                 let rank = if n.starts_with(&q) {
@@ -952,8 +960,6 @@ impl Launcher {
         found.sort();
         self.listed = found.into_iter().map(|f| f.1).collect();
         self.unlight();
-        (self.roll.x, self.roll.v, self.roll.to) = (0.0, 0.0, None);
-        self.draw_sheet();
     }
 
     pub(super) fn draw_field(&mut self) {

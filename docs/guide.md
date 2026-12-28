@@ -26,6 +26,7 @@ The keys a device has always work, whichever is chosen.
 | Pull down from the top | Quick settings and notifications |
 | Swipe in from a side, or Esc | Back |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
+| Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
 | Hold an icon on home, then move | Move it; drop it on another for a folder |
 | Press the power button | Screen off |
 | Hold the power button | Screenshot, lock, sleep, switch user, restart, power off |
@@ -68,11 +69,25 @@ screens. Every app gets a window, the shell's own too.
 On a tablet without desktop mode, the dock shows the last three apps you used behind a thin line. The same page turns
 that off.
 
+## Apps
+
+Apps that are installed or removed appear and disappear by themselves, within a few seconds. Hold one in the app drawer to
+hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and shows hidden apps again.
+Removing a package asks for your password, and needs `sudo`.
+
+## Bluetooth
+
+**Settings > Bluetooth** lists your devices and those around you. Set a new one to pairing mode, then tap it. If a code
+appears, compare it or type it on the other device. The list needs BlueZ.
+
 ## Other apps' looks
 
 With **Settings > Wallpaper and colour > Colour other apps too** on, GTK 3, GTK 4, libadwaita, Qt and KDE apps take the
 shell's colours. In the Harpia style they also take its shapes. Your own theme files are kept and come back when you
 turn it off. Qt Widgets apps need `qt6ct`.
+
+**Corner roundness**, on the same page, goes from square to rounder than usual. Cards inside the shell's own apps keep
+their shape.
 
 ## Home widgets
 

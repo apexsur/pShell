@@ -337,6 +337,7 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
         airplane: None,
         brightness: Some(0.6),
         volume: Some(0.35),
+        gadget: String::new(),
     });
     for i in 1..4 {
         l.note(launcher::Note {
@@ -402,7 +403,7 @@ fn run() -> Result<(), String> {
                 can_warm: true,
                 wifi: Some(true),
                 network: "Example".into(),
-                bluetooth: Some(false),
+                bluetooth: Some(true),
                 airplane: Some(false),
                 brightness: Some(0.65),
                 volume: Some(0.42),
@@ -583,6 +584,14 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
             ("show", _) => {
                 l.show(with, "");
                 wait(l, 1.0);
+            }
+            // As if the radios had looked around.
+            ("around", _) => {
+                let nets = services::wifi::look(false).unwrap_or_default();
+                l.radio_news(launcher::News::Nets(nets));
+                let all = services::blue::look(false).unwrap_or_default();
+                l.radio_news(launcher::News::Gadgets(all));
+                wait(l, 0.1);
             }
             // As if a modem said so.
             ("ring", _) => {

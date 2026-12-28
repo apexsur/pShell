@@ -12,6 +12,7 @@ use crate::apps::App;
 use crate::config::{Config, Place};
 use crate::draw::icons;
 use crate::draw::motion::{Roll, Speed, Spring};
+use crate::draw::round;
 use crate::draw::signs;
 use crate::draw::steel::{self, Pane};
 use crate::draw::surface::{Rect, Surface, color};
@@ -34,6 +35,7 @@ mod moves;
 pub mod nav;
 mod pane;
 mod pop;
+mod radio;
 mod recents;
 pub mod settings;
 mod shade;
@@ -46,6 +48,9 @@ pub use keys::key_for;
 pub use keys::{Key, Typing};
 pub use locker::Leave;
 pub use pop::Media;
+#[cfg(target_os = "linux")]
+pub use radio::Which;
+pub use radio::{News, Radio};
 pub use shade::{Change, Note, System};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,6 +153,7 @@ pub enum Action {
     /// No app is in front any more.
     Home,
     Change(Change),
+    Radio(Radio),
     NoteOpen(u32),
     NoteGone(u32),
     Screenshot,
@@ -210,6 +216,8 @@ enum Do {
     OutOfFolder(String, String),
     ToDock(String),
     OutOfDock(String),
+    Hide(String),
+    Uninstall(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -620,6 +628,7 @@ impl Launcher {
     /// Draws everything again: after a change of settings or apps.
     pub fn reload(&mut self) {
         crate::draw::motion::set_scale(self.cfg.num("animScale"));
+        round::set(self.cfg.num("corners"));
         self.theme = Theme::new(self.cfg.seed(), self.cfg.on("dark"), self.cfg.str("style"));
         self.measure();
         self.loads = self.loads.wrapping_add(1);
@@ -646,6 +655,42 @@ impl Launcher {
     #[cfg(target_os = "linux")]
     pub fn turn(&self) -> u8 {
         self.turn
+    }
+
+    /// Nothing is being carried or held.
+    pub fn untouched(&self) -> bool {
+        self.owners.is_empty() && self.carried.is_none()
+    }
+    /// Programs were installed or removed, or changed their entry.
+    pub fn set_apps(&mut self, all: Vec<App>) {
+        if self.apps != all {
+            self.apps = all;
+            self.faces.clear();
+            self.apps_again();
+            self.desk_reload();
+        }
+    }
+    /// Everything that shows apps, without the rest of what `reload` does.
+    fn apps_again(&mut self) {
+        if self.pane || self.desk.on {
+            self.relist();
+            if self.desk.on {
+                self.desk_again();
+            }
+            return self.host_again();
+        }
+        self.arrange();
+        let last = (self.pages - 1) as f32 * self.w as f32;
+        if self.page.to > last {
+            self.page.jump(last);
+        }
+        self.draw_base();
+        self.draw_pages();
+        self.draw_dots();
+        let at = self.roll.x;
+        self.search();
+        self.roll.x = at.clamp(0.0, self.roll.max.max(0.0));
+        self.draw_host();
     }
 
     pub fn set_rotates(&mut self) {
@@ -1143,7 +1188,7 @@ impl Launcher {
         } else if !dock.is_empty() {
             let n = (dock.len() + self.more.len()) as i32;
             let r = dock_plate(&self.d, n, self.k);
-            let radius = (30.0 * self.k).min(r.h as f32 / 2.0);
+            let radius = round::by(30.0 * self.k).min(r.h as f32 / 2.0);
             s.shadow(
                 r,
                 radius,
@@ -1155,7 +1200,7 @@ impl Launcher {
         }
         if self.d.search.h > 0 {
             let r = self.d.search;
-            glass(s, r, r.h as f32 / 2.0, t, self.k);
+            glass(s, r, round::end(r.h), t, self.k);
             let g = icons::glyph("search", (16.0 * self.k) as i32, t.text);
             let hint = self
                 .text
@@ -1995,7 +2040,7 @@ impl Launcher {
         let h = n * row;
         let t = &self.theme;
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
-        let radius = 22.0 * self.k;
+        let radius = round::by(22.0 * self.k);
         let card = Rect::new(m, m, w, h);
         s.shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
         let face = if t.dark { t.container_high } else { t.plate };
@@ -2084,7 +2129,7 @@ impl Launcher {
         let (w, h) = (cols * cw + 2 * pad, rows * ch + pad + head + self.px(6.0));
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let panel = Rect::new(m, m, w, h);
-        let radius = 32.0 * self.k;
+        let radius = round::by(32.0 * self.k);
         s.shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
         let t = &self.theme;
         let face = if t.dark { t.container_high } else { t.plate };
@@ -2171,6 +2216,18 @@ impl Launcher {
                 self.cfg.remove_dock(&id);
                 self.docked();
             }
+            Do::Hide(id) => {
+                self.pin_places();
+                self.cfg.hide(&id, true);
+                self.apps_again();
+                let p = self.placed.clone();
+                self.cfg.set_places(&p);
+                self.actions.push(Action::Save(vec![
+                    "hidden", "home", "homeAt", "folders", "dock",
+                ]));
+            }
+            // The settings ask, and know what it came with.
+            Do::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
             Do::AddHome(id) => {
                 self.pin_places();
                 self.cfg.add_home(&id);
@@ -2916,7 +2973,17 @@ impl Launcher {
                     m.push(("Add to dock", "add", Do::ToDock(id.clone())));
                 }
                 if !on_home {
-                    m.push(("Add to home screen", "home", Do::AddHome(id)));
+                    m.push(("Add to home screen", "home", Do::AddHome(id.clone())));
+                }
+                // Without the settings nothing could be shown again.
+                if id != "settings" {
+                    m.push(("Hide app", "visibility_off", Do::Hide(id.clone())));
+                }
+                if self
+                    .app(&id)
+                    .is_some_and(|a| !a.file.as_os_str().is_empty())
+                {
+                    m.push(("Remove app", "close", Do::Uninstall(id)));
                 }
                 self.menu(m, r);
                 self.grip = Grip::Held;
@@ -3145,6 +3212,7 @@ impl Launcher {
             || self.zoom.moving()
             || self.roll.moving()
             || matches!(self.grip, Grip::Pressed | Grip::Carry)
+            || self.shade_pressed()
     }
 
     pub fn home(&mut self) {

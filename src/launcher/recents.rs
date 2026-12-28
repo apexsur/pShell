@@ -344,7 +344,7 @@ impl Launcher {
         let s = &mut self.layers[Id::List as usize].s;
         s.clear(column, 0);
         s.draw(pic, pic.bounds(), r.x, r.y, 1.0);
-        s.cut_corners(r.clip(&column), CORNER * self.k);
+        s.cut_corners(r.clip(&column), round::by(CORNER * self.k));
         let size = self.px(28.0);
         let f = self.face(&id).resized(size, size);
         let name = self.label(&id);
@@ -574,7 +574,7 @@ impl Launcher {
         steel::plate(
             &mut s,
             Rect::new(0, 0, w, h),
-            [28.0 * k; 4],
+            [round::by(28.0 * k); 4],
             face,
             &self.theme,
             k,

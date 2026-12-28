@@ -78,13 +78,13 @@ impl Launcher {
         steel::plate(
             &mut s,
             Rect::new(0, 0, w, h),
-            [28.0 * k; 4],
+            [round::by(28.0 * k); 4],
             face,
             &self.theme,
             k,
         );
         self.note_card(&mut s, Rect::new(0, 0, w, h), n, None);
-        self.pop_set(s, 28.0 * k);
+        self.pop_set(s, round::by(28.0 * k));
         self.shade.level_until = 0.0;
         (self.pop.until, self.pop.note) = (self.clock + if n.urgent { 15.0 } else { 5.0 }, n.id);
         self.peeks(moves::Peek::Note);

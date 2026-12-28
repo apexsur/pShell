@@ -2,18 +2,20 @@
 //! The device's switches, sound and network, and notifications from other programs. Everything here may take
 //! long, so it happens on threads of its own and the results come back through a channel.
 
-use crate::launcher::{Change, Leave, Note, System};
+use crate::launcher::{Change, Leave, News, Note, Radio, System, Which};
 use crate::services::line::{Heard, Order};
+use crate::services::{blue, wifi};
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub enum Report {
     System(System),
+    Radio(News),
     Note(Note),
     NoteGone(u32),
     Phone(Heard),
@@ -46,6 +48,8 @@ pub struct Device {
     pub players: Option<std::sync::Arc<crate::services::media::Players>>,
     scan: Option<crate::services::finger::Job>,
     out: Out,
+    /// Whether the shade still wants to know what is around.
+    around: std::sync::Arc<AtomicBool>,
 }
 
 fn run(argv: &[&str]) -> String {
@@ -154,6 +158,13 @@ fn look() -> System {
         bluetooth: bt
             .contains("Controller")
             .then(|| bt.contains("Powered: yes")),
+        gadget: if bt.contains("Powered: yes") {
+            let used = blue::look(false).unwrap_or_default().into_iter();
+            let names: Vec<String> = used.filter(|g| g.connected).map(|g| g.name).collect();
+            names.join(", ")
+        } else {
+            String::new()
+        },
         airplane: (!blocked.trim().is_empty())
             .then(|| blocked.split_whitespace().all(|b| b == "blocked")),
         can_sleep: false,
@@ -275,7 +286,71 @@ impl Device {
             players,
             scan: None,
             out,
+            around: Default::default(),
         })
+    }
+
+    /// What the shade's card for Wi-Fi and Bluetooth wants.
+    pub fn radio(&mut self, r: Radio) {
+        let out = self.out.clone();
+        let done = {
+            let (out, changes) = (self.out.clone(), self.changes.clone());
+            move |r| {
+                out.send(Report::Radio(News::Done(r)));
+                let _ = changes.send(Change::Refresh);
+            }
+        };
+        let seen = |w| match w {
+            Which::Wifi => News::Nets(wifi::look(true).unwrap_or_default()),
+            Which::Bluetooth => News::Gadgets(blue::look(true).unwrap_or_default()),
+        };
+        match r {
+            Radio::Rest => {
+                self.around.store(false, Ordering::Relaxed);
+                blue::answer(false);
+            }
+            Radio::Answer(yes) => blue::answer(yes),
+            Radio::Watch(w) => {
+                self.around.store(false, Ordering::Relaxed);
+                self.around = std::sync::Arc::new(AtomicBool::new(true));
+                let on = self.around.clone();
+                std::thread::spawn(move || {
+                    for n in 0u32.. {
+                        if !on.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        if n % 8 == 0 {
+                            out.send(Report::Radio(seen(w)));
+                        }
+                        if w == Which::Bluetooth {
+                            out.send(Report::Radio(News::Code(blue::question())));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                    }
+                    if w == Which::Bluetooth {
+                        blue::rest();
+                    }
+                });
+            }
+            Radio::Join(n) => {
+                std::thread::spawn(move || {
+                    let r = wifi::join(&n, "");
+                    out.send(Report::Radio(seen(Which::Wifi)));
+                    done(r);
+                });
+            }
+            Radio::Switch(g) => {
+                std::thread::spawn(move || {
+                    let r = if g.connected {
+                        blue::leave(&g)
+                    } else {
+                        blue::join(&g)
+                    };
+                    out.send(Report::Radio(seen(Which::Bluetooth)));
+                    done(r);
+                });
+            }
+        }
     }
 
     pub fn change(&self, c: Change) {

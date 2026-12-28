@@ -34,6 +34,7 @@ impl Trial {
             color: None,
             env: crate::apps::theming::env(),
             argv,
+            ..Default::default()
         };
         let s = self.server.as_mut().ok_or("no server")?;
         s.open(&app).map_err(|e| format!("{command}: {e}"))

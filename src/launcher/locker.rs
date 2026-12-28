@@ -483,12 +483,18 @@ impl Launcher {
                 y -= px(10.0);
                 // The edge of the ones below shows under the last.
                 let r = Rect::new(cx + px(12.0), foot - px(24.0), cw - px(24.0), px(22.0));
-                self.glass()(&mut s, r, 18.0 * k, &self.theme, k);
+                self.glass()(
+                    &mut s,
+                    r,
+                    round::by(18.0 * k).min(r.h as f32 / 2.0),
+                    &self.theme,
+                    k,
+                );
             }
             for i in 0..list {
                 let r = Rect::new(cx, y, cw, card);
-                s.shadow(r, 24.0 * k, 10.0 * k, px(2.0), 0.16);
-                self.glass()(&mut s, r, 24.0 * k, &self.theme, k);
+                s.shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
+                self.glass()(&mut s, r, round::by(24.0 * k), &self.theme, k);
                 let n = self.shade.notes[i].clone();
                 self.note_card(&mut s, r, &n, hide.then_some("Unlock to read"));
                 y += card + gap;
