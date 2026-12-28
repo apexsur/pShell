@@ -26,6 +26,8 @@ Recommends:     greetd
 Recommends:     fprintd
 Recommends:     qt6ct
 Recommends:     xdg-desktop-portal-gtk
+# Asked before Music may be shown over USB.
+Suggests:       polkit
 Suggests:       waydroid
 Suggests:       mpv
 
@@ -57,4 +59,9 @@ DESTDIR=%{buildroot} PREFIX=%{_prefix} SYSCONFDIR=%{_sysconfdir} PAM=system-auth
 %{_datadir}/xdg-desktop-portal/portals/%{name}.portal
 %{_datadir}/doc/%{name}
 %{_prefix}/lib/udev/rules.d/90-%{name}.rules
+%{_prefix}/lib/%{name}
+%{_prefix}/lib/systemd/system/%{name}-usb.service
+%{_datadir}/dbus-1/system-services/io.github.apexsur.pShell.Usb.service
+%{_datadir}/dbus-1/system.d/io.github.apexsur.pShell.Usb.conf
+%{_datadir}/polkit-1/actions/io.github.apexsur.pshell.usb.policy
 %config(noreplace) %{_sysconfdir}/pam.d/%{name}

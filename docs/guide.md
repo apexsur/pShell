@@ -201,6 +201,27 @@ remembers that.
 - **Converter:** in the Calculator, with the arrows at the top. It knows length, weight, temperature, volume, area, speed, time, data, energy and pressure.
 - **Mines:** the game, in three sizes. Hold a place to put a flag.
 
+## Music on a computer
+
+With the device on a computer's USB port, open **Music** and turn on **Show over USB**. The computer then finds a music
+player with the name of your device and *(pShell)*, and can copy what is in your folder for music. It can't add, change
+or delete anything.
+
+- **The USB network stops for some seconds** each time this goes on or off, and SSH over the same cable with it. Then
+  both come back.
+- It is off until you turn it on, and ends when you turn it off, close Music, stay away from it for a minute, or pull
+  out the cable (after up to half a minute).
+- While the screen is locked with a PIN or password the computer sees nothing, and a copy that is under way stops. The
+  screen stays on by itself while something is copied.
+- Everything in that folder can be seen, also `Recordings` from the Recorder. Hidden files and links can't.
+- Windows and most Linux desktops show such players in their file manager. **macOS doesn't**: it needs an extra program
+  for MTP. It isn't an iPod, so iTunes, Finder and Apple Music don't know it.
+  Copy the files to the computer first, then add them to iTunes.
+
+The switch is only there on devices that can be plugged into a computer. It needs a system that set up USB for that, as
+Orchard does, a kernel with FunctionFS, and polkit. If the network over USB doesn't come back, unplug the cable and plug
+it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device, or restart it.
+
 ## Camera, Recorder and Monitor
 
 - **Camera:** photos go to `Camera` in your folder for pictures. Two fingers enlarge what you see, not the photo. The
@@ -265,6 +286,7 @@ and the shell hides what's missing:
 | Recorder | `pw-record`, `parecord` or `arecord` |
 | Drawing on the graphics chip, also for apps | Mesa: `libegl1`, `libgles2` and `libgbm1` on Debian |
 | Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
+| Music on a computer over USB | polkit, and a kernel with FunctionFS |
 | Weather | `curl` |
 | Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
 | A volume for each app | `pactl` |

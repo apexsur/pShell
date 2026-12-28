@@ -12,6 +12,9 @@
         services.displayManager.sessionPackages = [ self.packages.${pkgs.system}.default ];
         environment.systemPackages = [ self.packages.${pkgs.system}.default ];
         security.pam.services.pshell = { };
+        # The helper that shows music over USB.
+        services.dbus.packages = [ self.packages.${pkgs.system}.default ];
+        systemd.packages = [ self.packages.${pkgs.system}.default ];
       };
     };
 }

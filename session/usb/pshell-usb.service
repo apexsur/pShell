@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Shows the music folder to a computer over USB while the Music app wants it. Started by D-Bus, never at boot.
+[Unit]
+Description=Music player over USB for pShell
+
+[Service]
+Type=dbus
+BusName=io.github.apexsur.pShell.Usb
+ExecStart=@LIB@/pshell/pshell-usb
+# Also after a crash: USB as it was before, with its network.
+ExecStopPost=@LIB@/pshell/pshell-usb --restore
+RuntimeDirectory=pshell-usb
+RuntimeDirectoryMode=0700
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX

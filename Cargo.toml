@@ -5,6 +5,8 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/apexsur/pShell"
 description = "An Android-style Material 3 shell for Linux phones and tablets"
+# Beside it, src/bin/pshell-usb is the helper that adds the music player to USB.
+default-run = "pshell"
 
 [features]
 # The shell in a window of another Wayland compositor, instead of on the screen itself.

@@ -2215,6 +2215,55 @@ fn setup_offers_the_password_first() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// The switch is only there where the device can be plugged into a computer, and does nothing without the helper.
+#[test]
+fn music_over_usb_is_offered() {
+    use crate::services::usb::{Able, Now, state};
+    const TITLE: &str = "Show over USB";
+    let mut a = launcher(412, 869, 1, &[]);
+    a.l.show("music", "");
+    a.wait(1.0);
+    assert!(!a.rows().iter().any(|r| r == TITLE));
+    for able in [Able::NoHelper, Able::Yes] {
+        a.l.hosts.send.send(("@music", Box::new(able))).unwrap();
+        a.until("the switch", |a| a.rows().iter().any(|r| r == TITLE));
+        a.wait(0.5);
+        let there = a.l.hosts.all.iter().any(|h| h.tap_at((8, 0)).is_some());
+        assert_eq!(there, able == Able::Yes);
+        assert!(state().0 == Now::Off, "off by default");
+    }
+}
+
+/// A computer on the USB cable sees the music only while the screen isn't locked with a PIN or password.
+#[test]
+fn the_lock_keeps_the_music() {
+    let (mut a, d) = pinned("keepsmusic", 412, 869);
+    assert!(!a.l.keeps_music());
+    a.l.lock_now();
+    assert!(a.l.keeps_music());
+    a.l.unlock();
+    assert!(
+        !a.l.keeps_music(),
+        "at once, not when the lock screen is gone"
+    );
+    a.wait(1.0);
+    // A swipe is still enough for a while, but a stranger may hold the device already.
+    a.l.cfg.all.insert("lockDelay".into(), 300.into());
+    a.l.sleeps(true, false);
+    assert!(a.l.keeps_music());
+    // A call shows over the lock, which stays.
+    a.l.show("call", "");
+    a.wait(1.0);
+    assert!(a.l.keeps_music());
+    // Without a PIN there is nothing to keep.
+    std::fs::remove_file(d.join("lock.json")).unwrap();
+    a.l.unlock();
+    a.wait(1.0);
+    a.l.lock_now();
+    assert!(!a.l.keeps_music());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn half_a_swipe_does_not_unlock() {
     for (w, h) in [(412, 869), (1280, 800)] {

@@ -239,7 +239,8 @@ impl Device {
                         | Change::Mode(_)
                         | Change::Keep(_)
                         | Change::Hear(_)
-                        | Change::Forget => continue,
+                        | Change::Forget
+                        | Change::Widget(_) => continue,
                         Change::Refresh => {}
                     }
                     ask = true;

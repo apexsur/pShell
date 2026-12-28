@@ -4,6 +4,7 @@
 use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Video};
+use crate::services::usb::{self, Able, Now};
 use std::path::{Path, PathBuf};
 
 const TAB: u16 = 1;
@@ -13,6 +14,7 @@ const CONTROL: u16 = 4;
 const SEEK: u16 = 5;
 const SAVE: u16 = 6;
 const SERVER_AGAIN: u16 = 7;
+const USB: u16 = 8;
 
 const SEARCH: u16 = 1;
 const SERVER: u16 = 2;
@@ -34,6 +36,51 @@ pub struct Music {
     server: String,
     /// Typing another server.
     changing: bool,
+    /// Whether a computer can see the music here, once that is known.
+    usb: Option<Able>,
+}
+
+/// Closed for good. Without a front for a while it ends as well: see `left`.
+impl Drop for Music {
+    fn drop(&mut self) {
+        if self.usb.is_some() {
+            usb::stop();
+        }
+    }
+}
+
+/// The switch for a computer at the other end of the cable. Nothing where that can't be.
+fn usb_row(able: Option<Able>, (now, why): (Now, String)) -> Option<Row> {
+    let row = Row {
+        glyph: "computer",
+        // Short, because a small phone has no room for more beside the switch.
+        title: "Show over USB".into(),
+        tall: true,
+        ..Default::default()
+    };
+    let cut = "As a music player, for a computer. The USB network, also SSH, stops for some seconds \
+               each time this goes on or off.";
+    Some(match able? {
+        Able::NoPort => return None,
+        Able::NoHelper => Row {
+            sub: "This needs the helper pshell-usb, which isn't installed.".into(),
+            ..row
+        },
+        Able::Yes => Row {
+            sub: match now {
+                Now::Starting => "Connecting… The USB network is back in a moment.".into(),
+                Now::On => "A computer can copy what is in your folder for music. It can't change \
+                            anything, and sees nothing while the screen is locked. This ends when \
+                            you leave Music."
+                    .into(),
+                Now::Off if why.is_empty() => cut.into(),
+                Now::Off => format!("{why} {cut}"),
+            },
+            end: End::Switch(now != Now::Off),
+            msg: Some((USB, 0)),
+            ..row
+        },
+    })
 }
 
 /// The folder for music, as the desktop names it, or ~/Music.
@@ -285,6 +332,12 @@ impl App for Music {
                 Opened(all, at)
             });
         }
+        cx.work(usb::able);
+        usb::in_front(true);
+    }
+
+    fn left(&mut self, _: &mut Cx) {
+        usb::in_front(false);
     }
 
     fn view(&mut self, _: &Cx) -> View {
@@ -298,6 +351,7 @@ impl App for Music {
             ],
         });
         if self.tab == 0 {
+            body.extend(usb_row(self.usb, usb::state()).map(Item::Row));
             self.mine(&mut body);
         } else {
             self.tube(&mut body);
@@ -351,6 +405,8 @@ impl App for Music {
                 cx.focus(None);
             }
             SERVER_AGAIN => self.changing = true,
+            USB if usb::state().0 == Now::Off => usb::start(folder()),
+            USB => usb::stop(),
             _ => {}
         }
     }
@@ -395,13 +451,15 @@ impl App for Music {
         } else if let Some(Found(f)) = r.downcast_ref() {
             self.searching = false;
             self.found = Some(f.clone());
+        } else if let Some(able) = r.downcast_ref() {
+            self.usb = Some(*able);
         }
     }
 
-    // While something plays, the time moves on.
+    // While something plays, the time moves on. USB may end by itself.
     fn every(&self) -> Option<f64> {
         // From the first song on: the player starts it a moment after the tap.
-        player::started().then_some(0.5)
+        (player::started() || self.usb == Some(Able::Yes)).then_some(0.5)
     }
     fn beat(&mut self, _: &mut Cx) {}
 }
@@ -409,6 +467,23 @@ impl App for Music {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usb_switch() {
+        let row = |able, now, why: &str| usb_row(able, (now, why.into()));
+        assert!(row(None, Now::Off, "").is_none());
+        assert!(row(Some(Able::NoPort), Now::Off, "").is_none());
+        // Without the helper there is nothing to switch, and it says so.
+        let r = row(Some(Able::NoHelper), Now::Off, "").unwrap();
+        assert!(r.msg.is_none() && r.end == End::None && r.sub.contains("isn't installed"));
+        let r = row(Some(Able::Yes), Now::Off, "").unwrap();
+        assert!(r.end == End::Switch(false) && r.sub.contains("SSH"));
+        let r = row(Some(Able::Yes), Now::Off, "No cable.").unwrap();
+        assert!(r.sub.starts_with("No cable. ") && r.sub.contains("SSH"));
+        for now in [Now::Starting, Now::On] {
+            assert!(row(Some(Able::Yes), now, "").unwrap().end == End::Switch(true));
+        }
+    }
 
     #[test]
     fn finds_songs_in_folders() {

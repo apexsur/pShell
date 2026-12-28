@@ -25,6 +25,7 @@ optdepends=('mesa: drawing on the graphics chip'
 	'noto-fonts-emoji: emoji, in colour'
 	'libpulse: a volume for each app'
 	'mpv: watching videos'
+	'polkit: showing the music folder to a computer over USB'
 	'pipewire-pulse: sound in Android apps'
 	'gst-plugin-pipewire: cameras of phones, with gstreamer, gst-plugins-base and pipewire-libcamera'
 	'waydroid: Android apps')

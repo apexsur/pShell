@@ -316,6 +316,17 @@ impl Launcher {
     fn over_lock(&self) -> bool {
         matches!(self.front(), Some("@call" | "@ring"))
     }
+    /// Locked with a PIN or password: a computer on the USB cable sees no music. Also under a call, and while a swipe
+    /// would still open it.
+    pub(super) fn keeps_music(&self) -> bool {
+        self.lock.on && !self.lock.leaves && self.lock.vault.secure()
+    }
+    fn tell_usb(&self) {
+        // A window of the desktop has no lock of its own.
+        if !self.pane {
+            crate::services::usb::set_locked(self.keeps_music());
+        }
+    }
     /// Also while it leaves.
     fn lock_shows(&self) -> bool {
         self.lock.on && !(self.over_lock() && self.settled())
@@ -386,6 +397,7 @@ impl Launcher {
         (self.lock.again, self.lock.misses) = (0.0, 0);
         self.lock.late = self.lock.busy.is_some();
         self.lock.up.jump(0.0);
+        self.tell_usb();
         self.lock_reset();
     }
     /// Makes this the login screen. It stays until somebody is logged in.
@@ -1492,6 +1504,7 @@ impl Launcher {
 
     pub(super) fn lock_tick(&mut self, dt: f32) -> bool {
         let t = self.clock;
+        self.tell_usb();
         if self.lock.seen == 0.0 {
             self.lock.seen = t;
         }
@@ -1509,6 +1522,7 @@ impl Launcher {
             && !self.lock.awake
             && self.line.call.is_none()
             && t - self.lock.seen > limit
+            && !crate::services::usb::copying()
         {
             self.set_screen(false);
         }
