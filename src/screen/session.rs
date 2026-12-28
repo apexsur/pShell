@@ -151,6 +151,10 @@ impl<'a> Session<'a> {
             l.set_desktop(true);
         }
         l.set_can_warm(screen.warms());
+        #[cfg(feature = "nested")]
+        {
+            l.chip = screen.blurs();
+        }
         if o.greeter {
             l.greet(crate::users::people::everyone());
         } else if !o.dry {
@@ -468,6 +472,10 @@ impl<'a> Session<'a> {
                 .is_some_and(|a| a.elapsed().as_millis() > 300)
         {
             self.screen.fetch(&mut self.l);
+        }
+        #[cfg(feature = "nested")]
+        if !self.moving {
+            self.screen.fetch_behind(&mut self.l);
         }
         for e in std::mem::take(&mut self.events) {
             self.dirty |= self.hand(e, t);

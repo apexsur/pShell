@@ -3,7 +3,7 @@
 //! for the real screen (`kms.rs`) and the real input devices (`touch.rs`), and leaves both alone.
 
 use crate::draw::surface::{Rect, Surface};
-use crate::launcher::{Id, Launcher, Put, Touch};
+use crate::launcher::{Id, Launcher, Put, Snap, Touch};
 use crate::screen::gl::Gl;
 use crate::screen::touch::Event;
 use crate::screen::turn::{Spin, Turn};
@@ -168,9 +168,19 @@ pub struct Screen {
 struct Prof(std::collections::BTreeMap<String, Vec<[f64; 3]>>);
 
 impl Prof {
-    fn add(&mut self, scene: &[Put], parts: [Duration; 3]) {
+    fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("PSHELL_PROF").is_some()) {
+        *ON.get_or_init(|| std::env::var_os("PSHELL_PROF").is_some())
+    }
+    /// Something else than a frame.
+    fn note(&mut self, name: &str, begin: Instant) {
+        if Prof::on() {
+            let ms = begin.elapsed().as_secs_f64() * 1000.0;
+            self.0.entry(name.into()).or_default().push([0.0, 0.0, ms]);
+        }
+    }
+    fn add(&mut self, scene: &[Put], parts: [Duration; 3]) {
+        if !Prof::on() {
             return;
         }
         let one = |p: &Put| {
@@ -319,6 +329,22 @@ impl Screen {
         let some = !jobs.is_empty();
         self.jobs.extend(jobs);
         some
+    }
+    /// Whether the chip can blur, too.
+    pub fn blurs(&self) -> bool {
+        self.gl.as_ref().is_some_and(|g| g.blurs())
+    }
+    /// Reads what it blurred, while nothing moves: a tap may need it.
+    pub fn fetch_behind(&mut self, l: &mut Launcher) {
+        const REST: Duration = Duration::from_millis(300);
+        let rests = |s: &Snap| s.drawn.is_some_and(|d| d.elapsed() > REST);
+        if let Some(g) = &mut self.gl
+            && l.snap.as_ref().is_some_and(rests)
+        {
+            let begin = Instant::now();
+            g.fetch_behind(l);
+            self.prof.note("fetch behind", begin);
+        }
     }
     /// Since when the processor's app layer is behind the chip's.
     pub fn ahead(&self) -> Option<Instant> {

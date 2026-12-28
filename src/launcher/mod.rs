@@ -18,7 +18,9 @@ use crate::draw::surface::{Rect, Surface, color};
 use crate::draw::text::{Text, Weight};
 use crate::draw::theme::Theme;
 use crate::services::line::{Line, Order};
+use pshell_kit::draw::frost::Look;
 use std::collections::HashMap;
+use std::time::Instant;
 
 mod calculator;
 mod charge;
@@ -109,6 +111,17 @@ pub struct Put {
     pub id: Id,
     pub from: Rect,
     pub to: Rect,
+}
+
+/// A Behind layer that the graphics chip draws. The processor's copy of it is empty but for the strip.
+pub struct Snap {
+    /// The home screen, for the upper half. Blurred, it is the lower one.
+    pub puts: Vec<Put>,
+    pub look: Look,
+    /// Where the buttons at the bottom lie over the glass, if anywhere.
+    pub strip: Rect,
+    /// When the chip did it.
+    pub drawn: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,6 +302,9 @@ pub struct Launcher {
     wall: Surface,
     /// Whether the Behind layer shows the home screen as it is now.
     behind_ok: bool,
+    /// Whether a graphics chip blurs that layer, and what of it the processor doesn't have.
+    pub chip: bool,
+    pub snap: Option<Snap>,
     /// What is behind the keyboard, frosted, taken as it comes up.
     keys_back: Option<Surface>,
     /// Something behind the keyboard changed since; when it was last taken; and whether it is being taken.
@@ -524,6 +540,8 @@ impl Launcher {
             faces: HashMap::new(),
             wall: Surface::default(),
             behind_ok: false,
+            chip: false,
+            snap: None,
             keys_back: None,
             frost_stale: false,
             frost_at: 0.0,
@@ -1758,23 +1776,58 @@ impl Launcher {
                 to: Rect::new(seen.x - x, self.d.pages.y, seen.w, seen.h),
             });
         }
+        let foot = self.foot();
+        self.snap = Some(Snap {
+            puts,
+            look: steel::look(Pane::Page, &self.theme, self.k),
+            strip: Rect::new(0, 2 * h - foot, w, foot),
+            drawn: None,
+        });
+        self.behind_ok = true;
+        self.redraws += 2 * (w * h) as u64;
+        if self.chip {
+            let l = &mut self.layers[Id::Behind as usize];
+            l.s = Surface::new(w, 2 * h);
+            l.opaque = true;
+            l.damage.clear();
+            self.snap_strip(foot);
+        } else {
+            self.snap_here();
+        }
+    }
+    /// The list ends above the buttons, which lie on the same glass.
+    fn snap_strip(&mut self, foot: i32) {
+        if foot > 0 {
+            let top = self.layers[Id::Behind as usize].s.h - foot;
+            self.draw_strip(Id::Behind, top, 0xff00_0000 | self.theme.text);
+        }
+    }
+    /// The processor draws that layer: there is no chip for it, or it needs the picture itself.
+    fn snap_here(&mut self) {
+        let Some(snap) = self.snap.take() else {
+            return;
+        };
+        let (w, h) = (self.w, self.h);
         let mut home = Surface::new(w, h);
-        self.compose_scene(&mut home, &puts);
-        let soft = self.behind_glass(&home, home.bounds(), Pane::Page, 0.0);
+        self.compose_scene(&mut home, &snap.puts);
+        let soft = home.frosted(home.bounds(), &snap.look);
         let mut s = Surface::new(w, 2 * h);
         let n = (w * h) as usize;
         s.px[..n].copy_from_slice(&home.px);
         s.px[n..].copy_from_slice(&soft.px);
-        self.layers[Id::Behind as usize].s = s;
-        self.layers[Id::Behind as usize].opaque = true;
-        let foot = self.foot();
-        if foot > 0 {
-            // The list ends above the buttons, which lie on the same glass.
-            self.draw_strip(Id::Behind, 2 * h - foot, 0xff00_0000 | self.theme.text);
+        let l = &mut self.layers[Id::Behind as usize];
+        l.s = s;
+        l.opaque = true;
+        self.snap_strip(snap.strip.h);
+        if snap.drawn.is_none() {
+            self.layers[Id::Behind as usize].touch(Rect::new(0, 0, w, 2 * h));
         }
-        self.behind_ok = true;
-        self.redraws += 2 * (w * h) as u64;
-        self.layers[Id::Behind as usize].touch(Rect::new(0, 0, w, 2 * h));
+    }
+    /// The same, if this is going to be read.
+    fn snap_for(&mut self, scene: &[Put]) {
+        if scene.iter().any(|p| p.id == Id::Behind) {
+            self.snap_here();
+        }
     }
 
     fn drawer_search_bar(&self, at: i32) -> Rect {
@@ -3571,6 +3624,7 @@ impl Launcher {
     /// Puts the layers together without any hardware.
     pub fn compose(&mut self, on: &mut Surface) {
         let scene = self.scene();
+        self.snap_for(&scene);
         self.compose_scene(on, &scene);
     }
 

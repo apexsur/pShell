@@ -3,12 +3,13 @@
 //! apps drew on the chip themselves goes into the texture of the app layer without passing the processor.
 
 use crate::draw::surface::{Rect, Surface};
-use crate::launcher::{Id, LAYERS, Launcher, Layer};
+use crate::launcher::{Id, LAYERS, Launcher, Layer, Put, Snap};
 use crate::screen::wl::dma::{Dma, Job, Offer, Source};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 type Ptr = *mut c_void;
 type Enum = u32;
@@ -85,6 +86,7 @@ functions! { Gles:
     gen_framebuffers = c"glGenFramebuffers" (i32, *mut u32);
     bind_framebuffer = c"glBindFramebuffer" (Enum, u32);
     framebuffer_texture = c"glFramebufferTexture2D" (Enum, Enum, Enum, u32, i32);
+    status = c"glCheckFramebufferStatus" (Enum) -> Enum;
     read_pixels = c"glReadPixels" (i32, i32, i32, i32, Enum, Enum, *mut c_void);
     viewport = c"glViewport" (i32, i32, i32, i32);
     scissor = c"glScissor" (i32, i32, i32, i32);
@@ -128,6 +130,90 @@ void main() {
     color = turned ? c.bgra : c;
 }";
 
+/// The glass of `draw/frost.rs`, in three steps. There is what each of them is for; the numbers are the same, but
+/// go from 0 to 1. First squares of n by n pixels, each as one.
+const SMALL: &CStr = c"#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec4 room;
+out vec4 color;
+void main() {
+    int n = int(room.z);
+    ivec2 from = ivec2(gl_FragCoord.xy) * n;
+    ivec2 to = min(from + n, ivec2(room.xy));
+    vec4 sum = vec4(0.0);
+    for (int y = from.y; y < to.y; y++)
+        for (int x = from.x; x < to.x; x++)
+            sum += texelFetch(picture, ivec2(x, y), 0);
+    color = sum / float((to.x - from.x) * (to.y - from.y));
+}";
+/// Then a Gauss along the rows and one along the columns, and after that the tint.
+const GAUSS: &CStr = c"#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec4 room;
+uniform vec4 look;
+uniform vec4 tint;
+out vec4 color;
+const vec3 GREY = vec3(0.2126, 0.7152, 0.0722);
+vec4 tinted(vec4 p) {
+    float grey = dot(p.rgb, GREY);
+    vec3 far = p.rgb - grey;
+    float room = 1e9;
+    for (int c = 0; c < 3; c++)
+        room = min(room, abs(far[c]) < 0.00004 ? 99.0 : (far[c] > 0.0 ? p.a - grey : -grey) / far[c]);
+    float more = look.y - 1.0;
+    float left = max(room - 1.0, 0.0);
+    if (more > 0.0)
+        more *= left / max(pow(more * more * more + left * left * left, 1.0 / 3.0), 0.001);
+    float off = grey - dot(tint.rgb, GREY);
+    float cover = tint.a + (1.0 - tint.a) * look.z * off * off;
+    return vec4(mix(grey + far * (1.0 + more), tint.rgb, cover), mix(p.a, 1.0, cover));
+}
+void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    ivec2 step = ivec2(room.zw);
+    int here = at.x * step.x + at.y * step.y;
+    int all = int(room.x) * step.x + int(room.y) * step.y;
+    int far = int(ceil(look.x * 3.0));
+    vec4 sum = vec4(0.0);
+    float parts = 0.0;
+    for (int i = max(-far, -here); i <= min(far, all - 1 - here); i++) {
+        float k = exp(-float(i * i) / (2.0 * look.x * look.x));
+        sum += texelFetch(picture, at + step * i, 0) * k;
+        parts += k;
+    }
+    color = sum / parts;
+    if (look.w > 0.0) color = tinted(color);
+}";
+/// And large again, rounded only here, with the grain. Blue goes first.
+const GLASS: &CStr = c"#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec4 room;
+out vec4 color;
+void main() {
+    vec2 at = gl_FragCoord.xy - vec2(0.0, room.z);
+    uint x = uint(at.x), y = uint(at.y), v = 0u;
+    for (uint bit = 0u; bit < 3u; bit++)
+        v = v << 2 | ((x ^ y) >> bit & 1u) << 1 | (y >> bit & 1u);
+    vec4 c = texture(picture, at / room.xy) * 255.0 + (float(v) + 0.5) / 64.0;
+    color = (min(floor(c), 255.0) / 255.0).bgra;
+}";
+const CORNERS: &CStr = c"#version 300 es
+void main() {
+    gl_Position = vec4(float(gl_VertexID & 1) * 4.0 - 1.0, float(gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0);
+}";
+
+/// What blurs.
+struct Blur {
+    small: u32,
+    gauss: u32,
+    glass: u32,
+    /// Two small pictures with fractions, for one size of the screen.
+    rooms: Option<[Texture; 2]>,
+}
+
 #[derive(Clone, Copy)]
 struct Texture {
     id: u32,
@@ -154,6 +240,8 @@ pub struct Gl {
     to: i32,
     from: i32,
     turned: i32,
+    program: u32,
+    blur: Option<Blur>,
     layers: [Option<Texture>; LAYERS],
     frame: u32,
     imported: HashMap<u64, Imported>,
@@ -166,6 +254,27 @@ fn library(name: &CStr) -> Result<Ptr, String> {
     (!l.is_null())
         .then_some(l)
         .ok_or_else(|| format!("no {}", name.to_string_lossy()))
+}
+
+/// None if the chip's driver doesn't take it.
+///
+/// # Safety
+/// There has to be a context.
+unsafe fn program(gl: &Gles, vertex: &CStr, fragment: &CStr) -> Option<u32> {
+    // SAFETY: the texts are C strings, and there is room for the one answer.
+    unsafe {
+        let program = (gl.create_program)();
+        for (kind, text) in [(0x8b31, vertex), (0x8b30, fragment)] {
+            let s = (gl.create_shader)(kind);
+            (gl.shader_source)(s, 1, &text.as_ptr(), std::ptr::null());
+            (gl.compile)(s);
+            (gl.attach)(program, s);
+        }
+        (gl.link)(program);
+        let mut ok = 0;
+        (gl.program_iv)(program, 0x8b82, &mut ok); // LINK_STATUS
+        (ok != 0).then_some(program)
+    }
 }
 
 impl Gl {
@@ -232,19 +341,7 @@ impl Gl {
             if soft && std::env::var_os("PSHELL_GL").is_none() {
                 return Err(format!("{name} is only the processor again"));
             }
-            let program = (gl.create_program)();
-            for (kind, text) in [(0x8b31, VERTEX), (0x8b30, FRAGMENT)] {
-                let s = (gl.create_shader)(kind);
-                (gl.shader_source)(s, 1, &text.as_ptr(), std::ptr::null());
-                (gl.compile)(s);
-                (gl.attach)(program, s);
-            }
-            (gl.link)(program);
-            let mut ok = 0;
-            (gl.program_iv)(program, 0x8b82, &mut ok); // LINK_STATUS
-            if ok == 0 {
-                return Err("the shaders don't work".into());
-            }
+            let program = program(&gl, VERTEX, FRAGMENT).ok_or("the shaders don't work")?;
             (gl.use_program)(program);
             let at = |n: &CStr| (gl.location)(program, n.as_ptr());
             let (to, from, turned) = (at(c"to"), at(c"from"), at(c"turned"));
@@ -260,7 +357,7 @@ impl Gl {
                     None => "by the processor".into(),
                 }
             );
-            Ok(Gl {
+            let mut new = Gl {
                 egl,
                 window,
                 images,
@@ -272,11 +369,18 @@ impl Gl {
                 to,
                 from,
                 turned,
+                program,
+                blur: None,
                 layers: [None; LAYERS],
                 frame,
                 imported: HashMap::new(),
                 offer,
-            })
+            };
+            new.blur = new.blur();
+            if new.blur.is_none() {
+                eprintln!("the processor blurs");
+            }
+            Ok(new)
         }
     }
 
@@ -327,12 +431,20 @@ impl Gl {
     pub fn show(&mut self, l: &mut Launcher, jobs: &mut Vec<Job>) -> Result<(), String> {
         let scene = l.scene();
         self.apply(&mut l.layers[Id::App as usize], jobs);
+        self.snap(l);
         for p in &scene {
             self.upload(p.id as usize, &mut l.layers[p.id as usize]);
         }
         self.begin();
-        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        for p in &scene {
+        self.puts(l, &scene, self.size, true);
+        self.swap()
+    }
+
+    /// Draws parts of layers, on something of this size. On the window the first row is the uppermost.
+    fn puts(&self, l: &Launcher, scene: &[Put], (w, h): (i32, i32), window: bool) {
+        let (w, h) = (w as f32, h as f32);
+        let row = |y: f32| (y / h * 2.0 - 1.0) * if window { -1.0 } else { 1.0 };
+        for p in scene {
             let Some(t) = self.layers[p.id as usize] else {
                 continue;
             };
@@ -348,12 +460,7 @@ impl Gl {
             let x = p.to.x as f32 + (part.x - p.from.x) as f32 * kx;
             let y = p.to.y as f32 + (part.y - p.from.y) as f32 * ky;
             let (r, b) = (x + part.w as f32 * kx, y + part.h as f32 * ky);
-            let to = [
-                x / w * 2.0 - 1.0,
-                1.0 - y / h * 2.0,
-                r / w * 2.0 - 1.0,
-                1.0 - b / h * 2.0,
-            ];
+            let to = [x / w * 2.0 - 1.0, row(y), r / w * 2.0 - 1.0, row(b)];
             let (tw, th) = (t.w as f32, t.h as f32);
             let from = [
                 part.x as f32 / tw,
@@ -363,11 +470,171 @@ impl Gl {
             ];
             self.quad(t.id, to, from, l.solid(p.id));
         }
-        self.swap()
+    }
+
+    pub fn blurs(&self) -> bool {
+        self.blur.is_some()
+    }
+    /// The programs for it, if the chip draws into pictures with fractions.
+    fn blur(&self) -> Option<Blur> {
+        let gl = &self.gl;
+        let t = self.room(4, 4);
+        // SAFETY: plain numbers, and a texture of ours that is let go of again.
+        let good = unsafe {
+            (gl.bind_framebuffer)(FRAMEBUFFER, self.frame);
+            (gl.framebuffer_texture)(FRAMEBUFFER, 0x8ce0, TEXTURE, t.id, 0);
+            let good = (gl.status)(FRAMEBUFFER) == 0x8cd5; // COMPLETE
+            (gl.bind_framebuffer)(FRAMEBUFFER, 0);
+            (gl.delete_textures)(1, &t.id);
+            (gl.get_error)();
+            good
+        };
+        if !good {
+            return None;
+        }
+        // SAFETY: the texts are C strings.
+        unsafe {
+            Some(Blur {
+                small: program(gl, CORNERS, SMALL)?,
+                gauss: program(gl, CORNERS, GAUSS)?,
+                glass: program(gl, CORNERS, GLASS)?,
+                rooms: None,
+            })
+        }
+    }
+    /// A picture with fractions.
+    fn room(&self, w: i32, h: i32) -> Texture {
+        let id = self.texture();
+        // SAFETY: no picture yet, only its size: RGBA16F, HALF_FLOAT.
+        unsafe {
+            (self.gl.tex_image)(TEXTURE, 0, 0x881a, w, h, 0, RGBA, 0x140b, std::ptr::null());
+        }
+        Texture { id, w, h }
+    }
+
+    /// Fills the Behind layer when the launcher wants it anew: the home screen, and below it the same blurred.
+    fn snap(&mut self, l: &mut Launcher) {
+        if l.snap.as_ref().is_none_or(|s| s.drawn.is_some()) {
+            return;
+        }
+        let Some(mut blur) = self.blur.take() else {
+            return;
+        };
+        if let Some(mut snap) = l.snap.take() {
+            self.draw_snap(l, &snap, &mut blur);
+            snap.drawn = Some(Instant::now());
+            l.snap = Some(snap);
+        }
+        self.blur = Some(blur);
+    }
+    fn draw_snap(&mut self, l: &mut Launcher, snap: &Snap, blur: &mut Blur) {
+        for p in &snap.puts {
+            self.upload(p.id as usize, &mut l.layers[p.id as usize]);
+        }
+        let behind = &mut l.layers[Id::Behind as usize];
+        behind.damage.clear();
+        let t = self.sized(Id::Behind as usize, behind.s.w, behind.s.h).0;
+        let (w, h) = (t.w, t.h / 2);
+        // The home screen.
+        self.draw_into(t);
+        let gl = &self.gl;
+        // SAFETY: plain numbers.
+        unsafe {
+            (gl.disable)(SCISSOR);
+            (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
+            (gl.clear)(0x4000);
+            (gl.viewport)(0, 0, w, h);
+        }
+        self.puts(l, &snap.puts, (w, h), false);
+
+        // As the processor does it, only elsewhere: see there.
+        let look = &snap.look;
+        let spread = look.spread.max(1.0);
+        let n = ((spread / 6.0) as i32).max(1);
+        let (sw, sh) = ((w + n - 1) / n, (h + n - 1) / n);
+        let rooms = match blur.rooms {
+            Some(r) if (r[0].w, r[0].h) == (sw, sh) => r,
+            old => {
+                for t in old.into_iter().flatten() {
+                    // SAFETY: one name, of a texture of ours.
+                    unsafe { (gl.delete_textures)(1, &t.id) };
+                }
+                *blur.rooms.insert([self.room(sw, sh), self.room(sw, sh)])
+            }
+        };
+        let [a, b] = rooms;
+        let (sigma, size) = (spread / n as f32, [sw as f32, sh as f32]);
+        let how = |last: f32| (c"look", [sigma, look.saturate, look.calm, last]);
+        let own = [16, 8, 0].map(|at| (look.tint >> at & 255) as f32 / 255.0);
+        let tint = (c"tint", [own[0], own[1], own[2], look.cover]);
+        let room = |x: f32, y: f32| (c"room", [size[0], size[1], x, y]);
+        let part = (c"room", [w as f32, h as f32, n as f32, 0.0]);
+        self.pass(blur.small, t, a, (0, sh), &[part]);
+        self.pass(blur.gauss, a, b, (0, sh), &[room(1.0, 0.0), how(0.0), tint]);
+        self.pass(blur.gauss, b, a, (0, sh), &[room(0.0, 1.0), how(1.0), tint]);
+        let large = [size[0] * n as f32, size[1] * n as f32, h as f32, 0.0];
+        self.pass(blur.glass, a, t, (h, h), &[(c"room", large)]);
+        // SAFETY: our own program.
+        unsafe { (gl.use_program)(self.program) };
+
+        // The buttons over it.
+        let r = snap.strip;
+        if !r.empty() {
+            let mut s = Surface::new(r.w, r.h);
+            s.draw(&l.layers[Id::Behind as usize].s, r, 0, 0, 1.0);
+            let strip = self.own(r.w, r.h);
+            self.fill(strip, &s, s.bounds());
+            let row = |y: i32| y as f32 / t.h as f32 * 2.0 - 1.0;
+            self.draw_into(t);
+            // SAFETY: plain numbers, and a texture of ours.
+            unsafe { (gl.disable)(SCISSOR) };
+            let to = [-1.0, row(r.y), 1.0, row(r.y + r.h)];
+            self.quad(strip.id, to, [0.0, 0.0, 1.0, 1.0], false);
+            // SAFETY: as above.
+            unsafe { (gl.delete_textures)(1, &strip.id) };
+        }
+    }
+    /// One step: makes some rows of a picture from another.
+    fn pass(
+        &self,
+        program: u32,
+        from: Texture,
+        to: Texture,
+        (top, rows): (i32, i32),
+        with: &[(&CStr, [f32; 4])],
+    ) {
+        let gl = &self.gl;
+        // SAFETY: plain numbers, C strings, and textures of ours.
+        unsafe {
+            (gl.framebuffer_texture)(FRAMEBUFFER, 0x8ce0, TEXTURE, to.id, 0);
+            (gl.viewport)(0, top, to.w, rows);
+            (gl.disable)(BLEND);
+            (gl.use_program)(program);
+            for (name, v) in with {
+                let at = (gl.location)(program, name.as_ptr());
+                (gl.uniform_4f)(at, v[0], v[1], v[2], v[3]);
+            }
+            (gl.bind_texture)(TEXTURE, from.id);
+            (gl.draw_arrays)(4, 0, 3); // TRIANGLES
+        }
+    }
+    /// What the chip has of the Behind layer, for the processor.
+    pub fn fetch_behind(&mut self, l: &mut Launcher) {
+        let layer = &mut l.layers[Id::Behind as usize];
+        if let Some(t) = self.layers[Id::Behind as usize]
+            && self.read(t, layer)
+        {
+            l.snap = None;
+        }
     }
 
     pub fn prepare(&mut self, l: &mut Launcher) {
+        // Of that one the chip has more than the processor.
+        let behind = l.snap.is_some();
         for (i, layer) in l.layers.iter_mut().enumerate() {
+            if behind && i == Id::Behind as usize {
+                continue;
+            }
             if layer.s.w > 1 {
                 self.upload(i, layer);
             } else {
@@ -438,23 +705,29 @@ impl Gl {
         }
     }
 
+    /// The texture of a layer, and whether it is a new one with nothing in it.
+    fn sized(&mut self, i: usize, w: i32, h: i32) -> (Texture, bool) {
+        match self.layers[i] {
+            Some(t) if (t.w, t.h) == (w, h) => (t, false),
+            old => {
+                if let Some(t) = old {
+                    // SAFETY: one name, of a texture of ours.
+                    unsafe { (self.gl.delete_textures)(1, &t.id) };
+                }
+                (*self.layers[i].insert(self.own(w, h)), true)
+            }
+        }
+    }
     /// Sends what changed of a layer.
     fn upload(&mut self, i: usize, layer: &mut Layer) {
         let (w, h) = (layer.s.w, layer.s.h);
         if w < 1 || h < 1 {
             return;
         }
-        let t = match self.layers[i] {
-            Some(t) if (t.w, t.h) == (w, h) => t,
-            old => {
-                if let Some(t) = old {
-                    // SAFETY: one name, of a texture of ours.
-                    unsafe { (self.gl.delete_textures)(1, &t.id) };
-                }
-                layer.damage = vec![layer.s.bounds()];
-                *self.layers[i].insert(self.own(w, h))
-            }
-        };
+        let (t, new) = self.sized(i, w, h);
+        if new {
+            layer.damage = vec![layer.s.bounds()];
+        }
         for r in std::mem::take(&mut layer.damage) {
             self.fill(t, &layer.s, r);
         }
@@ -524,11 +797,15 @@ impl Gl {
         let Some(t) = self.layers[Id::App as usize] else {
             return;
         };
-        let all = t.w as usize * t.h as usize;
         // Drawn into by the processor meanwhile: that is newer.
         self.upload(Id::App as usize, layer);
+        self.read(t, layer);
+    }
+    /// A texture of ours into the picture of its layer, if that has the same size.
+    fn read(&self, t: Texture, layer: &mut Layer) -> bool {
+        let all = t.w as usize * t.h as usize;
         if (layer.s.w, layer.s.h) != (t.w, t.h) || layer.s.px.len() < all {
-            return;
+            return false;
         }
         self.draw_into(t);
         // SAFETY: the picture has room for all of the texture, as was just looked at.
@@ -537,6 +814,7 @@ impl Gl {
             let px = layer.s.px.as_mut_ptr().cast();
             (self.gl.read_pixels)(0, 0, t.w, t.h, RGBA, BYTES, px);
         }
+        true
     }
 
     /// An app's picture as a texture. It stays in the app's memory.

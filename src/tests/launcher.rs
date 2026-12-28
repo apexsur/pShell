@@ -1983,6 +1983,45 @@ fn the_keyboard_has_a_page_of_emoji() {
     assert_eq!(a.l.query, "😀a");
 }
 
+/// With a chip that blurs, the processor has nothing of that layer until it needs it. Then it has to be the same.
+#[test]
+fn what_the_chip_blurred_is_there_for_the_processor_too() {
+    for drawn in [false, true] {
+        let run = |chip: bool| {
+            let set = [("nav", "buttons".into()), ("blur", true.into())];
+            let mut a = launcher(412, 892, 0, &set);
+            a.l.chip = chip;
+            a.swipe((206.0, 500.0), (206.0, 90.0));
+            a.wait(1.0);
+            a.l.scene();
+            assert_eq!(a.l.snap.is_some(), chip);
+            if let Some(s) = &mut a.l.snap {
+                s.drawn = drawn.then(Instant::now);
+                assert!(a.l.layers[Id::Behind as usize].damage.is_empty());
+            }
+            a
+        };
+        // A picture of the screen, the glass of the keyboard, and the light on a button.
+        let (mut a, mut b) = (run(false), run(true));
+        assert!(picture(&mut a) == picture(&mut b));
+        assert!(b.l.snap.is_none());
+        // What the chip has already isn't sent to it.
+        assert_eq!(b.l.layers[Id::Behind as usize].damage.is_empty(), drawn);
+
+        let (mut a, mut b) = (run(false), run(true));
+        a.l.show_keys(Typing::Search);
+        b.l.show_keys(Typing::Search);
+        assert!(a.l.keys_back.is_some() && a.l.keys_back == b.l.keys_back);
+
+        let (mut a, mut b) = (run(false), run(true));
+        for l in [&mut a.l, &mut b.l] {
+            l.finger(Touch::Down, 0, 206.0, 880.0, 9.0);
+        }
+        assert!(b.l.snap.is_none());
+        assert!(picture(&mut a) == picture(&mut b));
+    }
+}
+
 #[test]
 fn the_keyboard_frost_follows_what_is_behind_it() {
     let mut a = launcher(412, 892, 0, &[("blur", true.into())]);
