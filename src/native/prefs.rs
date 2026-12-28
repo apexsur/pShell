@@ -385,6 +385,15 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             "Keyboard",
             &[
                 Pick(
+                    "kbdShow",
+                    "Show the keyboard",
+                    &[
+                        ("always", "For every text field"),
+                        ("auto", "Without a real keyboard"),
+                        ("never", "Never"),
+                    ],
+                ),
+                Pick(
                     "kbdLayout",
                     "Layout",
                     &[

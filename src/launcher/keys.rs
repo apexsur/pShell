@@ -67,6 +67,8 @@ pub struct Keys {
     /// How many pixels of it are on the screen.
     pub up: Spring,
     pub to: Typing,
+    /// Pulled up by hand, which counts more than the setting.
+    by_hand: bool,
     pub(super) list: Vec<(Rect, Key)>,
     shift: u8, // 1: for one letter, 2: until pressed again
     shift_at: f64,
@@ -89,6 +91,7 @@ impl Keys {
         Keys {
             up: Spring::new(0.0, 22.0, 0.5),
             to: Typing::Nobody,
+            by_hand: false,
             list: vec![],
             shift: 0,
             shift_at: -1.0,
@@ -479,7 +482,44 @@ impl Launcher {
             self.keys.digits = false;
         }
         let was = std::mem::replace(&mut self.keys.to, to);
-        if was != to || self.keys.up.to == 0.0 {
+        self.raise_keys(was != to);
+        if to == Typing::Search {
+            self.draw_field();
+        }
+    }
+    /// From the lower edge or its sign, whatever the setting says.
+    pub(super) fn pull_keys(&mut self) {
+        self.keys.by_hand = true;
+        self.show_keys(Typing::App);
+    }
+    /// Whether the setting lets it come up. A password on the lock screen always gets it.
+    fn keys_wanted(&self) -> bool {
+        self.keys.to == Typing::Lock
+            || self.keys.by_hand
+            || match &*self.cfg.str("kbdShow") {
+                "never" => false,
+                "auto" => self.desk.touch,
+                _ => true,
+            }
+    }
+    /// It is up or on its way there. That of a window on the desktop is the desktop's.
+    pub(super) fn keys_shown(&self) -> bool {
+        self.keys.to != Typing::Nobody && (self.pane || self.keys.up.to > 0.0)
+    }
+    /// A real keyboard came or went while something is being typed.
+    pub(super) fn keys_again(&mut self) {
+        if self.keys.to != Typing::Nobody && self.keys_shown() != self.keys_wanted() {
+            self.raise_keys(false);
+        }
+    }
+
+    /// Up, or down where it isn't wanted: a real keyboard still types there.
+    fn raise_keys(&mut self, fresh: bool) {
+        if !self.pane && !self.keys_wanted() {
+            self.keys.down.clear();
+            return self.keys.up.go(0.0, 0.0);
+        }
+        if fresh || self.keys.up.to == 0.0 {
             (self.keys.page, self.keys.shift) = (0, 0);
             if self.keys.up.x < 1.0 {
                 // Coming up: what is behind it now.
@@ -492,12 +532,10 @@ impl Launcher {
         } else {
             self.keys.up.go(self.keys_height() as f32, self.keys.up.v);
         }
-        if to == Typing::Search {
-            self.draw_field();
-        }
     }
 
     pub fn hide_keys(&mut self, at_once: bool) {
+        self.keys.by_hand = false;
         if self.keys.to == Typing::Nobody && self.keys.up.x == 0.0 {
             return;
         }

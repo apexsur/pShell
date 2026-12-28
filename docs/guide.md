@@ -157,6 +157,8 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Sound:** a volume for each app (needs `pactl`).
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
+  **Show the keyboard** can keep it down while a real one is connected, or never show it. A password on
+  the lock screen always gets it, and programs other than the shell's own can have it pulled up by hand.
 - **Terminal:** install a newer Arara for yourself, and undo it.
 - `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size;
   `--skip-setup` or `PSHELL_SKIP_SETUP=1` skips first-start setup for the session.

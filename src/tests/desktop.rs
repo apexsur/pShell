@@ -302,6 +302,26 @@ fn our_own_apps_get_windows() {
 }
 
 #[test]
+fn a_field_in_a_window_asks_the_desktop_for_the_keyboard() {
+    for (show, up) in [("always", true), ("auto", true), ("never", false)] {
+        let mut l = empty(&[("kbdShow", show.into())]);
+        l.desk_keyboard(false);
+        l.show("notes", "");
+        let t = run(&mut l, 1.0, 0.3);
+        l.desk.own[0].l.show_keys(Typing::Native);
+        let t = run(&mut l, t, 1.0);
+        // The window itself has none, but knows that it is typed into.
+        let own = &l.desk.own[0].l;
+        assert!(own.keys_shown() && own.keys.up.x == 0.0);
+        assert_eq!(l.keys.to, Typing::App);
+        assert_eq!(l.keys.up.x > 0.0, up, "{show}");
+        l.desk.own[0].l.hide_keys(false);
+        run(&mut l, t, 1.0);
+        assert!(l.keys.to == Typing::Nobody && l.keys.up.x == 0.0);
+    }
+}
+
+#[test]
 fn the_server_hears_when_one_of_ours_is_in_front() {
     let mut l = desk();
     l.show("files", "");

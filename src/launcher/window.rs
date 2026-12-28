@@ -84,7 +84,7 @@ impl Launcher {
         if self.pane {
             return Rect::new(0, 0, self.w, self.h);
         }
-        let keys = if self.keys.to == Typing::App {
+        let keys = if self.keys.to == Typing::App && self.keys_shown() {
             self.keys_height()
         } else {
             0
@@ -614,7 +614,7 @@ impl Launcher {
                     // Without a strip at the bottom, the keyboard is pulled up from there.
                     Zone::Bottom if nav == 0.0 => {
                         if what == Touch::Up && up > 36.0 * self.k {
-                            self.show_keys(Typing::App)
+                            self.pull_keys()
                         }
                     }
                     Zone::Bottom
@@ -622,10 +622,10 @@ impl Launcher {
                             && what == Touch::Up
                             && x > w - 64.0 * self.k =>
                     {
-                        if self.keys.to == Typing::App {
+                        if self.keys.to == Typing::App && self.keys_shown() {
                             self.hide_keys(false)
                         } else {
-                            self.show_keys(Typing::App)
+                            self.pull_keys()
                         }
                     }
                     Zone::Bottom

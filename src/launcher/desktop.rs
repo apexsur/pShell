@@ -1585,7 +1585,10 @@ impl Launcher {
     /// Whether there is a keyboard with keys. Without one, that of the screen comes up for text fields.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn desk_keyboard(&mut self, there: bool) {
-        self.desk.touch = !there;
+        let was = std::mem::replace(&mut self.desk.touch, !there);
+        if was == there && self.cfg.str("kbdShow") == "auto" {
+            self.keys_again();
+        }
     }
 
     /// A key of a real keyboard, while the desktop is what is on the screen.

@@ -495,6 +495,168 @@ fn an_app_comes_and_goes() {
     assert_eq!(a.l.scene().len(), 2);
 }
 
+/// A program in front, on a phone with its strip or with a home button.
+fn typing_in(show: &str, nav: &str) -> Hand {
+    let set = [("kbdShow", show.into()), ("nav", nav.into())];
+    let mut a = launcher(412, 869, 1, &set);
+    a.l.desk_keyboard(false);
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    a.l.actions();
+    a
+}
+
+#[test]
+fn the_keyboard_can_stay_away() {
+    for (show, real, up) in [
+        ("always", false, true),
+        ("always", true, true),
+        ("auto", false, true),
+        ("auto", true, false),
+        ("never", false, false),
+        ("never", true, false),
+    ] {
+        let mut a = typing_in(show, "swipes");
+        a.l.desk_keyboard(real);
+        let full = a.l.app_area().h;
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.to, Typing::App);
+        assert_eq!(a.l.keys.up.x > 0.0, up, "{show} {real}");
+        assert_eq!(a.l.app_area().h < full, up, "{show} {real}");
+        // Back puts it away first, but only where there is one to see.
+        a.l.go(nav::Go::Back);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.up.x, 0.0);
+        assert_eq!(a.l.actions().contains(&Action::Back), !up, "{show} {real}");
+    }
+}
+
+#[test]
+fn a_real_keyboard_comes_and_goes() {
+    for (show, down) in [("always", false), ("auto", true)] {
+        let mut a = typing_in(show, "swipes");
+        let full = a.l.app_area().h;
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        for _ in 0..2 {
+            a.l.desk_keyboard(true);
+            a.wait(1.0);
+            assert_eq!(a.l.keys.up.x == 0.0, down);
+            assert_eq!(a.l.app_area().h == full, down);
+            assert_eq!(a.l.keys.to, Typing::App);
+            a.l.desk_keyboard(false);
+            a.wait(1.0);
+            assert!(a.l.keys.up.x > 0.0 && a.l.app_area().h < full);
+        }
+        a.write("a");
+        assert_eq!(a.l.actions(), [Action::Type(Key::Char('a'))]);
+        // Nothing is typed into: it doesn't come by itself.
+        a.l.hide_app_keys();
+        a.l.desk_keyboard(true);
+        a.l.desk_keyboard(false);
+        a.wait(1.0);
+        assert_eq!(a.l.keys.up.x, 0.0);
+    }
+}
+
+#[test]
+fn the_keyboard_comes_by_hand() {
+    for show in ["always", "auto", "never"] {
+        for (way, field) in [
+            ("swipes", false),
+            ("swipes", true),
+            ("key", false),
+            ("key", true),
+        ] {
+            let mut a = typing_in(show, way);
+            a.l.desk_keyboard(true);
+            if field && show != "always" {
+                a.l.show_keys(Typing::App);
+                a.wait(0.5);
+                assert_eq!(a.l.keys.up.x, 0.0);
+            }
+            let by_hand = |a: &mut Hand| {
+                if way == "key" {
+                    a.pull((206.0, 867.0), (206.0, 600.0));
+                } else {
+                    a.press(390.0, 860.0);
+                }
+                a.wait(1.0);
+            };
+            by_hand(&mut a);
+            assert!(a.l.keys.up.x > 0.0, "{show} {way} {field}");
+            // The field it opened in may ask again.
+            a.l.show_keys(Typing::App);
+            a.wait(0.5);
+            assert!(a.l.keys.up.x > 0.0);
+            a.l.actions();
+            a.write("a");
+            assert_eq!(a.l.actions(), [Action::Type(Key::Char('a'))]);
+            if way == "key" {
+                a.l.go(nav::Go::Back);
+                a.wait(1.0);
+            } else {
+                by_hand(&mut a);
+            }
+            assert_eq!(a.l.keys.up.x, 0.0, "{show} {way} {field}");
+            // Once only.
+            a.l.show_keys(Typing::App);
+            a.wait(0.5);
+            assert_eq!(a.l.keys.up.x > 0.0, show == "always");
+        }
+    }
+}
+
+#[test]
+fn a_password_always_gets_the_keyboard() {
+    let (mut a, d) = pinned("lockkeys", 412, 869);
+    a.l.cfg.all.insert("kbdShow".into(), "never".into());
+    a.l.desk_keyboard(true);
+    a.l.lock_now();
+    a.wait(0.5);
+    a.pull((206.0, 780.0), (206.0, 430.0));
+    a.wait(1.0);
+    // The account's password instead of the PIN.
+    let other = |h: &&(Rect, locker::Press)| matches!(h.1, locker::Press::Other);
+    let r = a.l.lock.hits.iter().find(other).unwrap().0;
+    a.press(r.middle().0, r.middle().1);
+    a.wait(1.0);
+    assert!(a.l.locked() && a.l.keys.to == Typing::Lock);
+    assert!(a.l.keys.up.x > 0.0);
+    a.write("a");
+    assert_eq!(a.l.lock.typed, "a");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn our_own_fields_without_the_keyboard() {
+    // The app list: a real keyboard searches, and one Back closes it.
+    let mut a = launcher(412, 869, 0, &[("kbdShow", "never".into())]);
+    a.wait(0.1);
+    let (x, y) = a.l.d.search.middle();
+    a.press(x, y);
+    a.wait(1.5);
+    assert!(a.l.opened() && a.l.keys.to == Typing::Search);
+    assert_eq!(a.l.keys.up.x, 0.0);
+    a.l.hard_key(46, 1);
+    assert_eq!(a.l.query, "c");
+    a.l.go(nav::Go::Back);
+    a.wait(1.0);
+    assert!(!a.l.opened());
+    // One of our apps closes with one Back too.
+    a.l.show("notes", "");
+    a.wait(1.0);
+    a.l.show_keys(Typing::Native);
+    a.wait(0.5);
+    assert_eq!(a.l.keys.up.x, 0.0);
+    a.l.go(nav::Go::Back);
+    a.wait(1.0);
+    assert!(a.l.front().is_none());
+}
+
 #[test]
 fn random_fingers() {
     let mut seed = 12345u64;

@@ -1072,9 +1072,12 @@ impl Launcher {
     pub(super) fn host_back(&mut self) {
         let Some(at) = self.host_at() else { return };
         if self.keys.to == Typing::Native && self.hosts.all[at].view.dialog.is_none() {
+            let shown = self.keys_shown();
             self.hosts.all[at].focus = None;
             self.hide_keys(false);
-            return self.draw_host();
+            if shown {
+                return self.draw_host();
+            }
         }
         let mut more = false;
         self.moves.leaving = true;

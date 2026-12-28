@@ -102,7 +102,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Notifications" => "volume mute dnd",
         "Network" => "wifi cellular internet airplane",
         "Bluetooth" => "pair connect devices speaker mouse",
-        "Keys" => "height borders typing",
+        "Keys" => "height borders typing show hide off never physical",
         "Gestures" => "swipe pill edges navigation three buttons home button back",
         "Security" => "security unlock fingerprint",
         "About" => "reset serial kernel version storage memory",
@@ -206,8 +206,11 @@ impl Launcher {
     }
     pub(super) fn settings_back(&mut self) {
         if self.keys.to == Typing::Settings {
+            let shown = self.keys_shown();
             self.hide_keys(false);
-            return;
+            if shown {
+                return;
+            }
         }
         if self.panel.search {
             self.panel.search = false;
