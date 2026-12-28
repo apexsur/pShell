@@ -6,10 +6,15 @@ use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
 use crate::screen::demo::{Demo, Meter};
+#[cfg(not(feature = "nested"))]
 use crate::screen::kms::Screen;
+#[cfg(feature = "nested")]
+use crate::screen::nest::{Inputs, Screen};
 use crate::screen::plugs::Plugs;
 use crate::screen::screenshot;
-use crate::screen::touch::{Event, Inputs};
+use crate::screen::touch::Event;
+#[cfg(not(feature = "nested"))]
+use crate::screen::touch::Inputs;
 use crate::screen::turn::{self, Spin};
 use crate::screen::wl::{Look, News, Server};
 use crate::services::{
@@ -138,7 +143,7 @@ impl<'a> Session<'a> {
         // Before the screen, so that no change after it is missed.
         let mut plugs = Plugs::new();
         let mut screen = Screen::wait(plugs.as_mut())?;
-        let scale = o.display_scale(screen.w, screen.h, screen.mm);
+        let scale = scale_of(o, &screen);
         let mut l = Launcher::new(screen.w, screen.h, scale, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
         let desktop = !o.greeter && (o.desktop || l.cfg.on("desktop"));
@@ -154,7 +159,12 @@ impl<'a> Session<'a> {
         l.lock_at_start();
         let now = Arc::new(AtomicU8::new(u8::MAX));
         let held = now.clone();
-        let follow = turn::watch(move |n| held.store(n, Relaxed));
+        // The compositor around a window turns it already.
+        let follow = if cfg!(feature = "nested") {
+            None
+        } else {
+            turn::watch(move |n| held.store(n, Relaxed))
+        };
         if follow.is_some() {
             l.set_rotates();
             // As it was left, until the sensor says more.
@@ -172,6 +182,11 @@ impl<'a> Session<'a> {
         if !o.greeter && !o.open_settings && !desktop && !l.cfg.on("setupDone") && !o.skip_setup {
             l.show("setup", "");
         }
+        // For trying out an app without a hand: opens it at the start, by its id.
+        #[cfg(feature = "nested")]
+        if let Ok(id) = std::env::var("PSHELL_OPEN") {
+            l.show(&id, "");
+        }
         let mut apps = if o.greeter {
             None
         } else {
@@ -181,6 +196,10 @@ impl<'a> Session<'a> {
         };
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
+        }
+        #[cfg(feature = "nested")]
+        if let Some((a, o)) = apps.as_mut().zip(screen.take_offer()) {
+            a.s.offer(o);
         }
         // SIGUSR1 keeps the developer preview path in the session runtime folder.
         // SAFETY: the handler only sets a flag.
@@ -248,6 +267,10 @@ impl<'a> Session<'a> {
         }
         let shown = |d: &Demo| d.next >= d.steps.len() && !self.moving;
         if self.o.seconds.is_some_and(|s| t - 1.0 > s) || self.demo.as_ref().is_some_and(shown) {
+            return Ok(Next::End);
+        }
+        #[cfg(feature = "nested")]
+        if self.screen.closed() {
             return Ok(Next::End);
         }
         self.plugged();
@@ -330,7 +353,11 @@ impl<'a> Session<'a> {
 
     /// A monitor came, went or changed: goes on with the one there is now.
     fn plugged(&mut self) {
-        if self.waiting || self.spin.is_some() || !self.plugs.as_mut().is_some_and(|p| p.news()) {
+        #[cfg(feature = "nested")]
+        let news = self.screen.resized();
+        #[cfg(not(feature = "nested"))]
+        let news = self.plugs.as_mut().is_some_and(|p| p.news());
+        if self.waiting || self.spin.is_some() || !news {
             return;
         }
         match self.screen.look_again() {
@@ -342,7 +369,7 @@ impl<'a> Session<'a> {
                 return;
             }
         }
-        let k = (self.o).display_scale(self.screen.w, self.screen.h, self.screen.mm);
+        let k = scale_of(self.o, &self.screen);
         self.screen.turn = self.screen.turned(self.l.turn(), &self.l.cfg);
         // Another screen is not warm yet.
         self.warm = (0.0, 0.0);
@@ -432,6 +459,16 @@ impl<'a> Session<'a> {
     // --- fingers, mice and keys --------------------------------------------
 
     fn hands(&mut self, t: f64) {
+        // What a hand begins may need the app's picture: to shrink it, or to blur it.
+        #[cfg(feature = "nested")]
+        if (self.events.iter()).any(|e| !matches!(e, Event::Touch(Touch::Move, ..)))
+            || self
+                .screen
+                .ahead()
+                .is_some_and(|a| a.elapsed().as_millis() > 300)
+        {
+            self.screen.fetch(&mut self.l);
+        }
         for e in std::mem::take(&mut self.events) {
             self.dirty |= self.hand(e, t);
         }
@@ -442,6 +479,15 @@ impl<'a> Session<'a> {
         // Without windows the mouse is a finger, and a ring shows where.
         let taps = self.l.mouse_taps();
         let l = &mut self.l;
+        // A window has no power button, so a touch wakes it.
+        #[cfg(feature = "nested")]
+        if l.is_dark() {
+            if let Event::Touch(Touch::Down, ..) | Event::Key(_, 1) = e {
+                l.power_button(true, t);
+                l.power_button(false, t);
+            }
+            return true;
+        }
         match e {
             Event::Touch(..) if self.spin.is_some() => {}
             Event::Touch(what, id, x, y) if !taps && !self.absolute => {
@@ -755,6 +801,10 @@ impl<'a> Session<'a> {
                 for r in s.s.draw(&mut layer.s, back) {
                     layer.touch(r);
                 }
+                #[cfg(feature = "nested")]
+                {
+                    self.dirty |= self.screen.give(s.s.take_jobs());
+                }
                 idle = false;
             }
             if idle && s.s.waiting() && t - self.drawn > 0.015 {
@@ -836,6 +886,10 @@ impl<'a> Session<'a> {
         };
         self.moving = self.l.tick(t, dt);
         self.last = t;
+        #[cfg(feature = "nested")]
+        if self.shots.take || self.shots.debug {
+            self.screen.fetch(&mut self.l);
+        }
         self.take_shot();
         if self.spin.is_some() {
             return self.spin_frame(dt, begin);
@@ -876,6 +930,10 @@ impl<'a> Session<'a> {
 
     /// How long there is nothing to do, in milliseconds, unless something happens.
     fn rest(&self) -> f64 {
+        #[cfg(feature = "nested")]
+        if self.screen.pending() {
+            return 0.0;
+        }
         if self.waiting {
             return 100.0;
         }
@@ -912,7 +970,11 @@ impl<'a> Session<'a> {
         let rest = self.rest();
         // SAFETY: the list outlives the call and its length is right.
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, rest as i32) };
-        if fds[0].revents & libc::POLLIN != 0 {
+        #[cfg(feature = "nested")]
+        let news = self.screen.pending() || fds[0].revents != 0;
+        #[cfg(not(feature = "nested"))]
+        let news = fds[0].revents & libc::POLLIN != 0;
+        if news {
             for frame in self.screen.flips()? {
                 self.waiting = false;
                 if let Some(a) = &mut self.apps {
@@ -922,6 +984,8 @@ impl<'a> Session<'a> {
                 self.meter.flipped(self.moving, frame);
             }
         }
+        #[cfg(feature = "nested")]
+        self.screen.take_events(&mut self.events);
         if fds[1].revents != 0 {
             use std::io::Read;
             let mut b = [0; 64];
@@ -943,6 +1007,15 @@ impl<'a> Session<'a> {
         self.l.desk_keyboard(self.inputs.keyboard());
         Ok(())
     }
+}
+
+/// Pixels per dp.
+fn scale_of(o: &Options, screen: &Screen) -> f32 {
+    #[cfg(feature = "nested")]
+    if o.scale <= 0.0 {
+        return screen.scale();
+    }
+    o.display_scale(screen.w, screen.h, screen.mm)
 }
 
 /// Where apps are: between the bars of a desktop, or all of the screen that the shell doesn't need.
@@ -968,5 +1041,8 @@ fn theme_others(l: &Launcher) {
     if let Err(e) = crate::apps::terminal::configure(&l.cfg, l.theme()) {
         eprintln!("terminal settings: {e}");
     }
-    crate::apps::theming::follow(&l.cfg);
+    // A window is a guest: the desktop around it keeps its colours.
+    if !cfg!(feature = "nested") {
+        crate::apps::theming::follow(&l.cfg);
+    }
 }

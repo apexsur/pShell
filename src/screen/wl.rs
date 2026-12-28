@@ -79,6 +79,7 @@ macro_rules! bind {
         }
     })* };
 }
+pub mod dma;
 mod extras;
 mod scale;
 mod windows;
@@ -93,8 +94,22 @@ use text2::{
 use wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_v1::WpFractionalScaleV1;
 use windows::Spot;
 
+/// Where a picture is.
+enum Mem {
+    Shm(Arc<Pool>),
+    /// Only the graphics chip can read it.
+    Dma(Arc<dma::Dma>),
+}
+impl Mem {
+    fn with(&self, f: impl FnOnce(&[u8])) {
+        if let Mem::Shm(p) = self {
+            p.with(f);
+        }
+    }
+}
+
 pub struct Picture {
-    pool: Arc<Pool>,
+    mem: Mem,
     offset: usize,
     w: i32,
     h: i32,
@@ -106,7 +121,7 @@ impl Picture {
     /// All of it as it is, with what is see-through in it.
     fn copy(&self) -> Surface {
         let mut s = Surface::new(self.w, self.h);
-        self.pool.with(|data| {
+        self.mem.with(|data| {
             for y in 0..self.h as usize {
                 let from = self.offset + y * self.stride;
                 let Some(src) = data.get(from..from + self.w as usize * 4) else {
@@ -129,7 +144,7 @@ impl Picture {
         if r.empty() {
             return;
         }
-        self.pool.with(|data| {
+        self.mem.with(|data| {
             for row in r.y..r.y + r.h {
                 let from = self.offset + (row - y) as usize * self.stride + (r.x - x) as usize * 4;
                 let Some(src) = data.get(from..from + r.w as usize * 4) else {
@@ -331,6 +346,9 @@ pub struct State {
     /// How the app under the pointer wants it to look, and a number that changes with it.
     look: extras::Pointing,
     extras: extras::Extras,
+    /// What the graphics chip takes from apps, and what it still has to draw.
+    gpu: Option<Arc<dma::Offer>>,
+    jobs: Vec<dma::Job>,
 }
 
 struct Visitor;
@@ -446,6 +464,8 @@ impl Server {
             held: vec![],
             look: Default::default(),
             extras: Default::default(),
+            gpu: None,
+            jobs: vec![],
         };
         Ok(Server {
             display,
@@ -914,6 +934,10 @@ impl State {
                 (id, p)
             })
             .collect();
+        // The chip draws from the first picture on that only it can read, so that the order stays.
+        let chip = stack.iter().position(|(id, _)| self.on_chip(id));
+        let chip = chip.unwrap_or(stack.len());
+        let mut drawn = vec![];
         for &d in &damage {
             // Nothing below a picture that covers all of it without letting anything through needs drawing.
             let full = stack.iter().rposition(|(id, (x, y))| {
@@ -922,14 +946,21 @@ impl State {
                     s.picture().is_some_and(|p| !p.alpha) && Rect::new(*x, *y, w, h).clip(&d) == d
                 })
             });
+            if full.is_some_and(|f| f >= chip) {
+                continue;
+            }
             if full.is_none() {
                 on.clear(d, back);
             }
-            for (id, (x, y)) in &stack[full.unwrap_or(0)..] {
+            for (id, (x, y)) in &stack[full.unwrap_or(0)..chip] {
                 self.blit_surf(on, d, id, *x, *y);
             }
+            drawn.push(d);
         }
-        damage
+        if chip < stack.len() {
+            self.leave(&stack[chip..], &damage);
+        }
+        drawn
     }
 
     /// What changed on the screen since last asked.
@@ -1950,7 +1981,7 @@ impl Dispatch<WlShmPool, Arc<Pool>> for State {
                 init.init(
                     id,
                     Picture {
-                        pool: pool.clone(),
+                        mem: Mem::Shm(pool.clone()),
                         offset: offset as usize,
                         w: width,
                         h: height,

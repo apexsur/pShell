@@ -153,6 +153,7 @@ impl State {
         }
         let changed = on != self.desktop;
         (self.desktop, self.bar) = (on, bar);
+        self.chip_for(on);
         self.rescale();
         self.pointer_away();
         self.fingers_away();

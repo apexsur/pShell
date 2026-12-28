@@ -3,8 +3,12 @@
 
 #[cfg(target_os = "linux")]
 mod demo;
+#[cfg(all(target_os = "linux", feature = "nested"))]
+mod gl;
 #[cfg(target_os = "linux")]
 mod kms;
+#[cfg(all(target_os = "linux", feature = "nested"))]
+mod nest;
 #[cfg(target_os = "linux")]
 mod plugs;
 #[cfg(target_os = "linux")]

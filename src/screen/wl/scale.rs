@@ -63,7 +63,7 @@ impl Surf {
         }
     }
     /// The part of the picture that is shown, in the picture's pixels.
-    fn part(&self, p: &Picture) -> [f64; 4] {
+    pub(super) fn part(&self, p: &Picture) -> [f64; 4] {
         let k = self.scale as f64;
         self.view
             .from
@@ -74,7 +74,7 @@ impl Surf {
 impl Picture {
     /// As large as `to`.
     fn stretch(&self, on: &mut Surface, area: Rect, to: Rect, from: [f64; 4]) {
-        self.pool.with(|data| {
+        self.mem.with(|data| {
             let row = |y: usize| {
                 let at = self.offset + y * self.stride;
                 Some(data.get(at..at + self.w as usize * 4)?.as_chunks::<4>().0)
