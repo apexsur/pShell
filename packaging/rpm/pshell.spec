@@ -25,6 +25,7 @@ Recommends:     ModemManager
 Recommends:     greetd
 Recommends:     fprintd
 Recommends:     qt6ct
+Recommends:     xdg-desktop-portal-gtk
 Suggests:       waydroid
 Suggests:       mpv
 
@@ -50,6 +51,10 @@ DESTDIR=%{buildroot} PREFIX=%{_prefix} SYSCONFDIR=%{_sysconfdir} PAM=system-auth
 %{_datadir}/%{name}
 %{_datadir}/wayland-sessions/%{name}.desktop
 %{_datadir}/icons/hicolor/scalable/apps/%{name}.svg
+%dir %{_datadir}/xdg-desktop-portal
+%dir %{_datadir}/xdg-desktop-portal/portals
+%{_datadir}/xdg-desktop-portal/%{name}-portals.conf
+%{_datadir}/xdg-desktop-portal/portals/%{name}.portal
 %{_datadir}/doc/%{name}
 %{_prefix}/lib/udev/rules.d/90-%{name}.rules
 %config(noreplace) %{_sysconfdir}/pam.d/%{name}

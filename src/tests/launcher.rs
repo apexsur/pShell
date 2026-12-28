@@ -1913,6 +1913,52 @@ fn recent_apps() {
     }
 }
 
+/// Windows of the portal, such as for choosing a file, when no other app is in front.
+#[test]
+fn a_question_comes_forward_and_goes_back() {
+    let mut a = launcher(412, 892, 3, &[]);
+    let asked = |a: &mut Hand| {
+        a.l.ask();
+        let launch = |x: &Action| matches!(x, Action::Launch(p) if p.id == ASKED);
+        let n = a.l.actions().iter().filter(|x| launch(x)).count();
+        a.l.window_ready(ASKED);
+        a.wait(1.0);
+        n
+    };
+    // From the home screen, and back to it. The server may ask more than once.
+    assert_eq!((asked(&mut a), asked(&mut a)), (1, 0));
+    assert!(a.l.front() == Some(ASKED) && a.l.settled());
+    a.l.window_gone(ASKED);
+    a.wait(1.0);
+    assert!(a.l.front().is_none());
+    // Over one of our own apps, which comes back.
+    a.l.show("notes", "");
+    a.wait(1.0);
+    assert_eq!(asked(&mut a), 1);
+    assert_eq!(a.l.front(), Some(ASKED));
+    a.l.window_gone(ASKED);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@notes"));
+    assert!(a.l.recents.list.iter().all(|r| r.0 != ASKED));
+    // Swiped away: it stays among the recent apps, under a name, until it is answered.
+    asked(&mut a);
+    a.l.leave_window();
+    a.wait(1.0);
+    assert!(a.l.front().is_none() && a.l.recents.list.iter().any(|r| r.0 == ASKED));
+    assert!(!a.l.label(ASKED).is_empty());
+    a.l.window_gone(ASKED);
+    assert!(a.l.recents.list.iter().all(|r| r.0 != ASKED));
+    // Not over a finger or the lock screen, but after them.
+    a.l.finger(Touch::Down, 1, 200.0, 400.0, a.t);
+    assert_eq!(asked(&mut a), 0);
+    a.l.finger(Touch::Up, 1, 200.0, 400.0, a.t);
+    a.l.lock.on = true;
+    a.l.ask();
+    assert!(a.l.front().is_none());
+    a.l.lock.on = false;
+    assert_eq!(asked(&mut a), 1);
+}
+
 #[test]
 fn the_login_screen_stays() {
     for (w, h) in [(412, 869), (1280, 800)] {

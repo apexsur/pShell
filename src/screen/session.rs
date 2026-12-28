@@ -17,6 +17,7 @@ use crate::screen::turn::{self, Spin};
 use crate::screen::wl::{Look, News, Server};
 use crate::services::{
     player,
+    portal::{Look as Looks, Portal},
     status::{self, Power, Traffic},
     system::{self, Device, Report},
 };
@@ -84,6 +85,8 @@ struct Session<'a> {
     /// It was started as a desktop, whatever the settings say, and nobody turned that off since.
     as_desktop: bool,
     device: Device,
+    /// Tells other programs of the shell's looks.
+    portal: Option<Portal>,
     inputs: Inputs,
     events: Vec<Event>,
     mouse_down: bool,
@@ -210,6 +213,8 @@ impl<'a> Session<'a> {
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
         }
+        let portal = (!o.greeter && !o.dry)
+            .then(|| Portal::start(looks(&l), apps.as_ref().map(|a| a.name.clone())));
         // SIGUSR1 keeps the developer preview path in the session runtime folder.
         // SAFETY: the handler only sets a flag.
         unsafe { libc::signal(libc::SIGUSR1, shot as *const () as libc::sighandler_t) };
@@ -228,6 +233,7 @@ impl<'a> Session<'a> {
             copied: None,
             as_desktop,
             device,
+            portal,
             inputs: Inputs::new(),
             events: vec![],
             mouse_down: false,
@@ -371,6 +377,13 @@ impl<'a> Session<'a> {
             if let Some(a) = &mut self.apps {
                 a.s.all_again();
             }
+        }
+        self.tell_looks();
+    }
+
+    fn tell_looks(&self) {
+        if let Some(p) = &self.portal {
+            p.tell(looks(&self.l));
         }
     }
 
@@ -811,7 +824,7 @@ impl<'a> Session<'a> {
                     s.s.offer_chip(self.screen.for_apps());
                 }
                 if let Err(e) = s.open(&a) {
-                    eprintln!("{}: {e}", a.argv[0]);
+                    eprintln!("{}: {e}", a.argv.first().unwrap_or(&a.id));
                     self.l.window_gone(&a.id);
                 }
             }
@@ -853,6 +866,7 @@ impl<'a> Session<'a> {
                 if !self.o.greeter && !self.o.dry {
                     theme_others(&self.l);
                 }
+                self.tell_looks();
                 crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
                 crate::draw::round::set(self.l.cfg.num("corners"));
                 // Whoever turned it off meant it, however it was started.
@@ -936,6 +950,9 @@ impl<'a> Session<'a> {
                 News::Keys(true) => l.show_keys(Typing::App),
                 News::Keys(false) => l.hide_app_keys(),
             }
+        }
+        if s.s.asks() {
+            l.ask();
         }
         s.s.set_area(area_of(l));
         s.s.sweep();
@@ -1281,6 +1298,15 @@ fn accepted(r: io::Result<()>) -> Result<bool, String> {
         Ok(()) => Ok(true),
         Err(e) if e.raw_os_error() == Some(libc::EBUSY) => Ok(false),
         Err(e) => Err(format!("screen: {e}")),
+    }
+}
+
+/// What the portal says of the shell's looks.
+fn looks(l: &Launcher) -> Looks {
+    let t = l.theme();
+    Looks {
+        dark: t.dark,
+        accent: t.primary,
     }
 }
 

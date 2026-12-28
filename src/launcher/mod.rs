@@ -274,6 +274,9 @@ struct Dims {
     margin: i32,
 }
 
+/// What stands for the windows of the portal when they are on no app, and what that is called.
+pub const ASKED: &str = "xdg-desktop-portal";
+const QUESTION: &str = "Question";
 const MAX_SIDE: i32 = 4096; // of a layer, on the Xoom's display controller
 const HOLD: f64 = 0.4;
 
@@ -1120,6 +1123,7 @@ impl Launcher {
     fn label(&self, id: &str) -> String {
         match self.cfg.folder(id) {
             Some((n, _)) => n,
+            None if id == ASKED => QUESTION.into(),
             None => self.app(id).map(|a| a.name.clone()).unwrap_or_default(),
         }
     }

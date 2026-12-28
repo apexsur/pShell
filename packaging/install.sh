@@ -25,6 +25,9 @@ put 755 session/pshell-session "$prefix/bin/pshell-session"
 # greetd's settings on systems from before the rename start it by its old name.
 for old in pshellmaterial pshellmaterial-session; do ln -sf "pshell${old#pshellmaterial}" "$dest$prefix/bin/$old"; done
 put 644 session/pshell.desktop "$share/wayland-sessions/pshell.desktop"
+# Dark mode for other apps from the shell, and choosing files from xdg-desktop-portal-gtk.
+put 644 session/pshell-portals.conf "$share/xdg-desktop-portal/pshell-portals.conf"
+put 644 session/pshell.portal "$share/xdg-desktop-portal/portals/pshell.portal"
 put 644 session/pam "$etc/pam.d/pshell"
 put 644 session/90-pshell.rules "$prefix/lib/udev/rules.d/90-pshell.rules"
 put 644 session/greetd.toml "$share/doc/pshell/greetd.toml"

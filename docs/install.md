@@ -157,7 +157,9 @@ pShell is early. Before you put it on the only phone you have:
 - **Cameras of phones are new.** They come through PipeWire and libcamera, as in GNOME's Camera, and have not been
   tried on a phone yet. Camera takes no videos.
 - **No X11 apps.** Wayland apps work: GTK, Qt, Firefox, and Android apps through Waydroid.
-- **Apps it didn't start don't show.** Open apps from its home screen or drawer.
+- **Apps it didn't start don't show.** Open apps from its home screen or drawer. Windows for choosing files, from
+  `xdg-desktop-portal-gtk`, do.
+- **No screen sharing**, and no screenshots by other apps.
 - **No picture messages** (MMS), and no mobile data settings.
 - **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one screen at a
   time, and no picture under the pointer while something is dragged from one app to another. Apps that

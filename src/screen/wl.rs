@@ -6,7 +6,8 @@
 use crate::apps::App;
 use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
-use crate::launcher::{Key, Touch, key_for};
+use crate::launcher::{ASKED, Key, Touch, key_for};
+use crate::services::portal;
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::process::{Child, Command, Stdio};
@@ -216,6 +217,8 @@ struct Surf {
     geometry: Option<Rect>,
     parts: Vec<ObjectId>,
     task: u32,
+    /// A window of the portal, such as the one for choosing a file. It gets its task when it first draws.
+    asks: bool,
     /// Desktop mode: where a window is.
     spot: Spot,
 }
@@ -244,6 +247,7 @@ struct Task {
     child: Option<Child>,
     ours: bool,  // we started it
     shown: bool, // has drawn something
+    asked: bool, // the portal has, for it
 }
 
 #[derive(Debug)]
@@ -322,6 +326,8 @@ pub struct State {
     tasks: Vec<Task>,
     next: u32,
     front: Option<u32>,
+    /// A window of the portal waits to be shown, and no app is in front to show it on.
+    asks: bool,
     focus: Option<ObjectId>,
     damage: Vec<Rect>,
     news: Vec<News>,
@@ -450,6 +456,7 @@ impl Server {
             tasks: vec![],
             next: 1,
             front: None,
+            asks: false,
             focus: None,
             damage: vec![],
             news: vec![],
@@ -526,6 +533,9 @@ impl Server {
             }
             return Ok(());
         }
+        if a.argv.is_empty() {
+            return Err(std::io::Error::other("it is gone"));
+        }
         self.s.make_room();
         let mut c = Command::new(&a.argv[0]);
         c.args(&a.argv[1..]).stdin(Stdio::null());
@@ -564,6 +574,7 @@ impl Server {
             child: Some(child),
             ours: true,
             shown: false,
+            asked: false,
         });
         if !self.s.desktop {
             self.s.set_front(Some(id));
@@ -597,6 +608,7 @@ impl State {
     fn task_gone(&mut self, id: u32) {
         if let Some(i) = self.tasks.iter().position(|t| t.id == id) {
             let mut t = self.tasks.remove(i);
+            self.asks &= t.app != ASKED;
             if self.front == Some(id) && !self.desktop {
                 self.set_front(None);
             }
@@ -654,6 +666,11 @@ impl State {
             .map(|t| t.app.as_str())
     }
 
+    /// A window of the portal wants to come to the front, where no app is. `open` with `ASKED` does that.
+    pub fn asks(&self) -> bool {
+        self.asks && !self.desktop
+    }
+
     pub fn go_home(&mut self) {
         if !self.desktop {
             self.set_front(None);
@@ -663,6 +680,7 @@ impl State {
     fn set_front(&mut self, task: Option<u32>) {
         self.fingers_away();
         self.front = task;
+        self.asks &= self.front_app() != Some(ASKED);
         // The list is in the order of use.
         if let Some(i) = task.and_then(|t| self.tasks.iter().position(|x| x.id == t)) {
             let t = self.tasks.remove(i);
@@ -911,7 +929,7 @@ impl State {
             && self
                 .tasks
                 .iter()
-                .any(|t| Some(t.id) == self.front && t.shown)
+                .any(|t| Some(t.id) == self.front && (t.shown || t.asked))
     }
 
     /// Draws what changed, and says where that was.
@@ -1397,9 +1415,49 @@ impl State {
                 child: None,
                 ours: false,
                 shown: false,
+                asked: false,
             },
         );
         id
+    }
+
+    /// Finds a place for a window of the portal that is about to be seen: on the app that has asked, or as an app of
+    /// its own.
+    fn settle(&mut self, id: &ObjectId) {
+        let from = self.above(id).and_then(|p| self.surfs.get(p));
+        let runs = |t| self.tasks.iter().any(|x| x.id == t);
+        let task = portal::host(from.map(|p| p.task), self.front, runs);
+        let own = self.tasks.iter().find(|t| t.app == ASKED).map(|t| t.id);
+        let task = task.or(own).unwrap_or_else(|| {
+            let id = self.next;
+            self.next += 1;
+            self.tasks.push(Task {
+                id,
+                app: ASKED.into(),
+                pid: 0,
+                child: None,
+                ours: false,
+                shown: false,
+                asked: false,
+            });
+            id
+        });
+        if self.front != Some(task)
+            && let Some(t) = self.tasks.iter().find(|t| t.id == task)
+        {
+            self.asks |= t.app == ASKED;
+        }
+        let mut all: Vec<ObjectId> = self.surfs.keys().cloned().collect();
+        all.retain(|o| self.root(o) == *id);
+        for o in all {
+            if let Some(s) = self.surfs.get_mut(&o) {
+                s.task = task;
+            }
+        }
+        if !self.desktop {
+            // The keyboard may have come or gone since it was told its size.
+            self.configure(id);
+        }
     }
 
     fn configure(&mut self, id: &ObjectId) {
@@ -1473,7 +1531,8 @@ impl State {
                 o.release();
             }
         }
-        let (has, task, top) = (s.buffer.is_some(), s.task, s.role != Role::None);
+        let (has, mut task, top) = (s.buffer.is_some(), s.task, s.role != Role::None);
+        let asks = s.asks && s.is_window();
         let fresh = match &s.role {
             Role::Window { configured, .. } | Role::Popup { configured, .. } => !configured && !has,
             _ => false,
@@ -1499,6 +1558,10 @@ impl State {
         if !top {
             self.look.drew(id);
             return;
+        }
+        if asks && has && !self.tasks.iter().any(|t| t.id == task) {
+            self.settle(id);
+            task = self.surfs.get(id).map_or(0, |s| s.task);
         }
         // Some apps draw in the scale of the screen that they are on, and wait to hear which one that is.
         if has
@@ -1530,8 +1593,13 @@ impl State {
         if had != has && self.surfs.get(id).is_some_and(|s| s.is_window()) {
             if has {
                 let front = self.front;
+                // On an app that is still starting it doesn't count as the app's own.
                 if let Some(t) = self.tasks.iter_mut().find(|t| t.id == task)
-                    && !std::mem::replace(&mut t.shown, true)
+                    && !if asks && t.app != ASKED {
+                        std::mem::replace(&mut t.asked, true) || t.shown
+                    } else {
+                        std::mem::replace(&mut t.shown, true)
+                    }
                 {
                     let app = t.app.clone();
                     if front == Some(task) {
@@ -1778,6 +1846,7 @@ impl Dispatch<WlCompositor, ()> for State {
                         geometry: None,
                         parts: vec![],
                         task: 0,
+                        asks: false,
                         spot: Spot::default(),
                     },
                 );
@@ -2322,7 +2391,9 @@ impl Dispatch<XdgSurface, ObjectId> for State {
         match r {
             xdg_surface::Request::GetToplevel { id: new } => {
                 let top = init.init(new, id.clone());
-                let task = st.task_of(c);
+                let pid = c.get_credentials(&st.dh).map_or(0, |c| c.pid);
+                let asks = portal::is_portal(pid);
+                let task = if asks { 0 } else { st.task_of(c) };
                 if let Some(s) = st.surfs.get_mut(id) {
                     s.role = Role::Window {
                         xdg: xdg.clone(),
@@ -2331,7 +2402,7 @@ impl Dispatch<XdgSurface, ObjectId> for State {
                         title: String::new(),
                         configured: false,
                     };
-                    s.task = task;
+                    (s.task, s.asks) = (task, asks);
                     s.spot = Spot::new(st.next);
                     st.next += 1;
                     st.order.push(id.clone());

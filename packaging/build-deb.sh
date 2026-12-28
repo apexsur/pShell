@@ -28,7 +28,7 @@ Provides: pshellmaterial (= $version)
 Replaces: pshellmaterial
 Conflicts: pshellmaterial
 Depends: ${libc}dbus, fonts-inter | fonts-noto-core | fonts-dejavu-core, hicolor-icon-theme
-Recommends: arara | poopterm, libegl1, libgles2, libgbm1, network-manager, modemmanager, greetd, fprintd, qt6ct, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
+Recommends: arara | poopterm, libegl1, libgles2, libgbm1, network-manager, modemmanager, greetd, fprintd, qt6ct, xdg-desktop-portal-gtk, libglib2.0-bin, fonts-inter, fonts-noto-color-emoji, pulseaudio-utils, pipewire-pulse, pipewire-bin, ocean-sound-theme
 Suggests: gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-tools, libspa-0.2-libcamera, mpv, waydroid, feedbackd, firefox-esr, firefox-esr-mobile-config
 Description: Android-style Material 3 shell for Linux phones and tablets
  Home screen, app drawer, quick settings, recent apps, lock screen, on-screen

@@ -85,7 +85,7 @@ impl State {
         at.clone()
     }
     /// The window that this one was opened from.
-    fn above(&self, id: &ObjectId) -> Option<&ObjectId> {
+    pub(super) fn above(&self, id: &ObjectId) -> Option<&ObjectId> {
         match self.surfs.get(id).map(|s| &s.role) {
             Some(Role::Window { parent, .. }) => parent.as_ref(),
             _ => None,

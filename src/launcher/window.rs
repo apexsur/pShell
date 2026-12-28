@@ -19,6 +19,8 @@ pub struct Window {
     since: f64,
     /// The icon it comes from or goes to, if there is one.
     face: Option<Surface>,
+    /// The app of our own that a question came over, and that comes back after it.
+    back: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -190,6 +192,7 @@ impl Launcher {
             "call" => part("Call", "call"),
             "prefs" => part("Settings", "settings"),
             "setup" => part("Welcome", "smartphone"),
+            ASKED => part(QUESTION, "folder"),
             _ => None,
         };
         let Some(mut a) = self.app(id).cloned().or_else(made) else {
@@ -249,6 +252,7 @@ impl Launcher {
             zone: Zone::Nothing,
             since: 0.0,
             face,
+            back: None,
         });
         if native {
             let win = self.window.as_mut().unwrap();
@@ -440,6 +444,21 @@ impl Launcher {
             self.draw_frame();
         }
     }
+    /// A window of the portal waits, for choosing a file or the like, and no other app is there to show it on: it
+    /// comes to the front like an app. Not over the lock screen, a call or a finger; whoever asks tries again.
+    pub fn ask(&mut self) {
+        let front = self.window.as_ref().filter(|w| !w.leaving);
+        let front = front.map(|w| w.id.clone());
+        let busy = matches!(front.as_deref(), Some("@call" | "@setup" | ASKED));
+        if busy || self.lock.on || !self.untouched() {
+            return;
+        }
+        self.show(ASKED, "");
+        if let Some(w) = self.window.as_mut().filter(|w| w.id == ASKED) {
+            w.back = front.filter(|f| f.starts_with('@'));
+        }
+    }
+
     /// The app ended by itself.
     pub fn window_gone(&mut self, id: &str) {
         if self.pane {
@@ -450,6 +469,9 @@ impl Launcher {
         }
         if let Some(w) = self.window.as_mut().filter(|w| w.id == id) {
             w.ready = false;
+            if let Some(b) = w.back.take() {
+                return self.show(b.trim_start_matches('@'), "");
+            }
             self.leave_window();
         }
     }

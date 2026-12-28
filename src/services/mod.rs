@@ -12,6 +12,9 @@ pub mod mixer;
 #[cfg(target_os = "linux")]
 pub mod modem;
 pub mod player;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod portal;
 pub mod sounds;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

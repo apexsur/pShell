@@ -89,6 +89,23 @@ turn it off. Qt Widgets apps need `qt6ct`.
 **Corner roundness**, on the same page, goes from square to rounder than usual. Cards inside the shell's own apps keep
 their shape.
 
+## What apps ask the system
+
+Flatpak apps and some others don't open files themselves: they ask through `xdg-desktop-portal`. pShell tells them
+whether it is dark or light and its accent colour, also when **Colour other apps too** is off. Choosing files and
+most other questions need `xdg-desktop-portal-gtk`. They open on top of the app you use, and closing them shows it again.
+
+Debian and Fedora install that package along with pShell. Elsewhere, do it yourself, then log in again:
+
+| System | Do this |
+| --- | --- |
+| Arch | `sudo pacman -S xdg-desktop-portal-gtk` |
+| Alpine, postmarketOS | `sudo apk add xdg-desktop-portal-gtk` |
+| NixOS | set `xdg.portal.enable = true;` and `xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];` |
+
+Sharing the screen and taking screenshots through the portal don't work: pShell has no way yet to give apps its picture.
+Its own screenshots do.
+
 ## Home widgets
 
 Hold the wallpaper, choose **Widgets**, then select one: clock, agenda, weather, tasks, battery or music. Hold a
@@ -189,4 +206,5 @@ and the shell hides what's missing:
 | Several users and a login screen | greetd |
 | Firefox with its address bar at the bottom | `firefox-esr-mobile-config` or `mobile-config-firefox` |
 | Android apps | Waydroid, a kernel with binder, and PipeWire or PulseAudio |
+| Choosing files in Flatpak and some other apps | `xdg-desktop-portal-gtk` |
 | Theming Qt Widgets apps | `qt6ct` |
