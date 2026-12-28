@@ -461,7 +461,7 @@ impl Launcher {
         };
         if !w.max {
             let (blur, alpha) = if w.front { (24.0, 0.50) } else { (13.0, 0.28) };
-            s.shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);
+            s.soft_shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);
         }
         if w.bar {
             let title = Rect::new(m, m, f.w, bar);
@@ -538,7 +538,7 @@ impl Launcher {
             let r = round as i32;
             let mut under = Surface::new(s.w, s.h);
             let (blur, alpha) = if w.front { (24.0, 0.50) } else { (13.0, 0.28) };
-            under.shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);
+            under.soft_shadow(local, round, self.px(blur) as f32, self.px(7.0), alpha);
             let low = local.y + local.h - r;
             for (x, y) in [(m, low), (m + f.w - r, low), (m, m), (m + f.w - r, m)] {
                 if y == low || !w.bar {

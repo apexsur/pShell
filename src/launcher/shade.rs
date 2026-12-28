@@ -1347,7 +1347,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let r = Rect::new(m, m, w, h);
         let radius = round::by(24.0 * self.k).min(w as f32 / 2.0);
-        s.shadow(r, radius, 9.0 * self.k, self.px(2.0), 0.34);
+        s.soft_shadow(r, radius, 9.0 * self.k, self.px(2.0), 0.34);
         steel::groove(&mut s, r, radius, &self.theme, self.k);
         steel::filled(&mut s, r, radius, v, &self.theme, self.k);
         let size = self.px(24.0);

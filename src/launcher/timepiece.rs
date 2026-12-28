@@ -369,7 +369,7 @@ fn dial(d: i32, t: &Theme) -> Surface {
     let k = d as f32 / 300.;
     let m = (10. * k) as i32;
     let ring = Rect::new(m, m, d - 2 * m, d - 2 * m);
-    s.shadow(
+    s.soft_shadow(
         ring,
         ring.w as f32 / 2.,
         9. * k,

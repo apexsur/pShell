@@ -437,7 +437,7 @@ impl Launcher {
                 22.0
             }) as f32);
             let t = &self.theme;
-            s.shadow(r, radius, self.px(18.0) as f32, self.px(6.0), 0.42);
+            s.soft_shadow(r, radius, self.px(18.0) as f32, self.px(6.0), 0.42);
             let face = if t.dark { t.container_high } else { t.plate };
             steel::plate(&mut s, r, [radius; 4], face, t, self.k);
         }
@@ -909,7 +909,7 @@ impl Launcher {
                 th + head,
             );
             let radius = round::by(self.px(14.0) as f32);
-            s.shadow(c, radius, self.px(14.0) as f32, self.px(5.0), 0.4);
+            s.soft_shadow(c, radius, self.px(14.0) as f32, self.px(5.0), 0.4);
             steel::plate(s, c, [radius; 4], t.container_high, &t, k);
             let f = self
                 .face(app_id(&w.app))

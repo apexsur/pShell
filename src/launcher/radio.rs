@@ -295,7 +295,7 @@ impl Launcher {
         let px = |v: f32| (v * k).round() as i32;
         let (w, h) = (card.w, card.h);
         let radius = round::by(30.0 * k);
-        s.shadow(card, radius, 22.0 * k, px(6.0), 0.5);
+        s.soft_shadow(card, radius, 22.0 * k, px(6.0), 0.5);
         let face = if t.dark { t.container_high } else { t.plate };
         steel::plate(s, card, [radius; 4], face, &t, k);
 

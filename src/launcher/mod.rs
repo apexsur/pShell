@@ -14,6 +14,7 @@ use crate::draw::icons;
 use crate::draw::motion::{Roll, Speed, Spring};
 use crate::draw::round;
 use crate::draw::signs;
+use crate::draw::soft::Soft;
 use crate::draw::steel::{self, Pane};
 use crate::draw::surface::{Rect, Surface, color};
 use crate::draw::text::{Text, Weight};
@@ -346,6 +347,8 @@ pub struct Launcher {
     letters: Vec<(char, i32)>,
     letter: Option<char>,
     stamped: bool,
+    /// What the list has there itself, and how far down that is.
+    unstamped: Option<(i32, Surface)>,
     square: bool, // the corners of the app list, once it fills the screen
     flat: Option<Vec<Rect>>,
     flat_left: u8,
@@ -576,6 +579,7 @@ impl Launcher {
             letters: vec![],
             letter: None,
             stamped: false,
+            unstamped: None,
             square: false,
             flat: None,
             flat_left: 0,
@@ -1213,7 +1217,7 @@ impl Launcher {
             let n = (dock.len() + self.more.len()) as i32;
             let r = dock_plate(&self.d, n, self.k);
             let radius = round::by(30.0 * self.k).min(r.h as f32 / 2.0);
-            s.shadow(
+            s.soft_shadow(
                 r,
                 radius,
                 14.0 * self.k,
@@ -1772,7 +1776,7 @@ impl Launcher {
             }
         }
         self.roll.max = (h - self.h) as f32;
-        self.stamped = false;
+        (self.stamped, self.unstamped) = (false, None);
         self.list_drawn();
         self.drew(Id::Sheet, Rect::new(0, 0, self.w, h));
     }
@@ -1950,6 +1954,22 @@ impl Launcher {
         }
     }
 
+    /// The list was not closed after all: its top goes out of its middle again.
+    fn unstamp(&mut self) {
+        let Some((at, old)) = self.unstamped.take().filter(|_| self.stamped) else {
+            return;
+        };
+        self.stamped = false;
+        let r = Rect::new(0, at, old.w, old.h);
+        let s = &mut self.layers[Id::Sheet as usize].s;
+        s.clear(r, 0);
+        s.draw(&old, old.bounds(), 0, at, 1.0);
+        self.drew(Id::Sheet, r);
+        // What changed at the top meanwhile, as the time, was left out.
+        self.draw_head(0);
+        self.drew(Id::Sheet, Rect::new(0, 0, self.w, self.d.head));
+    }
+
     /// The list has round corners while it moves. When it fills the screen it has none, and shows the
     /// status bar itself, which is below it then.
     fn corners(&mut self, square: bool) {
@@ -2076,7 +2096,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let radius = round::by(22.0 * self.k);
         let card = Rect::new(m, m, w, h);
-        s.shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
+        s.soft_shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
         let face = if t.dark { t.container_high } else { t.plate };
         steel::plate(&mut s, card, [radius; 4], face, t, self.k);
         let mut rows = vec![];
@@ -2164,7 +2184,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let panel = Rect::new(m, m, w, h);
         let radius = round::by(32.0 * self.k);
-        s.shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
+        s.soft_shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
         let t = &self.theme;
         let face = if t.dark { t.container_high } else { t.plate };
         steel::plate(&mut s, panel, [radius; 4], face, t, self.k);
@@ -3216,6 +3236,7 @@ impl Launcher {
             }
         }
         if self.sheet.x == self.h as f32 {
+            self.unstamp();
             self.corners(true);
         }
         if std::mem::take(&mut self.want_keys) {
@@ -3717,9 +3738,12 @@ impl Launcher {
                 let at = self.roll.x.round().clamp(0.0, self.roll.max) as i32;
                 if at > 0 && !self.stamped {
                     // Closing from the middle of the list: its top goes along with it.
+                    let r = Rect::new(0, at, w, self.d.head);
+                    let mut old = Surface::new(r.w, r.h);
+                    old.draw(&self.layers[Id::Sheet as usize].s, r, 0, 0, 1.0);
                     self.draw_head(at);
-                    self.stamped = true;
-                    self.drew(Id::Sheet, Rect::new(0, at, w, self.d.head));
+                    (self.stamped, self.unstamped) = (true, Some((at, old)));
+                    self.drew(Id::Sheet, r);
                 }
                 out.push(Put {
                     id: Id::Sheet,

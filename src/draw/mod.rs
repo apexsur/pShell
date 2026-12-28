@@ -10,4 +10,5 @@ pub mod icons;
 pub mod marks;
 pub mod round;
 pub mod signs;
+pub mod soft;
 pub use pshell_kit::draw::{motion, steel, surface, text, theme};

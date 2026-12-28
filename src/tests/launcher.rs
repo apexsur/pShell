@@ -2932,6 +2932,32 @@ fn the_keyboard_has_a_page_of_emoji() {
     assert_eq!(a.l.query, "😀a");
 }
 
+/// Pulled down from the middle of the list and let go of at once, it goes back up. Its top came along on the way, and
+/// may not stay among the apps.
+#[test]
+fn a_list_that_was_nearly_closed_is_whole_again() {
+    for blur in [false, true] {
+        let mut a = launcher(412, 892, 90, &[("blur", blur.into())]);
+        a.swipe((206.0, 500.0), (206.0, 90.0));
+        a.wait(1.0);
+        a.l.roll.x = 300.0;
+        a.wait(0.5);
+        let sheet = |a: &Hand| a.l.layers[Id::Sheet as usize].s.clone();
+        let (was, seen) = (sheet(&a), picture(&mut a));
+        a.l.sheet.jump(800.0);
+        a.l.sheet.go(892.0, 0.0);
+        picture(&mut a);
+        assert!(a.l.stamped && sheet(&a) != was);
+        a.wait(1.0);
+        assert_eq!((a.l.sheet.x, a.l.roll.x), (892.0, 300.0));
+        assert!(
+            sheet(&a) == was,
+            "blur {blur}: the top is still in the list"
+        );
+        assert!(picture(&mut a) == seen);
+    }
+}
+
 #[test]
 fn the_keyboard_frost_follows_what_is_behind_it() {
     let mut a = launcher(412, 892, 0, &[("blur", true.into())]);
@@ -4258,7 +4284,7 @@ fn the_wallpaper_under_the_lock_stays() {
 #[test]
 #[ignore]
 fn glass_speed() {
-    for (w, h, k) in [(640, 1136, 2.0), (1080, 2400, 2.6)] {
+    for (w, h, k) in [(640, 1136, 2.0), (828, 1726, 2.0), (1080, 2400, 2.6)] {
         for blur in [false, true] {
             let mut c = Config::load(Path::new("/nonexistent"));
             c.all.insert("blur".into(), blur.into());
@@ -4287,6 +4313,9 @@ fn glass_speed() {
                 l.lock.fade.as_mut().unwrap().t.jump(i as f32 / 20.0);
                 l.show_fade();
             });
+            l.lock.fade = None;
+            let again = timed(1, &mut |_| l.fade_begin());
+            println!("the pad again: {again:.1} ms");
             let (whole, look) = (l.wall.bounds(), steel::look(Pane::Page, &l.theme, k));
             let frost = timed(10, &mut |_| {
                 l.wall.frosted(whole, &look);
@@ -4296,6 +4325,27 @@ fn glass_speed() {
                 "{w}x{h} blur {blur}: lift {lift:.2} ms, wake {wake:.2}, pad {fade:.2}, first {first:.1}"
             );
         }
+    }
+}
+
+/// Going to the PIN pad and back is what a finger waits for: what both lie on is kept, and stays the same.
+#[test]
+fn the_ground_of_the_lock_screen_is_drawn_once() {
+    for blur in [false, true] {
+        let mut a = launcher(412, 892, 0, &[("blur", blur.into())]);
+        a.l.lock_now();
+        let new = |a: &mut Hand, asking: bool| {
+            a.l.lock.wall = None;
+            a.l.lock_back(asking, 0.7, true)
+        };
+        let (plain, calm) = (new(&mut a, false), new(&mut a, true));
+        assert!(plain != calm);
+        for asking in [false, true, true, false] {
+            let s = a.l.lock_back(asking, 0.7, true);
+            assert!(s == if asking { calm.clone() } else { plain.clone() });
+        }
+        // Another place of the first blade is another picture.
+        assert!(a.l.lock_back(true, 0.5, true) != calm);
     }
 }
 
