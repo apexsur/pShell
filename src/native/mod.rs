@@ -131,6 +131,8 @@ mod notes;
 mod phone;
 pub mod pictures;
 mod prefs;
+#[cfg(test)]
+pub(crate) use prefs::Able;
 mod recorder;
 mod setup;
 pub mod storage;

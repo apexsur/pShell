@@ -70,7 +70,7 @@ pub(super) struct Host {
 /// All of them: those that were opened stay as they were.
 pub(super) struct Hosts {
     pub(super) all: Vec<Host>,
-    send: Sender<(&'static str, Done)>,
+    pub(super) send: Sender<(&'static str, Done)>,
     done: Receiver<(&'static str, Done)>,
 }
 impl Default for Hosts {

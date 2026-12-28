@@ -85,7 +85,8 @@ Make the folder where the login screen keeps its settings, then open greetd's ow
     [terminal]
     vt = 7
 
-    # Straight into the shell at boot. It opens on its lock screen, so your PIN still protects it.
+    # Straight into the shell at boot. It opens on its lock screen, so your
+    # password or PIN still protects it, once you have set one up there.
     [initial_session]
     command = "pshell-session"
     user = "YOUR_NAME"
@@ -103,8 +104,9 @@ Save with Ctrl+O, Enter, then Ctrl+X. Switch the old login screen off and greetd
 | Mobian, Debian with Phosh | `sudo systemctl disable phosh; sudo systemctl enable greetd; sudo reboot` |
 | Others with systemd | `sudo systemctl disable display-manager; sudo systemctl enable greetd; sudo reboot` |
 
-The phone starts in pShell. A short setup asks about Wi-Fi, colours, gestures and a PIN;
-every step can be skipped.
+The phone starts in pShell. A short setup asks about Wi-Fi, colours, gestures and how to unlock;
+every step can be skipped. To unlock with your phone's password, the account needs one (`passwd` sets it) and the
+system needs `unix_chkpwd`, which comes with PAM. Without them you can use a PIN.
 
 **Just trying it?** Skip this step: log out, and pick **pShell** on your login screen
 instead.

@@ -1771,6 +1771,445 @@ fn a_late_answer_does_not_unlock() {
     }
 }
 
+thread_local! {
+    /// How long the device of a test has been on.
+    static UPTIME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+fn later(s: f64) {
+    UPTIME.set(UPTIME.get().map(|t| t + s));
+}
+/// One with a PIN that asks for it so many seconds after the screen went off.
+fn delayed(name: &str, delay: i64) -> (Hand, std::path::PathBuf) {
+    let (mut a, d) = pinned(name, 412, 869);
+    UPTIME.set(Some(5000.0));
+    a.l.lock.uptime = || UPTIME.get();
+    a.l.cfg.all.insert("lockDelay".into(), delay.into());
+    a.wait(0.2);
+    (a, d)
+}
+impl Hand {
+    fn power(&mut self) {
+        self.l.power_button(true, self.t);
+        self.wait(0.1);
+        self.l.power_button(false, self.t);
+        self.wait(1.0);
+    }
+    /// Swipes up on the lock screen. Whether that was enough; otherwise the pad must be there.
+    fn swipe_opens(&mut self) -> bool {
+        assert!(!self.l.is_dark() && self.l.locked() && !self.l.lock.asking);
+        self.pull((206.0, 780.0), (206.0, 260.0));
+        self.wait(1.0);
+        assert_eq!(self.l.lock.on, self.l.lock.asking);
+        !self.l.lock.on
+    }
+}
+
+#[test]
+fn it_asks_again_after_the_delay() {
+    for (n, delay) in [60, 300, 900, 1800, 3600].into_iter().enumerate() {
+        let (mut a, d) = delayed(&format!("delay{n}"), delay);
+        for by_itself in [false, true] {
+            for (after, opens) in [(delay as f64 - 1.0, true), (delay as f64, false)] {
+                if by_itself {
+                    a.l.cfg.all.insert("screenTimeout".into(), 5.into());
+                    a.wait(6.0);
+                    a.l.cfg.all.insert("screenTimeout".into(), 0.into());
+                } else {
+                    a.power();
+                }
+                assert!(a.l.is_dark() && a.l.locked());
+                later(after);
+                a.power();
+                assert_eq!(a.swipe_opens(), opens, "{delay} {by_itself} {after}");
+                if !opens {
+                    a.l.lock_now();
+                    a.pin("1234");
+                }
+                assert!(!a.l.lock.on);
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// Every time is what it does at first, and what it does with a setting that makes no sense.
+#[test]
+fn it_asks_at_once_without_a_delay() {
+    let (mut a, d) = pinned("nodelay", 412, 869);
+    assert_eq!(a.l.cfg.num("lockDelay"), 0.0);
+    a.power();
+    a.power();
+    assert!(!a.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+    for (n, delay) in [0, -60].into_iter().enumerate() {
+        let (mut a, d) = delayed(&format!("nodelay{n}"), delay);
+        a.power();
+        a.power();
+        assert!(!a.swipe_opens(), "{delay}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    let (mut a, d) = delayed("longdelay", i64::MAX);
+    a.power();
+    later(3600.0);
+    a.power();
+    assert!(!a.swipe_opens(), "never longer than an hour");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn the_delay_counts_sleep_and_not_the_date() {
+    let (mut a, d) = delayed("delaysleep", 300);
+    for (slept, opens) in [(290.0, true), (300.0, false)] {
+        a.power();
+        a.l.sleeps(true, false);
+        later(slept);
+        a.l.sleeps(false, true);
+        a.wait(0.5);
+        assert_eq!(a.swipe_opens(), opens, "{slept}");
+        a.l.lock_now();
+        a.pin("1234");
+    }
+    // Sleeping again and again gives no more time, nor does looking at it.
+    a.power();
+    for _ in 0..3 {
+        later(100.0);
+        a.l.sleeps(true, false);
+        a.l.sleeps(false, true);
+        a.wait(0.2);
+        a.power();
+    }
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // Another date is only another date.
+    a.power();
+    a.l.set_time("03:00", "Friday", "1 January");
+    later(299.0);
+    a.power();
+    assert!(a.swipe_opens());
+    a.power();
+    a.l.set_time("14:35", "Monday", "14 December");
+    later(300.0);
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // No clock, or one that went back: it asks.
+    for t in [None, Some(10.0)] {
+        UPTIME.set(Some(5000.0));
+        a.power();
+        UPTIME.set(t);
+        a.power();
+        assert!(!a.swipe_opens(), "{t:?}");
+        a.l.lock_now();
+        a.pin("1234");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn locking_by_hand_asks_within_the_delay() {
+    let (mut a, d) = delayed("delayhand", 3600);
+    let ways: [(&str, fn(&mut Hand)); 5] = [
+        ("logo and L", |a| {
+            a.l.set_desktop(true);
+            a.wait(0.5);
+            a.l.hard_key(125, 1);
+            a.l.hard_key(38, 1);
+            a.l.hard_key(38, 0);
+            a.l.hard_key(125, 0);
+            a.l.set_desktop(false);
+        }),
+        ("menu", |a| {
+            a.l.open_menu();
+            let (r, _) = a.l.lock.choices[0];
+            let (x, y) = r.middle();
+            a.press(x, y);
+        }),
+        ("by name", |a| a.l.lock_now()),
+        ("dark already", |a| {
+            a.power();
+            a.l.lock_now();
+            a.power();
+        }),
+        ("with the screen off after it", |a| {
+            a.l.lock_now();
+            a.power();
+            a.l.sleeps(true, false);
+            a.l.sleeps(false, true);
+            a.wait(0.5);
+        }),
+    ];
+    for (name, lock) in ways {
+        lock(&mut a);
+        a.wait(0.5);
+        assert!(!a.swipe_opens(), "{name}");
+        a.l.lock_now();
+        a.pin("1234");
+        assert!(!a.l.lock.on, "{name}");
+    }
+    // The tile.
+    a.pull((206.0, 3.0), (206.0, 800.0));
+    a.wait(1.0);
+    a.pull((206.0, 200.0), (206.0, 800.0));
+    a.wait(1.0);
+    let tile = a.l.shade.hits.iter().find(|h| h.1 == shade::Item::Lock);
+    let (x, y) = tile.expect("the tile is there").0.middle();
+    a.press(x, y);
+    a.wait(0.5);
+    assert!(!a.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_restart_asks_within_the_delay() {
+    let (mut a, d) = delayed("delaystart", 3600);
+    a.power();
+    let l = Launcher::new(
+        412,
+        869,
+        1.0,
+        Config::load(&d.join("settings.json")),
+        vec![],
+    );
+    let mut b = Hand {
+        l: l.unwrap(),
+        t: 1.0,
+    };
+    b.l.lock.uptime = a.l.lock.uptime;
+    b.l.cfg.all.insert("lockDelay".into(), 3600.into());
+    b.l.lock_at_start();
+    b.wait(0.5);
+    b.power();
+    b.power();
+    assert!(!b.swipe_opens());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn wrong_tries_ask_within_the_delay() {
+    use crate::services::finger::Verdict;
+    let (mut a, d) = delayed("delaywrong", 3600);
+    // A wrong finger, while a swipe would have been enough.
+    a.power();
+    a.power();
+    a.l.finger_said(Verdict::No);
+    assert!(!a.swipe_opens());
+    // A wrong PIN, then the right finger: that PIN is not forgotten.
+    a.l.lock_now();
+    a.pin("9999");
+    a.l.lock_now();
+    a.wait(0.5);
+    a.l.finger_said(Verdict::Match);
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    a.power();
+    a.power();
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    a.power();
+    a.power();
+    assert!(a.swipe_opens(), "the right one settles it");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn what_opens_it_within_the_delay() {
+    let (mut a, d) = delayed("delayopen", 60);
+    // A password typed out of habit stays out of what is below.
+    a.power();
+    a.power();
+    for c in "12".chars() {
+        a.l.lock_hard(Key::Char(c));
+    }
+    assert!(a.l.locked() && a.l.lock.typed.is_empty() && !a.l.lock.asking);
+    a.l.lock_hard(Key::Enter);
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    a.power();
+    a.power();
+    a.l.lock_home();
+    a.wait(1.0);
+    assert!(!a.l.lock.on);
+    // The time is over while a finger lifts it: it falls back, and then it asks.
+    a.power();
+    a.power();
+    a.l.finger(Touch::Down, 0, 206.0, 780.0, a.t);
+    a.wait(0.05);
+    a.l.finger(Touch::Move, 0, 206.0, 300.0, a.t);
+    assert!(a.l.lock.up.x > 400.0);
+    later(60.0);
+    a.l.finger(Touch::Up, 0, 206.0, 300.0, a.t);
+    a.wait(1.0);
+    assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+    assert!(!a.swipe_opens());
+    a.l.lock_now();
+    a.pin("1234");
+    // Touches work at once, also while it is still on its way up.
+    a.power();
+    a.power();
+    a.swipe_in();
+    let places: Vec<_> = (0..=10).map(|i| (206.0, 400.0 + 30.0 * i as f32)).collect();
+    a.along(&places, "within the delay");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// What notifications say stays hidden as long as it is locked, whatever opens it.
+#[test]
+fn hidden_notifications_stay_hidden_within_the_delay() {
+    let (mut a, d) = delayed("delaynotes", 3600);
+    a.l.cfg.all.insert("lockNotes".into(), false.into());
+    a.l.cfg.all.insert("headsUp".into(), false.into());
+    let mut looks = vec![];
+    for body in ["The first secret", "Something else entirely"] {
+        a.l.note(Note {
+            id: 7,
+            app: "Mail".into(),
+            from: String::new(),
+            title: "Anna".into(),
+            body: body.into(),
+            opens: true,
+            urgent: false,
+        });
+        a.power();
+        a.power();
+        a.wait(1.0);
+        assert_eq!(a.l.shade.notes.len(), 1);
+        looks.push(a.l.layers[Id::Lock as usize].s.px.clone());
+        assert!(a.swipe_opens());
+    }
+    assert!(looks[0] == looks[1], "it shows what they say");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+impl Hand {
+    /// Waits for what is done on threads.
+    fn until(&mut self, what: &str, f: impl Fn(&Hand) -> bool) {
+        for _ in 0..500 {
+            if f(self) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.wait(0.02);
+        }
+        panic!("{what}");
+    }
+    fn rows(&self) -> Vec<String> {
+        let rows = self.prefs().view.body.iter();
+        rows.filter_map(|i| match i {
+            crate::native::Item::Row(r) => Some(r.title.clone()),
+            _ => None,
+        })
+        .collect()
+    }
+    fn method(&self) -> crate::users::lock::Method {
+        crate::users::lock::Vault::load(self.l.cfg.dir()).method()
+    }
+}
+const OWN: &str = "Use your phone's password";
+
+/// Somebody with a PIN keeps it, until they choose the password and type both.
+#[test]
+fn from_a_pin_to_the_password() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("topassword", 412, 869);
+    let kept = std::fs::read(d.join("lock.json")).unwrap();
+    a.l.show("prefs", "Security");
+    a.until("the offer", |a| a.rows().iter().any(|r| r == OWN));
+    a.wait(1.0);
+    assert_eq!(std::fs::read(d.join("lock.json")).unwrap(), kept);
+    for (now, password, to) in [
+        ("", "secret", Method::Pin),
+        ("9999", "secret", Method::Pin),
+        ("1234", "wrong", Method::Pin),
+        ("1234", "secret", Method::Password),
+    ] {
+        a.choose((13, 2));
+        assert!(a.l.host_asks());
+        a.write(now);
+        a.l.typed(Key::Enter);
+        a.wait(0.1);
+        a.write(password);
+        a.l.typed(Key::Enter);
+        a.until("an answer", |a| {
+            let v = &a.prefs().view;
+            v.said == "Done"
+                || v.dialog.as_ref().is_some_and(|d| {
+                    d.body.iter().any(|i| {
+                        matches!(i, crate::native::Item::Text { text, .. } if text.starts_with("That is"))
+                    })
+                })
+        });
+        assert_eq!(a.method(), to, "{now} {password}");
+        if a.l.host_asks() {
+            a.choose((12, 0));
+        }
+    }
+    a.wait(0.5);
+    assert!(!a.rows().iter().any(|r| r == OWN));
+    // Its delay is a choice there too.
+    let list = a.chips("Ask for the password");
+    assert!(list.len() == 6 && list[0].1);
+    a.choose(list[2].2);
+    assert_eq!(a.l.cfg.num("lockDelay"), 300.0);
+    assert!(a.l.actions().contains(&Action::Save(vec!["lockDelay"])));
+    // And the lock screen wants that one.
+    a.l.lock_now();
+    a.wait(0.5);
+    for c in "secret".chars() {
+        a.l.lock_hard(Key::Char(c));
+    }
+    assert_eq!(a.l.pad_says(), "Your phone's password");
+    a.l.lock_hard(Key::Enter);
+    a.until("it opens", |a| !a.l.lock.on);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Where the account can't be checked nobody can choose it, and a PIN still works.
+#[test]
+fn settings_without_a_password_to_check() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("unable", 412, 869);
+    a.l.show("prefs", "Security");
+    a.until("the offer", |a| a.rows().iter().any(|r| r == OWN));
+    a.wait(1.0);
+    let no = crate::native::Able(Err("Your account has no password".into()));
+    a.l.hosts.send.send(("@prefs", Box::new(no))).unwrap();
+    a.until("no offer", |a| !a.rows().iter().any(|r| r == OWN));
+    a.choose((13, 2));
+    assert!(!a.l.host_asks() && a.method() == Method::Pin);
+    assert_eq!(
+        a.prefs().view.said,
+        "Your account has no password. You can use a PIN."
+    );
+    a.choose((13, 1));
+    assert!(a.l.host_asks(), "another PIN can be set");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn setup_offers_the_password_first() {
+    use crate::users::lock::Method;
+    let (mut a, d) = pinned("setuppass", 412, 869);
+    std::fs::remove_file(d.join("lock.json")).unwrap();
+    a.l.show("setup", "");
+    a.wait(1.0);
+    for _ in 0..4 {
+        a.choose((100, 0));
+        a.wait(0.5);
+    }
+    assert_eq!(a.rows()[..3], ["Your phone's password", "PIN", "Swipe"]);
+    a.choose((13, 2));
+    a.write("secret");
+    a.l.typed(Key::Enter);
+    a.until("it is set", |a| a.method() == Method::Password);
+    a.l.lock_at_start();
+    assert!(a.l.locked());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 #[test]
 fn half_a_swipe_does_not_unlock() {
     for (w, h) in [(412, 869), (1280, 800)] {

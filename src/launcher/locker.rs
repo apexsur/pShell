@@ -36,6 +36,22 @@ pub(super) enum MenuChoice {
     Screenshot,
 }
 
+/// Seconds since the device started, also those it slept. No change of the date moves it.
+fn uptime() -> Option<f64> {
+    // On a Mac, where only the tests run, the plain one counts sleep too.
+    #[cfg(target_os = "linux")]
+    let id = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let id = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the kernel fills in the one struct given.
+    let good = unsafe { libc::clock_gettime(id, &mut t) } == 0;
+    good.then(|| t.tv_sec as f64 + t.tv_nsec as f64 / 1e9)
+}
+
 /// Seconds from turning the screen off by the button to sleeping.
 const NAP: f64 = 6.0;
 
@@ -56,6 +72,11 @@ pub(super) struct Locker {
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
     /// It was locked again since that was asked: the answer lets nobody in.
     late: bool,
+    /// When the screen went off without anybody locking it. For a while after that a swipe is enough, if the
+    /// settings say so. Nothing: it asks.
+    off: Option<f64>,
+    /// What tells that time.
+    pub(super) uptime: fn() -> Option<f64>,
     pub(super) hits: Vec<(Rect, Press)>,
     /// How far it is pushed up.
     pub(super) up: Spring,
@@ -125,6 +146,8 @@ impl Locker {
             hint: String::new(),
             busy: None,
             late: false,
+            off: None,
+            uptime,
             hits: vec![],
             up: Spring::new(0.0, 16.0, 0.5),
             from: None,
@@ -159,6 +182,23 @@ impl Locker {
             bare: Surface::default(),
             calm: Surface::default(),
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_uptime_counts_sleep() {
+    let t = uptime().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!((0.02..5.0).contains(&(uptime().unwrap() - t)));
+    // The kernel's own number, which has sleep in it. A container may say something else there.
+    #[cfg(target_os = "linux")]
+    if !std::path::Path::new("/run/.containerenv").exists()
+        && !std::path::Path::new("/.dockerenv").exists()
+    {
+        let s = std::fs::read_to_string("/proc/uptime").unwrap();
+        let s: f64 = s.split(' ').next().unwrap().parse().unwrap();
+        assert!((s - uptime().unwrap()).abs() < 5.0);
     }
 }
 
@@ -218,7 +258,39 @@ impl Launcher {
             self.lock_now();
         }
     }
+    /// Somebody wants it locked: it asks at once.
     pub fn lock_now(&mut self) {
+        self.lock.off = None;
+        self.lock_up();
+    }
+    /// The screen goes off, or the device sleeps. What was locked already gets no more time by that.
+    fn lock_off(&mut self) {
+        let open = !self.lock.on || self.lock.leaves;
+        self.lock_up();
+        if open {
+            self.lock.off = (self.lock.uptime)().filter(|_| !self.lock.vault.tried());
+        }
+    }
+    /// Whether it takes more than a swipe now. Once it does, that stays until it is unlocked.
+    fn lock_asks(&mut self) -> bool {
+        if let Some(off) = self.lock.off {
+            // At most the longest one there is to choose, whatever the file says.
+            let delay = (self.cfg.num("lockDelay") as f64).min(3600.0);
+            let gone = (self.lock.uptime)().map(|t| t - off);
+            if !gone.is_some_and(|g| g >= 0.0 && g < delay) {
+                self.lock_strict();
+            }
+        }
+        self.lock.vault.secure() && self.lock.off.is_none()
+    }
+    /// From now on it asks, also a finger that is lifting it already.
+    fn lock_strict(&mut self) {
+        if self.lock.off.take().is_some() && self.lock.vault.secure() && self.lock.up.x > 0.0 {
+            self.lock.from = None;
+            self.lock.up.go(0.0, 0.0);
+        }
+    }
+    fn lock_up(&mut self) {
         self.lock.vault = Vault::load(self.cfg.dir());
         if self.greeting() {
             return;
@@ -272,6 +344,7 @@ impl Launcher {
         }
         // A finger that is still on it has nothing to hold any more.
         self.lock.leaves = true;
+        self.lock.off = None;
         (self.lock.from, self.lock.lit) = (None, None);
         self.owners.retain(|o| o.1 != Owner::Lock);
         if self.lock.asking && self.glassy() && !self.greeting() {
@@ -620,7 +693,7 @@ impl Launcher {
     /// The home button: in, or to what lets one in.
     pub(super) fn lock_home(&mut self) {
         if self.greeting() || self.lock.up.to > 0.0 {
-        } else if !self.lock.vault.secure() {
+        } else if !self.lock_asks() {
             self.still();
             self.unlock();
         } else if !self.lock.asking {
@@ -628,14 +701,10 @@ impl Launcher {
         }
     }
 
-    fn draw_pad(&mut self, s: &mut Surface) {
-        let k = self.k;
-        let px = |v: f32| (v * k).round() as i32;
-        let a = self.lock_pad();
-        let t = &self.theme;
-        let solid = |c: u32| 0xff00_0000 | c;
+    /// What it wants, above the pad.
+    pub(super) fn pad_says(&self) -> String {
         let wait = self.lock.vault.wait();
-        let say = if self.lock.busy.is_some() {
+        if self.lock.busy.is_some() {
             "Checking…".into()
         } else if wait > 90 {
             format!("Try again in {} minutes", (wait + 59) / 60)
@@ -646,10 +715,18 @@ impl Launcher {
         } else if let Some(p) = self.lock.people.get(self.lock.who) {
             format!("Password of {}", p.full)
         } else if self.lock.account {
-            "Your password".into()
+            "Your phone's password".into()
         } else {
             "Your PIN".into()
-        };
+        }
+    }
+    fn draw_pad(&mut self, s: &mut Surface) {
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        let a = self.lock_pad();
+        let t = &self.theme;
+        let solid = |c: u32| 0xff00_0000 | c;
+        let say = self.pad_says();
         let mid = a.x + a.w / 2;
         let l = self.text.line(&say, 15.0 * k, Weight::Medium, a.w as f32);
         let mut y = a.y + px(22.0);
@@ -831,10 +908,11 @@ impl Launcher {
             }
             Touch::Move => {
                 self.speed.add(self.clock, x, y);
+                let asks = self.lock_asks();
                 let Some((_, y0)) = self.lock.from else {
                     return;
                 };
-                if !self.lock.vault.secure() && !self.greeting() {
+                if !asks && !self.greeting() {
                     self.lock.up.jump((y0 - y).clamp(0.0, self.h as f32));
                 } else if self.glassy()
                     && !self.lock.asking
@@ -857,12 +935,13 @@ impl Launcher {
                 }
             }
             Touch::Up | Touch::Cancel => {
+                let asks = self.lock_asks();
                 let from = self.lock.from.take();
                 let press = self.lock.lit.take();
                 if press.is_some() {
                     self.draw_lock();
                 }
-                if !self.lock.vault.secure() && !self.greeting() {
+                if !asks && !self.greeting() {
                     let up = -self.speed.get(self.clock).1;
                     if self.lock.up.x > self.h as f32 / 4.0
                         || up > 600.0 * k && self.lock.up.x > 0.0
@@ -1019,8 +1098,12 @@ impl Launcher {
             return;
         }
         if !self.lock.asking && !self.greeting() {
-            if !self.lock.vault.secure() {
-                return self.unlock();
+            if !self.lock_asks() {
+                // Somebody may type a password out of habit: none of it may reach what is below.
+                if !self.lock.vault.secure() || k == Key::Enter {
+                    self.unlock();
+                }
+                return;
             }
             self.lock_ask(0.0);
         }
@@ -1064,6 +1147,7 @@ impl Launcher {
                 return self.unlock();
             }
             Verdict::No => {
+                self.lock_strict();
                 // Starts again in a moment; a few wrong ones and it takes the PIN.
                 (self.lock.scan, self.lock.misses) = (false, self.lock.misses + 1);
                 self.lock.again = self.clock + if self.lock.misses < 5 { 0.8 } else { f64::MAX };
@@ -1119,7 +1203,7 @@ impl Launcher {
         self.actions.push(Action::Screen(on));
         if !on {
             self.lock.menu = false;
-            self.lock_now();
+            self.lock_off();
         } else if self.locked() && self.glassy() && !self.lock.asking && self.lock_rests() {
             // The light comes on, and the time grows into its place.
             if let Some(rows) = self.lock.tall {
@@ -1154,7 +1238,7 @@ impl Launcher {
     /// The whole device is about to sleep, or woke up, perhaps by a button.
     pub fn sleeps(&mut self, going: bool, button: bool) {
         if going {
-            self.lock_now();
+            self.lock_off();
             return;
         }
         (self.lock.since, self.lock.back) = (self.clock, self.clock);
@@ -1242,6 +1326,7 @@ impl Launcher {
                 self.draw_lock();
             }
         }
+        self.lock_asks(); // the time may be over by now
         if self.lock.from.is_none() {
             self.lock.up.step(dt);
         }

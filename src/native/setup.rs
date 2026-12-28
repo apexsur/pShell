@@ -44,7 +44,7 @@ const STEPS: [(&str, &str, &str, &str); 7] = [
         "Security",
         "lock",
         "Protect your device",
-        "A PIN or password keeps others out when the screen is off.",
+        "Your phone's password keeps others out when the screen is off.",
     ),
     ("", "check", "You're all set", "A few things worth knowing:"),
 ];

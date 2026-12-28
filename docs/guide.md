@@ -171,6 +171,14 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Home:** the dock as a plate, or edge to edge as on phones with a home button.
 - **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
   **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.
+- **Lock screen > Unlock with:** your phone's password (the one of your account), a PIN only for this screen, or a
+  swipe. The password is typed once before it counts, so you can't choose one that doesn't open the screen. Somebody
+  with a PIN keeps it until they choose *Use your phone's password*, which asks for the PIN first. Without
+  `unix_chkpwd` (a part of PAM), or with an account that has no password, only a PIN or a swipe can be chosen.
+- **Lock screen > Ask for the password:** every time the screen locks, or only 1, 5, 15, 30 minutes or an hour after
+  the screen went off. Until then a swipe, the home button or Enter opens it. Time asleep counts, and changing the date
+  makes no difference. It always asks after a restart, after you chose **Lock** yourself (also with Logo+L or two
+  taps), and after a wrong try. What notifications say stays hidden all that time if you turned it off.
 - **Sound:** a volume for each app (needs `pactl`).
 - **Display > Display size:** how large everything is drawn, also in open apps. It follows at once. Only steps that leave
   room for Settings are offered, so a small screen may have fewer. **Text size** changes only the letters.

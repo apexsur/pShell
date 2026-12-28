@@ -61,6 +61,15 @@ const SLEEP: &[(&str, &str)] = &[
     ("300", "5 minutes"),
     ("900", "15 minutes"),
 ];
+/// Seconds after the screen went off.
+const DELAYS: [(i64, &str); 6] = [
+    (0, "Every time"),
+    (60, "After 1 minute"),
+    (300, "After 5 minutes"),
+    (900, "After 15 minutes"),
+    (1800, "After 30 minutes"),
+    (3600, "After an hour"),
+];
 const SEEDS: [(&str, u32); 10] = [
     ("Blue", 0x4285f4),
     ("Teal", 0x00897b),
@@ -640,7 +649,7 @@ const NET: u16 = 9;
 const FORGET: u16 = 10;
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
-const METHOD: u16 = 13;
+const METHOD: u16 = 13; // from 20 on, when it asks
 const USER: u16 = 14;
 const LANG: u16 = 15;
 const DROID: u16 = 16;
@@ -688,6 +697,8 @@ struct Blues(Option<Vec<Gadget>>);
 struct Blued(Result<(), String>);
 struct From(String, Result<Source, String>);
 struct Joined(Result<(), String>);
+/// Whether the account's password can unlock.
+pub(crate) struct Able(pub(crate) Result<(), String>);
 struct Did(Result<(), String>);
 struct Langs(Vec<(String, String)>);
 struct Droid(&'static str, String);
@@ -723,6 +734,8 @@ pub struct Prefs {
     app: String,
     term: crate::apps::terminal::State,
     fingers: crate::services::finger::Fingers,
+    /// Whether the account's password can unlock, once that is known.
+    able: Option<Result<(), String>>,
     /// The name on the account card beside the page.
     me: String,
     /// Shown by the setup, which has its own frame around the page.
@@ -824,7 +837,11 @@ impl Prefs {
             "About" => cx.work(|| Facts(about::all(), about::overview())),
             "Colour" => cx.work(|| Papers(crate::launcher::wallpapers())),
             "Terminal" => cx.work(|| Term(crate::apps::terminal::state())),
-            "Security" => self.fingers.look(cx),
+            "Security" => {
+                self.fingers.look(cx);
+                let dir = cx.cfg.dir().to_owned();
+                cx.work(move || Able(Vault::load(&dir).able()));
+            }
             _ => {}
         }
     }
@@ -1282,27 +1299,64 @@ impl Prefs {
 
     fn security(&self, body: &mut Vec<Item>, cx: &Cx) {
         let m = self.secure(cx);
+        let cannot = self.able.as_ref().and_then(|a| a.as_ref().err());
+        if m == Method::Pin && self.able == Some(Ok(())) {
+            body.push(Item::row(
+                "keyboard",
+                "Use your phone's password",
+                "Asks for your PIN first",
+                (METHOD, Method::Password as i64),
+            ));
+        }
         body.push(Item::Head("Unlock with".into()));
-        for (n, (g, t, s)) in [
-            ("smartphone", "Swipe", "No protection"),
-            ("calculate", "PIN", "4 to 16 digits"),
-            ("keyboard", "Password", "The one of your account"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (to, g, t, s) in [
+            (
+                Method::Password,
+                "keyboard",
+                "Your phone's password",
+                if cannot.is_some() {
+                    "Can't be used here"
+                } else {
+                    "The one of your account"
+                },
+            ),
+            (Method::Pin, "calculate", "PIN", "4 to 16 digits"),
+            (Method::Swipe, "smartphone", "Swipe", "No protection"),
+        ] {
             body.push(Item::Row(Row {
                 glyph: g,
                 title: t.into(),
                 sub: s.into(),
-                end: End::Check(m as usize == n),
-                on: m as usize == n,
-                msg: Some((METHOD, n as i64)),
+                end: End::Check(m == to),
+                on: m == to,
+                msg: Some((METHOD, to as i64)),
                 ..Default::default()
             }));
         }
+        if let Some(e) = cannot {
+            body.push(Item::text(format!("{e}.")));
+        }
         if m == Method::Swipe {
             return;
+        }
+        let delay = cx.cfg.num("lockDelay") as i64;
+        body.push(Item::Chips {
+            title: if m == Method::Pin {
+                "Ask for the PIN"
+            } else {
+                "Ask for the password"
+            }
+            .into(),
+            list: DELAYS
+                .iter()
+                .enumerate()
+                .map(|(n, (s, name))| (name.to_string(), *s == delay, (METHOD, 20 + n as i64)))
+                .collect(),
+        });
+        if delay != 0 {
+            body.push(Item::text(
+                "Until then a swipe is enough after the screen went off. Lock, a restart and a wrong try always ask.",
+            ));
         }
         self.fingers.view(body, FINGER);
         body.push(Item::Head("While locked".into()));
@@ -1368,7 +1422,7 @@ impl Prefs {
                         if now == Method::Pin {
                             "Your PIN now"
                         } else {
-                            "Your password now"
+                            "Your phone's password"
                         },
                         f(0),
                         true,
@@ -1380,10 +1434,14 @@ impl Prefs {
                         pin(field(1, "New PIN, 4 to 16 digits", f(1), true)),
                         pin(field(2, "The same again", f(2), true)),
                     ]),
-                    Method::Password => b.push(field(1, "Password of your account", f(1), true)),
+                    Method::Password => b.extend([
+                        Item::text("Type it once, to be sure that it opens this screen."),
+                        field(1, "Your phone's password", f(1), true),
+                    ]),
                 }
                 (
-                    ["Remove the lock?", "Set a PIN", "Use your password"][*to as usize].to_owned(),
+                    ["Remove the lock?", "Set a PIN", "Use your phone's password"][*to as usize]
+                        .to_owned(),
                     b,
                     if *to == Method::Swipe {
                         "Remove"
@@ -2188,10 +2246,20 @@ impl App for Prefs {
                 let on = !cx.cfg.on(k);
                 self.set(k, on, cx);
             }
+            METHOD if n >= 20 => {
+                if let Some((s, _)) = DELAYS.get(at - 20) {
+                    self.set("lockDelay", *s, cx);
+                }
+            }
             METHOD => {
                 let to = [Method::Swipe, Method::Pin, Method::Password][at.min(2)];
                 let now = self.secure(cx);
-                if to != now || to == Method::Pin {
+                if to == Method::Password
+                    && to != now
+                    && let Some(Err(e)) = &self.able
+                {
+                    self.note = format!("{e}. You can use a PIN.");
+                } else if to != now || to == Method::Pin {
                     self.ask(
                         Ask::Lock(to),
                         Some(if now == Method::Swipe { 1 } else { 0 }),
@@ -2469,6 +2537,8 @@ impl App for Prefs {
             }
             cx.change(Change::Refresh);
             cx.work(|| Nets(wifi::look(false)));
+        } else if let Some(Able(a)) = r.downcast_ref() {
+            self.able = Some(a.clone());
         } else if let Some(Did(r)) = r.downcast_ref() {
             self.busy = false;
             match r {

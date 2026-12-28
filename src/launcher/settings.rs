@@ -106,7 +106,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Bluetooth" => "pair connect devices speaker mouse",
         "Keys" => "height borders typing show hide off never physical",
         "Gestures" => "swipe pill edges navigation three buttons home button back",
-        "Security" => "security unlock fingerprint",
+        "Security" => "security unlock fingerprint password pin",
         "About" => "reset serial kernel version storage memory",
         _ => "",
     };
