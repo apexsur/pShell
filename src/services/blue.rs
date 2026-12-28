@@ -479,7 +479,7 @@ mod tests {
     /// Changes nothing: searches a while and says how many there are.
     #[test]
     #[ignore = "needs a Bluetooth radio that is on"]
-    fn with_a_radio_devices_are_found() {
+    fn on_a_radio_devices_are_found() {
         let first = look(true).expect("no radio");
         std::thread::sleep(std::time::Duration::from_secs(8));
         let all = look(true).unwrap();

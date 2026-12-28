@@ -1226,8 +1226,9 @@ impl Hand {
             self.press((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
         }
         while self.l.lock.busy.is_some() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            self.wait(0.02);
+            // No faster than the check itself, or on a busy computer the screen goes off first.
+            std::thread::sleep(std::time::Duration::from_millis(17));
+            self.wait(1.01 / 60.0);
         }
         self.wait(1.0);
     }

@@ -114,7 +114,7 @@ it, and that is how the camera goes off.
 
 The camera (`src/services/camera.rs`) speaks Video4Linux with the driver itself. It takes devices that give finished
 pictures: MJPEG, YUYV, UYVY, NV12 or RGB. Many phones give only the raw data of the sensor, which needs libcamera
-and isn't supported. To try it without one: `modprobe vivid`, then the ignored test `with_a_camera`.
+and isn't supported. To try it without one: `modprobe vivid`, then the ignored test `on_a_camera`.
 
 ## Limits
 

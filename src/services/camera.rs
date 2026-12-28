@@ -701,10 +701,10 @@ mod device {
         }
     }
 
-    /// `modprobe vivid`, then `cargo test with_a_camera -- --ignored`. `CAMERA=1` takes the second one.
+    /// `modprobe vivid`, then `cargo test on_a_camera -- --ignored`. `CAMERA=1` takes the second one.
     #[test]
     #[ignore = "needs a camera"]
-    fn with_a_camera_photos_are_taken() {
+    fn on_a_camera_photos_are_taken() {
         let cams = super::all();
         eprintln!("{cams:?}");
         let which = std::env::var("CAMERA").map_or(0, |n| n.parse().unwrap());

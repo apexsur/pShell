@@ -331,10 +331,10 @@ mod tests {
         );
     }
 
-    /// Pull the cable and put it back meanwhile: `SECONDS=60 cargo test with_a_battery -- --ignored --nocapture`.
+    /// Pull the cable and put it back meanwhile: `SECONDS=60 cargo test on_a_battery -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs a battery"]
-    fn with_a_battery_the_sign_follows_the_cable() {
+    fn on_a_battery_the_sign_follows_the_cable() {
         let long: u32 = std::env::var("SECONDS").map_or(3, |s| s.parse().unwrap());
         let (mut p, mut sign) = (Power::default(), None);
         for t in 0..long {

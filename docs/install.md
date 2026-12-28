@@ -168,8 +168,7 @@ pShell is early. Before you put it on the only phone you have:
   don't know fractional scaling are drawn larger and made smaller, which is a little softer.
 - **English only**, and real keyboards use the American layout. The touch keyboard has QWERTY, QWERTZ
   and AZERTY.
-- **Drawing on the graphics chip is new**, and has only been tried in virtual machines, with and without the host's
-  graphics chip. If the screen stays black or
+- **Drawing on the graphics chip is new**, and has only been tried on an iPhone 5 and in virtual machines. If the screen stays black or
   looks wrong, add `PSHELL_GPU=0` to `/etc/environment`. Blur and text are still drawn by the
   processor, and so are other apps' windows behind the front one in desktop mode, or when they don't use the chip. The 32-bit ARM package never uses the chip.
 - **No 32-bit ARM packages** for Alpine, postmarketOS, Arch or Fedora, only for Debian. Build it
