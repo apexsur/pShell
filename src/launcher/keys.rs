@@ -448,6 +448,7 @@ impl Launcher {
             }
         } else {
             let scene = self.scene_below(None);
+            self.snap_for(&scene);
             self.compose_scene(&mut all, &scene);
         }
         let part = Rect::new(0, self.h - h, w, h);

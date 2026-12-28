@@ -161,6 +161,9 @@ impl Launcher {
         let (w, h) = (self.px(76.0), self.nav() - self.px(8.0));
         let r = Rect::new(self.nav_x(i) - w / 2, top + self.px(4.0), w, h);
         let light = color(self.theme.text, 0.13);
+        if id == Id::Behind {
+            self.snap_here();
+        }
         let s = &mut self.layers[id as usize].s;
         if r.clip(&s.bounds()) != r {
             return;
@@ -175,6 +178,9 @@ impl Launcher {
         let Some((id, r, old)) = self.nav.lit.take() else {
             return;
         };
+        if id == Id::Behind {
+            self.snap_here();
+        }
         let s = &mut self.layers[id as usize].s;
         if r.clip(&s.bounds()) == r {
             s.clear(r, 0);

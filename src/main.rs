@@ -3,6 +3,8 @@
 #![recursion_limit = "256"]
 // What only the real screen and system services use.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// In a window of another compositor the real screen and the real input devices stay unused.
+#![cfg_attr(feature = "nested", allow(dead_code))]
 mod apps;
 mod config;
 mod display;

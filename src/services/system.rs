@@ -264,8 +264,11 @@ impl Device {
             drop(tell.lock().map(|t| t.send(Report::Phone(h))))
         });
         let mine = out.clone();
+        // In a window, the buttons and notifications belong to the desktop around it.
         std::thread::spawn(move || {
-            if let Err(e) = logind(mine) {
+            if !cfg!(feature = "nested")
+                && let Err(e) = logind(mine)
+            {
                 eprintln!("no sleep or power button handling: {e}");
             }
         });
@@ -274,9 +277,12 @@ impl Device {
             .map_err(|e| eprintln!("no media controls: {e}"))
             .ok();
         let sounds = crate::services::sounds::start();
-        let bus = listen(out.clone())
+        let bus = (!cfg!(feature = "nested")).then(|| listen(out.clone()));
+        let bus = bus
+            .transpose()
             .map_err(|e| eprintln!("notifications from apps are off: {e}"))
-            .ok();
+            .ok()
+            .flatten();
         Ok(Device {
             changes,
             reports,

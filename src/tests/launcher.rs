@@ -2958,6 +2958,45 @@ fn a_list_that_was_nearly_closed_is_whole_again() {
     }
 }
 
+/// With a chip that blurs, the processor has nothing of that layer until it needs it. Then it has to be the same.
+#[test]
+fn what_the_chip_blurred_is_there_for_the_processor_too() {
+    for drawn in [false, true] {
+        let run = |chip: bool| {
+            let set = [("nav", "buttons".into()), ("blur", true.into())];
+            let mut a = launcher(412, 892, 0, &set);
+            a.l.chip = chip;
+            a.swipe((206.0, 500.0), (206.0, 90.0));
+            a.wait(1.0);
+            a.l.scene();
+            assert_eq!(a.l.snap.is_some(), chip);
+            if let Some(s) = &mut a.l.snap {
+                s.drawn = drawn.then(Instant::now);
+                assert!(a.l.layers[Id::Behind as usize].damage.is_empty());
+            }
+            a
+        };
+        // A picture of the screen, the glass of the keyboard, and the light on a button.
+        let (mut a, mut b) = (run(false), run(true));
+        assert!(picture(&mut a) == picture(&mut b));
+        assert!(b.l.snap.is_none());
+        // What the chip has already isn't sent to it.
+        assert_eq!(b.l.layers[Id::Behind as usize].damage.is_empty(), drawn);
+
+        let (mut a, mut b) = (run(false), run(true));
+        a.l.show_keys(Typing::Search);
+        b.l.show_keys(Typing::Search);
+        assert!(a.l.keys_back.is_some() && a.l.keys_back == b.l.keys_back);
+
+        let (mut a, mut b) = (run(false), run(true));
+        for l in [&mut a.l, &mut b.l] {
+            l.finger(Touch::Down, 0, 206.0, 880.0, 9.0);
+        }
+        assert!(b.l.snap.is_none());
+        assert!(picture(&mut a) == picture(&mut b));
+    }
+}
+
 #[test]
 fn the_keyboard_frost_follows_what_is_behind_it() {
     let mut a = launcher(412, 892, 0, &[("blur", true.into())]);
@@ -4325,6 +4364,94 @@ fn glass_speed() {
                 "{w}x{h} blur {blur}: lift {lift:.2} ms, wake {wake:.2}, pad {fade:.2}, first {first:.1}"
             );
         }
+    }
+}
+
+/// The slowest moments of what a finger does. Not a test either: `gesture_speed`, like `glass_speed`.
+#[test]
+#[ignore]
+fn gesture_speed() {
+    let (w, h, k) = (828.0f32, 1726.0f32, 2.0);
+    let mut c = Config::load(Path::new("/nonexistent"));
+    c.all.insert("nav".into(), "buttons".into());
+    let mut l = Launcher::new(w as i32, h as i32, k, c, crate::apps::all(false)).unwrap();
+    l.chip = true;
+    l.system.brightness = Some(0.5);
+    l.system.volume = Some(0.5);
+    let mut t = 1.0;
+    // Fingers, each with the time until the next, and what the slowest of them and the slowest frame took, in ms.
+    let mut run = |l: &mut Launcher, name: &str, what: &[(Touch, f32, f32, f64)]| {
+        let (mut hand, mut frame, mut slow) = (0.0f64, 0.0f64, 0);
+        for &(what, x, y, rest) in what {
+            let from = Instant::now();
+            l.finger(what, 0, x, y, t);
+            hand = hand.max(from.elapsed().as_secs_f64() * 1e3);
+            for _ in 0..(rest * 60.0).round().max(1.0) as i32 {
+                t += 1.0 / 60.0;
+                let from = Instant::now();
+                l.tick(t, 1.0 / 60.0);
+                l.scene();
+                let ms = from.elapsed().as_secs_f64() * 1e3;
+                (frame, slow) = (frame.max(ms), slow + (ms > 8.0) as i32);
+            }
+        }
+        println!("{name}: finger {hand:.1} ms, frame {frame:.1} ms, {slow} frames over 8 ms");
+    };
+    let drag = |a: (f32, f32), b: (f32, f32)| {
+        let mut v = vec![(Touch::Down, a.0, a.1, 0.0)];
+        for i in 1..=12 {
+            let k = i as f32 / 12.0;
+            v.push((
+                Touch::Move,
+                a.0 + (b.0 - a.0) * k,
+                a.1 + (b.1 - a.1) * k,
+                0.0,
+            ));
+        }
+        v.push((Touch::Up, b.0, b.1, 1.0));
+        v
+    };
+    let tap = |x: f32, y: f32| [(Touch::Down, x, y, 0.05), (Touch::Up, x, y, 1.0)];
+    run(&mut l, "shade, first", &drag((400.0, 4.0), (400.0, 900.0)));
+    assert_eq!(l.shade.open.x, 1.0);
+    let hits = l.shade.hits.clone();
+    for (r, item) in &hits {
+        let (x, y) = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+        if let shade::Item::Light | shade::Item::Sound = item {
+            run(&mut l, "shade, slider", &drag((x, y), (x, y - 90.0)));
+        }
+    }
+    run(
+        &mut l,
+        "shade, closed",
+        &drag((400.0, 1500.0), (400.0, 300.0)),
+    );
+    run(&mut l, "shade, again", &drag((400.0, 4.0), (400.0, 900.0)));
+    run(
+        &mut l,
+        "shade, closed",
+        &drag((400.0, 1500.0), (400.0, 300.0)),
+    );
+    let from = Instant::now();
+    l.open_settings();
+    println!("settings: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+    run(&mut l, "settings open", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
+    run(
+        &mut l,
+        "settings scrolled",
+        &drag((400.0, 1300.0), (400.0, 800.0)),
+    );
+    for page in ["Display", "Home", "Users", "About"] {
+        let from = Instant::now();
+        l.show("prefs", page);
+        println!("page {page}: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+        run(&mut l, "  comes", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
+        run(&mut l, "  scrolled", &drag((400.0, 1300.0), (400.0, 800.0)));
+        run(&mut l, "  tapped", &tap(600.0, 700.0));
+        let from = Instant::now();
+        l.go(nav::Go::Back);
+        println!("  back: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+        run(&mut l, "  gone", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
     }
 }
 

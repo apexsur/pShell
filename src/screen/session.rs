@@ -9,10 +9,15 @@ use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, T
 use crate::screen::backlight;
 use crate::screen::demo::{Demo, Meter};
 use crate::screen::gpu::Live;
+#[cfg(not(feature = "nested"))]
 use crate::screen::kms::Screen;
+#[cfg(feature = "nested")]
+use crate::screen::nest::{Inputs, Screen};
 use crate::screen::plugs::Plugs;
 use crate::screen::screenshot;
-use crate::screen::touch::{Event, Inputs};
+use crate::screen::touch::Event;
+#[cfg(not(feature = "nested"))]
+use crate::screen::touch::Inputs;
 use crate::screen::turn::{self, Spin};
 use crate::screen::wl::{Look, News, Server};
 use crate::services::{
@@ -159,8 +164,10 @@ impl<'a> Session<'a> {
         let mut plugs = Plugs::new();
         let mut screen = Screen::wait(plugs.as_mut(), &cfg.all["modes"])?;
         // The one before may have ended while the screen slept. The output itself is on since the line above.
-        backlight::set(backlight::ALL.as_ref(), true);
-        let scale = o.display_scale(screen.w, screen.h, screen.mm);
+        if !cfg!(feature = "nested") {
+            backlight::set(backlight::ALL.as_ref(), true);
+        }
+        let scale = scale_of(o, &screen);
         let size = display::size(cfg.num("displaySize"), scale, screen.w, screen.h);
         let mut l = Launcher::new(screen.w, screen.h, scale * size, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
@@ -174,6 +181,10 @@ impl<'a> Session<'a> {
             l.set_desktop(true);
         }
         l.set_can_warm(screen.warms());
+        #[cfg(feature = "nested")]
+        {
+            l.chip = screen.blurs();
+        }
         if o.greeter {
             l.greet(crate::users::people::everyone());
         } else if !o.dry {
@@ -182,7 +193,12 @@ impl<'a> Session<'a> {
         l.lock_at_start();
         let now = Arc::new(AtomicU8::new(u8::MAX));
         let held = now.clone();
-        let follow = turn::watch(move |n| held.store(n, Relaxed));
+        // The compositor around a window turns it already.
+        let follow = if cfg!(feature = "nested") {
+            None
+        } else {
+            turn::watch(move |n| held.store(n, Relaxed))
+        };
         if follow.is_some() {
             l.set_rotates();
             // As it was left, until the sensor says more.
@@ -200,6 +216,11 @@ impl<'a> Session<'a> {
         if !o.greeter && !o.open_settings && !desktop && !l.cfg.on("setupDone") && !o.skip_setup {
             l.show("setup", "");
         }
+        // For trying out an app without a hand: opens it at the start, by its id.
+        #[cfg(feature = "nested")]
+        if let Ok(id) = std::env::var("PSHELL_OPEN") {
+            l.show(&id, "");
+        }
         let mut apps = if o.greeter {
             None
         } else {
@@ -213,7 +234,8 @@ impl<'a> Session<'a> {
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
         }
-        let portal = (!o.greeter && !o.dry)
+        // A window is a guest: other programs keep to the desktop around it.
+        let portal = (!o.greeter && !o.dry && !cfg!(feature = "nested"))
             .then(|| Portal::start(looks(&l), apps.as_ref().map(|a| a.name.clone())));
         // SIGUSR1 keeps the developer preview path in the session runtime folder.
         // SAFETY: the handler only sets a flag.
@@ -291,6 +313,10 @@ impl<'a> Session<'a> {
         }
         let shown = |d: &Demo| d.next >= d.steps.len() && !self.moving;
         if self.o.seconds.is_some_and(|s| t - 1.0 > s) || self.demo.as_ref().is_some_and(shown) {
+            return Ok(Next::End);
+        }
+        #[cfg(feature = "nested")]
+        if self.screen.closed() {
             return Ok(Next::End);
         }
         self.trial_ends(t);
@@ -414,6 +440,9 @@ impl<'a> Session<'a> {
         if self.waiting || self.spin.is_some() {
             return;
         }
+        #[cfg(feature = "nested")]
+        let news = self.screen.resized();
+        #[cfg(not(feature = "nested"))]
         let news = self.plugs.as_mut().is_some_and(|p| p.news());
         if !(std::mem::take(&mut self.again) || news) {
             return;
@@ -501,7 +530,7 @@ impl<'a> Session<'a> {
     /// The scale this screen has by itself, and the step of the display size that was chosen for it.
     fn size(&self) -> (f32, f32) {
         let s = &self.screen;
-        let k = self.o.display_scale(s.w, s.h, s.mm);
+        let k = scale_of(self.o, s);
         let saved = self.l.cfg.num("displaySize");
         (k, display::size(saved, k, s.w, s.h))
     }
@@ -622,6 +651,10 @@ impl<'a> Session<'a> {
     // --- fingers, mice and keys --------------------------------------------
 
     fn hands(&mut self, t: f64) {
+        #[cfg(feature = "nested")]
+        if !self.moving {
+            self.screen.fetch_behind(&mut self.l);
+        }
         for e in std::mem::take(&mut self.events) {
             // It may be the start of something that moves the app or keeps a small picture of it.
             use Event::{Go, Home, Power, Touch as Finger};
@@ -639,6 +672,15 @@ impl<'a> Session<'a> {
         // Without windows the mouse is a finger, and a ring shows where.
         let taps = self.l.mouse_taps();
         let l = &mut self.l;
+        // A window has no power button, so a touch wakes it.
+        #[cfg(feature = "nested")]
+        if l.is_dark() {
+            if let Event::Touch(Touch::Down, ..) | Event::Key(_, 1) = e {
+                l.power_button(true, t);
+                l.power_button(false, t);
+            }
+            return true;
+        }
         // Only a mouse wakes a dark screen by itself. For fingers there is a setting, and keys see to it themselves.
         let mouse = matches!(
             e,
@@ -1213,6 +1255,10 @@ impl<'a> Session<'a> {
 
     /// How long there is nothing to do, in milliseconds, unless something happens.
     fn rest(&self) -> f64 {
+        #[cfg(feature = "nested")]
+        if self.screen.pending() {
+            return 0.0;
+        }
         if self.waiting {
             return 100.0;
         }
@@ -1250,7 +1296,11 @@ impl<'a> Session<'a> {
         let rest = self.rest();
         // SAFETY: the list outlives the call and its length is right.
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, rest as i32) };
-        if fds[0].revents & libc::POLLIN != 0 {
+        #[cfg(feature = "nested")]
+        let news = self.screen.pending() || fds[0].revents != 0;
+        #[cfg(not(feature = "nested"))]
+        let news = fds[0].revents & libc::POLLIN != 0;
+        if news {
             for frame in self.screen.flips()? {
                 self.waiting = false;
                 if let Some(a) = &mut self.apps {
@@ -1260,6 +1310,8 @@ impl<'a> Session<'a> {
                 self.meter.flipped(self.moving, frame);
             }
         }
+        #[cfg(feature = "nested")]
+        self.screen.take_events(&mut self.events);
         if fds[1].revents != 0 {
             use std::io::Read;
             let mut b = [0; 64];
@@ -1281,6 +1333,15 @@ impl<'a> Session<'a> {
         self.l.desk_keyboard(self.inputs.keyboard());
         Ok(())
     }
+}
+
+/// Pixels per dp.
+fn scale_of(o: &Options, screen: &Screen) -> f32 {
+    #[cfg(feature = "nested")]
+    if o.scale <= 0.0 {
+        return screen.scale();
+    }
+    o.display_scale(screen.w, screen.h, screen.mm)
 }
 
 /// Where apps are: between the bars of a desktop, or all of the screen that the shell doesn't need.
@@ -1315,5 +1376,8 @@ fn theme_others(l: &Launcher) {
     if let Err(e) = crate::apps::terminal::configure(&l.cfg, l.theme()) {
         eprintln!("terminal settings: {e}");
     }
-    crate::apps::theming::follow(&l.cfg);
+    // A window is a guest: the desktop around it keeps its colours.
+    if !cfg!(feature = "nested") {
+        crate::apps::theming::follow(&l.cfg);
+    }
 }

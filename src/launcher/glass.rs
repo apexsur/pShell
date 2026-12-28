@@ -282,6 +282,7 @@ impl Launcher {
                 ..*p
             })
             .collect();
+        self.snap_for(&moved);
         self.compose_scene(&mut back, &moved);
         let lift = smooth(up as f32 / (EDGE * k * 1.3));
         let run = up as f32 / h as f32;

@@ -137,6 +137,11 @@ struct Import {
     device: u64,
 }
 
+#[cfg(feature = "nested")]
+mod blur;
+#[cfg(feature = "nested")]
+mod window;
+
 /// "It is arranged as the driver knows by itself."
 pub const UNSAID: u64 = 0x00ff_ffff_ffff_ffff;
 /// The formats that apps can use: ARGB, XRGB, ABGR and XBGR, with eight bits each. And whether something can be seen
@@ -230,6 +235,8 @@ struct Tile {
 struct Texture {
     size: (i32, i32),
     tiles: Vec<Tile>,
+    /// The chip draws into it, which not every one can with blue first. It counts as RGBA, and is read swapped.
+    drawn: bool,
 }
 
 /// A drawn frame, for the display.
@@ -242,7 +249,8 @@ pub struct Frame {
 }
 
 pub struct Gpu {
-    gbm: Gbm,
+    /// None in a window of another compositor.
+    gbm: Option<Gbm>,
     egl: Egl,
     gl: Gl,
     device: Ptr,
@@ -256,6 +264,9 @@ pub struct Gpu {
     /// A part of a row can be sent alone.
     rows: bool,
     opacity: c_int,
+    /// It draws into a texture, where the first row is the lowest one.
+    #[cfg(feature = "nested")]
+    under: bool,
     layers: [Texture; LAYERS],
     /// The two pictures of a turn.
     spin: Vec<Texture>,
@@ -268,8 +279,12 @@ pub struct Gpu {
     /// To draw for the processor to read: the target, its texture, and how large that is.
     aside: (c_uint, c_uint, (i32, i32)),
     pub live: Option<Live>,
+    #[cfg(feature = "nested")]
+    around: Option<window::Around>,
+    #[cfg(feature = "nested")]
+    blur: Option<blur::Blur>,
     // The last to go: the driver uses it.
-    _card: OwnedFd,
+    _card: Option<OwnedFd>,
 }
 
 /// Whether to use the chip: `PSHELL_GPU=0` never does, `1` also when it is the processor that pretends to be one,
@@ -329,6 +344,15 @@ fn on_panel(t: &Turn, x: f32, y: f32) -> (f32, f32) {
 
 impl Gpu {
     pub fn new(card: OwnedFd, w: i32, h: i32) -> Result<Gpu, String> {
+        let mut g = Gpu::unstarted(w, h)?;
+        g.gbm = Some(Gbm::load()?);
+        g._card = Some(card);
+        // What was made until something fails goes away with it.
+        g.start()?;
+        Ok(g)
+    }
+
+    fn unstarted(w: i32, h: i32) -> Result<Gpu, String> {
         // Mesa takes tens of megabytes, only to say that there is nothing for it to do.
         let cards = std::fs::read_dir("/dev/dri")
             .into_iter()
@@ -337,10 +361,10 @@ impl Gpu {
         if !(cards.map(|e| e.file_name())).any(|n| n.to_string_lossy().starts_with("renderD")) {
             return Err("there is none".into());
         }
-        let (gbm, egl, gl) = (Gbm::load()?, Egl::load()?, Gl::load()?);
+        let (egl, gl) = (Egl::load()?, Gl::load()?);
         let null = std::ptr::null_mut;
-        let mut g = Gpu {
-            gbm,
+        Ok(Gpu {
+            gbm: None,
             egl,
             gl,
             device: null(),
@@ -353,6 +377,8 @@ impl Gpu {
             most: 0,
             rows: false,
             opacity: 0,
+            #[cfg(feature = "nested")]
+            under: false,
             layers: Default::default(),
             spin: vec![],
             shown: vec![],
@@ -362,11 +388,12 @@ impl Gpu {
             swapped: 0,
             aside: (0, 0, (0, 0)),
             live: None,
-            _card: card,
-        };
-        // What was made until something fails goes away with it.
-        g.start()?;
-        Ok(g)
+            #[cfg(feature = "nested")]
+            around: None,
+            #[cfg(feature = "nested")]
+            blur: None,
+            _card: None,
+        })
     }
 
     fn failed(&self, what: &str) -> String {
@@ -375,21 +402,48 @@ impl Gpu {
     }
 
     fn start(&mut self) -> Result<(), String> {
-        let card = self._card.as_raw_fd();
+        let (Some(card), Some(gbm)) = (&self._card, &self.gbm) else {
+            return Err("no card".into());
+        };
         let (w, h) = self.size;
         // SAFETY: the calls below get handles that the ones before them made, each checked first, and lists that end
         // as EGL wants.
         unsafe {
-            self.device = (self.gbm.device)(card);
+            self.device = (gbm.device)(card.as_raw_fd());
             if self.device.is_null() {
                 return Err("no driver for this card".into());
             }
             self.surface =
-                (self.gbm.surface)(self.device, w as u32, h as u32, XR24, SCANOUT_AND_RENDERING);
+                (gbm.surface)(self.device, w as u32, h as u32, XR24, SCANOUT_AND_RENDERING);
             if self.surface.is_null() {
                 return Err("no buffers for the display".into());
             }
-            self.display = (self.egl.display)(0x31d7, self.device, std::ptr::null());
+        }
+        let shows = |g: &Gpu, c: Ptr| g.config(c, 0x302e) as u32 == XR24;
+        self.begin((0x31d7, self.device), self.surface, &[2], shows)
+            .map(drop)
+    }
+
+    fn config(&self, c: Ptr, what: c_int) -> c_int {
+        let mut v = 0;
+        // SAFETY: the display is started, `c` is of its formats, and one number is written.
+        unsafe { (self.egl.attribute)(self.display, c, what, &mut v) };
+        v
+    }
+
+    /// Starts EGL and OpenGL ES, on what the platform calls a display and a window. `fits` says which format is the
+    /// right one. Gives the first of these versions that the chip has.
+    fn begin(
+        &mut self,
+        (platform, native): (c_uint, Ptr),
+        onto: Ptr,
+        versions: &[c_int],
+        fits: impl Fn(&Gpu, Ptr) -> bool,
+    ) -> Result<c_int, String> {
+        let mut have = 0;
+        // SAFETY: as above.
+        unsafe {
+            self.display = (self.egl.display)(platform, native, std::ptr::null());
             if self.display.is_null() {
                 return Err(self.failed("no display"));
             }
@@ -408,18 +462,22 @@ impl Gpu {
             if (self.egl.configs)(self.display, ask.as_ptr(), all.as_mut_ptr(), 128, &mut n) == 0 {
                 return Err(self.failed("no formats"));
             }
-            let config = all[..n.clamp(0, 128) as usize].iter().copied().find(|c| {
-                let mut v = 0;
-                (self.egl.attribute)(self.display, *c, 0x302e, &mut v) != 0 && v as u32 == XR24
-            });
+            let mut all = all[..n.clamp(0, 128) as usize].iter().copied();
+            let config = all.find(|c| fits(self, *c));
             let config = config.ok_or("it can't draw what the display shows")?;
-            let two = [0x3098, 2, 0x3038];
-            self.context =
-                (self.egl.context)(self.display, config, std::ptr::null_mut(), two.as_ptr());
+            for &version in versions {
+                let ask = [0x3098, version, 0x3038];
+                self.context =
+                    (self.egl.context)(self.display, config, std::ptr::null_mut(), ask.as_ptr());
+                if !self.context.is_null() {
+                    have = version;
+                    break;
+                }
+            }
             if self.context.is_null() {
                 return Err(self.failed("no context"));
             }
-            self.window = (self.egl.window)(self.display, config, self.surface, std::ptr::null());
+            self.window = (self.egl.window)(self.display, config, onto, std::ptr::null());
             if self.window.is_null() {
                 return Err(self.failed("no window"));
             }
@@ -444,7 +502,7 @@ impl Gpu {
         }
         self.prepare()?;
         self.import = self.imports(&can);
-        Ok(())
+        Ok(have)
     }
 
     fn text(&self, what: c_uint) -> String {
@@ -510,7 +568,7 @@ impl Gpu {
             return false;
         }
         Self::forget(gl, t);
-        t.size = (s.w, s.h);
+        (t.size, t.drawn) = ((s.w, s.h), false);
         for (y, h) in pieces(s.h, most) {
             for (x, w) in pieces(s.w, most) {
                 let mut texture = 0;
@@ -545,6 +603,7 @@ impl Gpu {
     /// Sends the part `r` of a picture.
     fn send(gl: &Gl, rows: bool, t: &Texture, s: &Surface, r: Rect) {
         let r = r.clip(&s.bounds());
+        let format = if t.drawn { RGBA } else { BGRA };
         for tile in &t.tiles {
             let mut p = r.clip(&tile.on);
             if p.empty() {
@@ -560,7 +619,7 @@ impl Gpu {
                 // SAFETY: the context is current and the texture bound. `px` starts with the first pixel, and has all
                 // rows, each as far from the last as was said.
                 unsafe {
-                    (gl.part)(TEXTURE, 0, x, y, p.w, p.h, BGRA, BYTE, px.as_ptr().cast());
+                    (gl.part)(TEXTURE, 0, x, y, p.w, p.h, format, BYTE, px.as_ptr().cast());
                 }
             };
             let from = |x: i32, y: i32| (y * s.w + x) as usize;
@@ -611,6 +670,10 @@ impl Gpu {
         for ((o, (x, y)), (i, j)) in v.as_chunks_mut::<4>().0.iter_mut().zip(corners).zip(at) {
             *o = [x / w * 2.0 - 1.0, 1.0 - y / h * 2.0, uv[i], uv[j]];
         }
+        #[cfg(feature = "nested")]
+        if self.under {
+            v.iter_mut().skip(1).step_by(4).for_each(|y| *y = -*y);
+        }
         let filter = if smooth { LINEAR } else { NEAREST };
         let gl = &self.gl;
         // SAFETY: the context is current. The corners are read before the call that draws returns.
@@ -656,6 +719,8 @@ impl Gpu {
         for mut t in std::mem::take(&mut self.spin) {
             Self::forget(&self.gl, &mut t);
         }
+        #[cfg(feature = "nested")]
+        self.snap(l);
         for p in scene {
             self.upload(l, p.id as usize);
         }
@@ -776,7 +841,8 @@ impl Gpu {
         if let Some(m) = node.and_then(|n| std::fs::metadata(n).ok()) {
             return Some(m.rdev());
         }
-        let own = std::fs::metadata(format!("/proc/self/fd/{}", self._card.as_raw_fd()));
+        let card = self._card.as_ref()?.as_raw_fd();
+        let own = std::fs::metadata(format!("/proc/self/fd/{card}"));
         own.ok().map(|m| m.rdev())
     }
 
@@ -1028,39 +1094,44 @@ impl Gpu {
         if e != 0 {
             return Err(format!("OpenGL error {e:#x}"));
         }
+        let gbm = self.gbm.as_ref().ok_or("it draws in a window")?;
         // SAFETY: the window belongs to this display, and the surface to this window. A buffer is only locked after a
         // swap, as GBM wants.
         unsafe {
             if (self.egl.swap)(self.display, self.window) == 0 {
                 return Err(self.failed("can't show"));
             }
-            let b = (self.gbm.lock)(self.surface);
+            let b = (gbm.lock)(self.surface);
             if b.is_null() {
                 return Err("no buffer for the display".into());
             }
             self.shown.push(b as usize);
             Ok(Frame {
                 key: b as usize,
-                handle: (self.gbm.handle)(b).number,
-                pitch: (self.gbm.stride)(b),
+                handle: (gbm.handle)(b).number,
+                pitch: (gbm.stride)(b),
             })
         }
     }
 
+    fn release(&self, frame: usize) {
+        if let Some(gbm) = &self.gbm {
+            // SAFETY: locked before, and given back once.
+            unsafe { (gbm.release)(self.surface, frame as Ptr) };
+        }
+    }
     /// Gives back all frames but the newest, which the display shows by now.
     pub fn settle(&mut self) {
         self.wake();
         while self.shown.len() > 1 {
             let b = self.shown.remove(0);
-            // SAFETY: locked before, and given back once.
-            unsafe { (self.gbm.release)(self.surface, b as Ptr) };
+            self.release(b);
         }
     }
     /// The display didn't take the newest frame.
     pub fn refused(&mut self) {
         if let Some(b) = self.shown.pop() {
-            // SAFETY: locked before, and given back once.
-            unsafe { (self.gbm.release)(self.surface, b as Ptr) };
+            self.release(b);
         }
     }
 }
@@ -1080,7 +1151,7 @@ impl Drop for Gpu {
                 (self.egl.current)(self.display, none, none, none);
                 if !self.window.is_null() {
                     for b in std::mem::take(&mut self.shown) {
-                        (self.gbm.release)(self.surface, b as Ptr);
+                        self.release(b);
                     }
                     (self.egl.window_gone)(self.display, self.window);
                 }
@@ -1089,11 +1160,13 @@ impl Drop for Gpu {
                 }
                 (self.egl.terminate)(self.display);
             }
-            if !self.surface.is_null() {
-                (self.gbm.surface_gone)(self.surface);
-            }
-            if !self.device.is_null() {
-                (self.gbm.device_gone)(self.device);
+            if let Some(gbm) = &self.gbm {
+                if !self.surface.is_null() {
+                    (gbm.surface_gone)(self.surface);
+                }
+                if !self.device.is_null() {
+                    (gbm.device_gone)(self.device);
+                }
             }
         }
     }

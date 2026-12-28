@@ -6,6 +6,10 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/apexsur/pShell"
 description = "An Android-style Material 3 shell for Linux phones and tablets"
 
+[features]
+# The shell in a window of another Wayland compositor, instead of on the screen itself.
+nested = ["dep:wayland-client", "wayland-protocols/client", "wayland-backend/client_system", "wayland-backend/dlopen"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -23,6 +27,7 @@ bytemuck = "1"
 drm = "0.15"
 wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
 wayland-backend = "0.3"
+wayland-client = { version = "0.31", optional = true }
 wayland-scanner = "0.31"
 wayland-server = "0.31"
 zbus = "5"
