@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The real screen. Each layer of the launcher becomes a plane of the display controller where that is
-//! possible; where it isn't, the processor puts them together.
+//! possible. Where it isn't, the graphics chip puts them together, and without one the processor does.
 
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, LAYERS, Launcher, Put};
+use crate::screen::gpu::{self, Frame, Gpu, Part, Shared};
 use crate::screen::turn::{self, Spin, Turn};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
     AtomicCommitFlags as Flags, Device as _, Event as Flip, Mode, PlaneType, atomic::AtomicModeReq,
     connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane, property,
 };
-use drm::{ClientCapability, Device as _};
+use drm::{ClientCapability, Device as _, control};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -39,10 +40,37 @@ struct Picture {
     solid: framebuffer::Handle,
 }
 
+/// The graphics chip, and what the display knows of the buffers it draws into.
+struct Chip {
+    gpu: Shared,
+    known: Vec<(Frame, framebuffer::Handle)>,
+}
+
+/// A buffer of the graphics chip, as the display wants to hear of it.
+struct Drawn(Frame, (u32, u32), control::RawResourceHandle);
+impl Buffer for Drawn {
+    fn size(&self) -> (u32, u32) {
+        self.1
+    }
+    fn format(&self) -> DrmFourcc {
+        DrmFourcc::Xrgb8888
+    }
+    fn pitch(&self) -> u32 {
+        self.0.pitch
+    }
+    fn handle(&self) -> drm::buffer::Handle {
+        self.2.into()
+    }
+}
+
 /// How large the picture of a pointer is: every display that has a plane for one can show this.
 const MARK: i32 = 64;
 
 pub struct Screen {
+    /// None without a chip, or once it failed.
+    chip: Option<Chip>,
+    /// The chip, once it was looked for: apps may use it where the display has layers of its own, too.
+    any: Option<Option<Shared>>,
     card: Card,
     pub w: i32,
     pub h: i32,
@@ -167,6 +195,7 @@ impl Screen {
 
     /// Gives the memory back that the display used.
     fn free(mut self) {
+        self.no_chip();
         let mark = self.mark.take().into_iter().flat_map(|m| m.0);
         for b in mark {
             let _ = self.card.destroy_dumb_buffer(b);
@@ -205,8 +234,15 @@ impl Screen {
     /// Copies the layers that aren't shown as well, while there is time.
     pub fn prepare(&mut self, l: &mut Launcher) -> Result<(), String> {
         for i in 0..LAYERS {
-            if self.layered && l.layers[i].s.w > 1 {
-                self.upload(l, i)?;
+            if self.layered {
+                if l.layers[i].s.w > 1 {
+                    self.upload(l, i)?;
+                } else if let Some(p) = self.pictures[i].take() {
+                    // The layer is gone, and nothing has shown it since the last frame.
+                    self.discard(p)?;
+                }
+            } else if let Some(c) = &mut self.chip {
+                c.gpu.borrow_mut().upload(l, i);
             }
         }
         Ok(())
@@ -263,8 +299,12 @@ impl Screen {
             return Err("the screen has no planes".into());
         }
         let (w, h) = (mode.size().0 as i32, mode.size().1 as i32);
-        let layered = planes.len() >= 3 && std::env::var_os("PSHELL_NO_PLANES").is_none();
+        let layered = planes.len() >= 3
+            && std::env::var_os("PSHELL_NO_PLANES").is_none()
+            && gpu::wanted() != Some(true);
         let mut s = Screen {
+            chip: None,
+            any: None,
             w,
             h,
             mm: con.size().filter(|(w, h)| *w > 0 && *h > 0),
@@ -319,16 +359,116 @@ impl Screen {
         s.card
             .atomic_commit(Flags::ALLOW_MODESET, r)
             .map_err(|e| format!("can't take over the screen: {e}"))?;
-        eprintln!(
-            "{driver} {w}x{h}, {} planes, {}",
-            s.planes.len(),
-            if s.layered {
-                "layers in hardware"
-            } else {
-                "layers put together by the processor"
-            }
-        );
+        if !s.layered {
+            s.find_chip();
+        }
+        let how = match &s.chip {
+            _ if s.layered => "layers in hardware".into(),
+            Some(c) => format!("layers put together by {}", c.gpu.borrow().name),
+            None => "layers put together by the processor".into(),
+        };
+        eprintln!("{driver} {w}x{h}, {} planes, {how}", s.planes.len());
         Ok(s)
+    }
+
+    /// Looks for a graphics chip to put the layers together.
+    fn find_chip(&mut self) {
+        if gpu::wanted() == Some(false) || self.chip.is_some() {
+            return;
+        }
+        if let Some(gpu) = self.for_apps() {
+            self.chip = Some(Chip { gpu, known: vec![] });
+        }
+    }
+    /// The graphics chip, for buffers of apps.
+    pub fn for_apps(&mut self) -> Option<Shared> {
+        if gpu::wanted() == Some(false) {
+            return None;
+        }
+        if self.any.is_none() {
+            let card = self.card.0.try_clone().map_err(|e| e.to_string());
+            let new = card.and_then(|c| Gpu::new(c.into(), self.w, self.h));
+            let new = new.inspect_err(|e| eprintln!("without the graphics chip: {e}"));
+            self.any = Some(new.ok().map(|g| std::rc::Rc::new(g.into())));
+        }
+        self.any.clone().flatten()
+    }
+    /// Whether the chip can show the buffers of the app in front without a copy.
+    pub fn draws_apps(&self) -> bool {
+        self.chip.is_some() && !self.layered
+    }
+    /// What the app in front shows from now on instead of what is on its layer: where, on which colour, and what.
+    pub fn live(&mut self, what: Option<(Rect, u32, Vec<Part>)>) {
+        if let Some(c) = &self.chip {
+            c.gpu.borrow_mut().live = what;
+        }
+    }
+
+    /// Gives back all that the graphics chip had.
+    fn no_chip(&mut self) {
+        let Some(c) = self.chip.take() else { return };
+        for (_, fb) in &c.known {
+            let _ = self.card.destroy_framebuffer(*fb);
+        }
+    }
+
+    /// Lets the graphics chip draw, and shows that. False when it can't: then it isn't asked again.
+    fn by_chip(&mut self, draw: impl FnOnce(&mut Gpu)) -> io::Result<bool> {
+        let Some(c) = &mut self.chip else {
+            return Ok(false);
+        };
+        let mut gpu = c.gpu.borrow_mut();
+        gpu.settle();
+        draw(&mut gpu);
+        let taken = gpu.take();
+        drop(gpu);
+        let shown = taken.and_then(|f| {
+            if let Some((_, fb)) = c.known.iter().find(|k| k.0 == f) {
+                return Ok(*fb);
+            }
+            let raw = control::RawResourceHandle::new(f.handle).ok_or("a buffer without a name")?;
+            let size = (self.w as u32, self.h as u32);
+            let fb = (self.card)
+                .add_framebuffer(&Drawn(f, size, raw), 24, 32)
+                .map_err(text)?;
+            c.known.push((f, fb));
+            Ok(fb)
+        });
+        let all = Rect::new(0, 0, self.w, self.h);
+        let sent = shown.and_then(|fb| {
+            let mut r = AtomicModeReq::new();
+            self.plane(&mut r, 0, Some((fb, all, all)))?;
+            for i in 1..self.planes.len() {
+                self.plane(&mut r, i, None)?;
+            }
+            Ok(r)
+        });
+        let sent =
+            sent.map(|r| (self.card).atomic_commit(Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT, r));
+        let e = match sent {
+            Ok(Ok(())) => {
+                // The empty picture that lit the screen, once two others were shown after it.
+                if self.chip.as_ref().is_some_and(|c| c.known.len() > 1) {
+                    for p in std::mem::take(&mut self.whole) {
+                        let _ = self.discard(p);
+                    }
+                }
+                return Ok(true);
+            }
+            Ok(Err(e)) if e.raw_os_error() == Some(libc::EBUSY) => {
+                if let Some(c) = &mut self.chip {
+                    c.gpu.borrow_mut().refused();
+                }
+                return Err(e);
+            }
+            Ok(Err(e)) => e.to_string(),
+            Err(e) => e,
+        };
+        eprintln!(
+            "the graphics chip failed: {e}. The processor puts the layers together from now on."
+        );
+        self.no_chip();
+        Ok(false)
     }
 
     /// Switches off the monitor used before, and what drove it, unless they are still in use.
@@ -568,6 +708,9 @@ impl Screen {
     pub fn spin(&mut self, s: &Spin) -> io::Result<()> {
         let bad = |e: String| io::Error::other(e);
         let all = Rect::new(0, 0, self.w, self.h);
+        if self.by_chip(|g| g.draw_spin(s))? {
+            return Ok(());
+        }
         loop {
             let (w, h) = if self.can_grow {
                 (self.w / 2, self.h / 2)
@@ -682,15 +825,26 @@ impl Screen {
                 }
                 Err(e) => {
                     eprintln!(
-                        "the display refused {scene:?}: {e}. The processor puts the layers together from now on."
+                        "the display refused {scene:?}: {e}. It gets one picture from now on."
                     );
                     self.layered = false;
+                    // What was sent to the display's layers has to go to the chip as well.
+                    for i in 0..LAYERS {
+                        if let Some(p) = self.pictures[i].take() {
+                            self.discard(p).map_err(bad)?;
+                        }
+                    }
+                    self.find_chip();
                 }
                 Ok(()) => return Ok(()),
             }
         }
+        let t = self.turn;
+        if !self.layered && self.by_chip(|g| g.draw(l, &scene, &t))? {
+            return Ok(());
+        }
         // Allocate the second scanout buffer only when we actually need software composition.
-        if self.whole.len() == 1 {
+        while self.whole.len() < 2 {
             let next = self.picture(self.w, self.h, true).map_err(bad)?;
             self.whole.push(next);
         }
@@ -712,6 +866,23 @@ impl Screen {
                 false,
                 t,
             )?;
+        } else if self.turn.n == 0 {
+            // Straight to where the display reads it. It only writes there: reading back is slow.
+            self.composite = Surface::default();
+            let (dx, dy) = (self.turn.on.x as usize, self.turn.on.y as usize);
+            let buffer = &mut self.whole[self.front].buffer;
+            let pitch = buffer.pitch() as usize;
+            let mut map = self.card.map_dumb_buffer(buffer)?;
+            l.compose_rows(w, h, &scene, |y, row| {
+                let out = &mut map[(y as usize + dy) * pitch + dx * 4..][..row.len() * 4];
+                if cfg!(target_endian = "little") {
+                    out.copy_from_slice(bytemuck::cast_slice(row));
+                } else {
+                    for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                        *o = p.to_le_bytes();
+                    }
+                }
+            });
         } else {
             if (self.composite.w, self.composite.h) != (w, h) {
                 self.composite = Surface::new(w, h);

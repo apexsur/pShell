@@ -6,6 +6,7 @@ use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
 use crate::screen::demo::{Demo, Meter};
+use crate::screen::gpu::Part;
 use crate::screen::kms::Screen;
 use crate::screen::plugs::Plugs;
 use crate::screen::screenshot;
@@ -71,6 +72,10 @@ struct Session<'a> {
     l: Launcher,
     /// The server for other apps. The login screen has none: nobody is logged in yet.
     apps: Option<Server>,
+    /// What the chip shows of the app in front, straight from the app's own memory. Its layer has an older picture then.
+    live: Option<(Rect, u32, Vec<Part>)>,
+    /// The app whose picture is on the layer, all of it.
+    copied: Option<String>,
     device: Device,
     inputs: Inputs,
     events: Vec<Event>,
@@ -194,6 +199,8 @@ impl<'a> Session<'a> {
             plugs,
             l,
             apps,
+            live: None,
+            copied: None,
             device,
             inputs: Inputs::new(),
             events: vec![],
@@ -333,9 +340,14 @@ impl<'a> Session<'a> {
         if self.waiting || self.spin.is_some() || !self.plugs.as_mut().is_some_and(|p| p.news()) {
             return;
         }
+        self.settle();
         match self.screen.look_again() {
             Ok(false) => return,
-            Ok(true) => {}
+            Ok(true) => {
+                if let Some(a) = self.apps.as_mut().filter(|a| a.s.has_chip()) {
+                    a.s.change_chip(self.screen.for_apps());
+                }
+            }
             Err(e) => {
                 // The old one stays, and the next change is another chance.
                 eprintln!("{e}");
@@ -405,6 +417,8 @@ impl<'a> Session<'a> {
             return;
         }
         let (from, to) = (screen.turn, screen.turned(n, &self.l.cfg));
+        self.settle();
+        let screen = &mut self.screen;
         let mut old = Surface::new(self.l.w, self.l.h);
         self.l.compose(&mut old);
         let (w, h) = to.size();
@@ -433,6 +447,11 @@ impl<'a> Session<'a> {
 
     fn hands(&mut self, t: f64) {
         for e in std::mem::take(&mut self.events) {
+            // It may be the start of something that moves the app or keeps a small picture of it.
+            use Event::{Go, Home, Power, Touch as Finger};
+            if matches!(e, Finger(Touch::Down, ..) | Home(_) | Go(_) | Power(_)) {
+                self.settle();
+            }
             self.dirty |= self.hand(e, t);
         }
     }
@@ -442,6 +461,7 @@ impl<'a> Session<'a> {
         // Without windows the mouse is a finger, and a ring shows where.
         let taps = self.l.mouse_taps();
         let l = &mut self.l;
+        l.wakes_at(t);
         match e {
             Event::Touch(..) if self.spin.is_some() => {}
             Event::Touch(what, id, x, y) if !taps && !self.absolute => {
@@ -614,6 +634,10 @@ impl<'a> Session<'a> {
         };
         match a {
             Action::Launch(a) => {
+                // Only now: finding the chip takes memory, and without other apps nobody needs it.
+                if !s.s.has_chip() {
+                    s.s.offer_chip(self.screen.for_apps());
+                }
                 if let Err(e) = s.open(&a) {
                     eprintln!("{}: {e}", a.argv[0]);
                     self.l.window_gone(&a.id);
@@ -732,6 +756,10 @@ impl<'a> Session<'a> {
             }
         }
         s.s.set_area(area_of(l));
+        s.s.sweep();
+        let live = self.show_live();
+        let l = &mut self.l;
+        let Some(s) = &mut self.apps else { return };
         if l.desktop() {
             // What happened to the windows may give the next one a turn.
             l.desk_windows(s.s.windows());
@@ -743,18 +771,23 @@ impl<'a> Session<'a> {
         let l = &mut self.l;
         let Some(s) = &mut self.apps else { return };
         if !waiting {
-            let mut idle = true;
+            let mut idle = !live;
             if l.desktop() {
                 l.desk_windows(s.s.windows());
                 let damage = s.s.take_damage();
                 let mut draw = |on: &mut Surface, r, what| s.s.draw_show(on, r, what);
                 self.dirty |= l.desk_paint(&damage, &mut draw).is_some();
-            } else if s.s.dirty() && s.s.front_app() == l.front() && !l.moves() {
+            } else if l.front().is_some()
+                && s.s.dirty()
+                && s.s.front_app() == l.front()
+                && !l.moves()
+            {
                 let back = l.background();
                 let layer = &mut l.layers[Id::App as usize];
                 for r in s.s.draw(&mut layer.s, back) {
                     layer.touch(r);
                 }
+                self.copied = l.front().map(String::from);
                 idle = false;
             }
             if idle && s.s.waiting() && t - self.drawn > 0.015 {
@@ -764,6 +797,60 @@ impl<'a> Session<'a> {
             }
         }
         s.flush();
+    }
+
+    /// Shows what the app in front has drawn without copying it, where that is possible. True for something new.
+    fn show_live(&mut self) -> bool {
+        let Some(s) = &mut self.apps else {
+            return false;
+        };
+        let same = s.s.front_app() == self.l.front() && self.l.front().is_some();
+        let can = same
+            && self.copied.as_deref() == self.l.front()
+            && self.screen.draws_apps()
+            && self.l.app_rests();
+        if !can {
+            if !same {
+                self.copied = None;
+            }
+            self.settle();
+            return false;
+        }
+        if self.waiting || !s.s.dirty() {
+            return false;
+        }
+        let Some(parts) = s.s.parts() else {
+            self.settle();
+            return false;
+        };
+        s.s.take_damage();
+        if self.meter.talk && self.live.is_none() {
+            eprintln!("the app's own buffers are on the screen");
+        }
+        self.live = Some((area_of(&self.l), self.l.background(), parts));
+        self.screen.live(self.live.clone());
+        self.dirty = true;
+        true
+    }
+    /// Copies what the chip shows of the app to its layer, for all that needs it there.
+    fn settle(&mut self) {
+        let Some((area, _, parts)) = self.live.take() else {
+            return;
+        };
+        self.screen.live(None);
+        let Some(a) = &self.apps else { return };
+        // The app may be drawing into the older ones already.
+        let same = a.s.front_app() == self.l.front();
+        let parts = same.then(|| a.s.parts()).flatten().unwrap_or(parts);
+        let back = self.l.background();
+        let begin = Instant::now();
+        self.l
+            .repaint_app(area, |on| a.s.fetch_all(on, area, back, &parts));
+        if self.meter.talk {
+            let ms = begin.elapsed().as_secs_f64() * 1000.0;
+            eprintln!("the app's picture was copied to its layer in {ms:.1} ms");
+        }
+        self.dirty = true;
     }
 
     // --- pictures of the screen --------------------------------------------
@@ -797,6 +884,7 @@ impl<'a> Session<'a> {
         if !self.l.can_screenshot() {
             return;
         }
+        self.settle();
         let image = std::sync::Arc::new(screenshot::frame(&mut self.l));
         if !debug {
             self.l.shot_taken(&image);
@@ -836,6 +924,9 @@ impl<'a> Session<'a> {
         };
         self.moving = self.l.tick(t, dt);
         self.last = t;
+        if self.live.is_some() && !self.l.app_rests() {
+            self.settle();
+        }
         self.take_shot();
         if self.spin.is_some() {
             return self.spin_frame(dt, begin);

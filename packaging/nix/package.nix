@@ -1,4 +1,4 @@
-{ lib, rustPlatform, dbus, inter, noto-fonts-color-emoji, makeWrapper }:
+{ lib, rustPlatform, dbus, inter, libgbm, libglvnd, noto-fonts-color-emoji, makeWrapper }:
 rustPlatform.buildRustPackage {
   pname = "pshell";
   version = "26.12.7";
@@ -16,7 +16,9 @@ rustPlatform.buildRustPackage {
     BIN=$(find target -path '*release/pshell' -type f | head -1) PREFIX=$out SYSCONFDIR=$out/etc PAM=login packaging/install.sh
     runHook postInstall
   '';
+  # It loads these two itself, when there is a graphics chip.
   postFixup = ''
+    patchelf --add-rpath ${lib.makeLibraryPath [ libgbm libglvnd ]} $out/bin/pshell
     wrapProgram $out/bin/pshell --prefix PATH : ${lib.makeBinPath [ dbus ]} \
       --set-default PSHELL_FONTS ${inter}/share/fonts --set-default PSHELL_WALLPAPERS $out/share/pshell/wallpapers \
       --set-default PSHELL_EMOJI ${noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf

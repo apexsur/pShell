@@ -18,4 +18,4 @@ The classic ones, as SVG:
 - calculator, calendar, clock, files, gallery, messages, phone, settings: the LineageOS Project, Apache License 2.0
   (the matching `android_packages_apps_*` repositories, branch lineage-24.0)
 - notes: the symbol of Fossify Notes, GPL 3.0, on a plain background
-- music and flick: original pShell artwork, AGPL-3.0-or-later
+- camera, flick, monitor, music and recorder: original pShell artwork, AGPL-3.0-or-later

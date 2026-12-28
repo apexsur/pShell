@@ -63,6 +63,23 @@ float solid(float3 p, thread int& m) {
 #elif ICON == 12 // flick
     PUT(rb(q, float2(0, .19), float2(.50, .44), .15), .045, .04, .02, B) PUT(rb(q, float2(0, -.06), float2(.68, .50), .19), .155, .055, .032, A)
     float t = tri(q, float2(-.125, .125), float2(-.125, -.245), float2(.205, -.06)) - .055; PUT(t, .222, .024, .016, D)
+#elif ICON == 15 // camera
+    float b = smn(rb(q, float2(0, -.06), float2(.70, .46), .17), rb(q, float2(0, .38), float2(.27, .15), .09), .08);
+    PUT(b, .06, .055, .03, A)
+    float r = length(q - float2(0, -.07));
+    PUT(r - .335, .15, .055, .028, B) PUT(r - .255, .185, .040, .020, D) PUT(length(q - float2(-.085, .02)) - .062, .232, .010, .008, P)
+    PUT(length(q - float2(.50, .23)) - .058, .125, .016, .012, B)
+#elif ICON == 16 // recorder
+    float2 t = q - float2(0, .20);
+    PUT(seg(t, float2(0, -.13), float2(0, .27)) - .225, .15, .12, .09, A)
+    float2 u = q - float2(0, .06); float arc = max(abs(length(u) - .43) - .048, u.y);
+    arc = min(arc, min(seg(u, float2(-.43, 0), float2(-.43, .06)), seg(u, float2(.43, 0), float2(.43, .06))) - .048);
+    PUT(arc, .08, .045, .03, B) PUT(seg(q, float2(0, -.40), float2(0, -.60)) - .048, .08, .045, .03, B) PUT(seg(q, float2(-.23, -.63), float2(.23, -.63)) - .052, .08, .045, .03, B)
+    for (int i = 0; i < 3; i++) PUT(rb(t, float2(0, .24 - .13 * i), float2(.105, .024), .023), .268, .010, .006, D)
+#elif ICON == 17 // monitor
+    PUT(rb(q, float2(0, .02), float2(.72, .56), .17), .06, .05, .028, A)
+    float w = min(min(seg(q, float2(-.52, -.04), float2(-.27, -.04)), seg(q, float2(-.27, -.04), float2(-.11, .32))), min(seg(q, float2(-.11, .32), float2(.11, -.29)), min(seg(q, float2(.11, -.29), float2(.25, .02)), seg(q, float2(.25, .02), float2(.52, .02)))));
+    PUT(w - .050, .125, .030, .020, B)
 #elif ICON == 14 // settings
     float r = length(q), k = rad(36.), a = atan2(q.y, q.x) + k * .5 + 6.2831853; a = fmod(a, k) - k * .5; float2 t = r * float2(cos(a), sin(a));
     float tooth = max(abs(t.y) - (.098 - .20 * (t.x - .62)), abs(t.x - .60) - .125) * .95 - .012;

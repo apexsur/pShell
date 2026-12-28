@@ -190,6 +190,14 @@ impl Launcher {
         s
     }
 
+    #[cfg(test)]
+    pub(super) fn lock_pictures(&self) -> Vec<(String, &Surface)> {
+        let l = &self.lock;
+        let wall = l.wall.iter().map(|w| ("lock.wall".into(), &w.1));
+        wall.chain([("lock.bare".into(), &l.bare), ("lock.calm".into(), &l.calm)])
+            .collect()
+    }
+
     /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
         self.lock.on && !(self.front() == Some("@call") && self.settled())
@@ -1202,6 +1210,7 @@ impl Launcher {
             // It is as large as the screen: give the memory back.
             self.layers[Id::Lock as usize].set(Surface::new(1, 1));
             self.lock.wall = None;
+            (self.lock.bare, self.lock.calm) = Default::default();
         }
         self.lock.up.moving() || shaking
     }

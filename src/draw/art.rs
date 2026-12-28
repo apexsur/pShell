@@ -71,14 +71,17 @@ struct Look {
 const LOOKS: &[Look] = &[
     Look { id: "calculator", carved: c([0xefe9dd, 0xe6dfd1], 0x30363d, 0xf08c1e, 0xf4f6f8, 0xf4f6f8), glass: c([0x59626d, 0x262b31], 0xdfe6ee, 0xff9a1f, 0x20252b, 0xffffff), dark: [0x515a65, 0xff9a2e] },
     Look { id: "calendar", carved: c([0xeceff3, 0xdfe4e9], 0xffffff, 0xe0382a, INK, 0xffffff), glass: c([0xffffff, 0xd5dce4], 0xffffff, 0xf0402f, 0x4a535e, 0xffffff), dark: [0xe9edf1, 0xff5546] },
+    Look { id: "camera", carved: c([0x37474f, 0x263238], 0xf4f6f8, 0x4aa8e0, INK, 0xffffff), glass: c([0x7b8fa3, 0x2c3a48], 0xffffff, 0x9adcff, 0x1c2733, 0xffffff), dark: [0xe9edf1, 0x5cc0f5] },
     Look { id: "clock", carved: c([0x282d34, 0x1c2025], 0xf4f6f8, 0xe0382a, INK, 0xffffff), glass: c([0x4b5563, 0x14171c], 0xf2f6fa, 0xff5a3c, 0x15181c, 0xffffff), dark: [0xe9edf1, 0xff5546] },
     Look { id: "files", carved: c([0x3a68f4, 0x2553e6], 0xf2f5ff, 0x8fabff, INK, 0xffffff), glass: c([0x58a6ff, 0x1746e0], 0xffffff, 0xcfe0ff, 0x1746e0, 0xffffff), dark: [0x5b86ff, 0xb9ccff] },
     Look { id: "flick", carved: c([0xf26437, 0xe85229], 0xfff7f2, 0x9a3116, 0xd8431c, 0xffffff), glass: c([0xff9a4d, 0xe0301e], 0xffffff, 0xffe0cc, 0xe8461f, 0xffffff), dark: [0xff6a3c, 0xffc2a8] },
     Look { id: "gallery", carved: c([0xc4dcf8, 0xb3cff0], 0x1f8f63, 0x7cc9a6, INK, 0xf8b133), glass: c([0x7cc4ff, 0x2a62e8], 0xffffff, 0xd8f0ff, 0x1746e0, 0xffd34d), dark: [0x35c48d, 0x2c7f64] },
     Look { id: "messages", carved: c([0xdff5e7, 0xd0ecdb], 0x1fa06d, 0x8fdcbb, 0xf4fffa, 0xffffff), glass: c([0x6fe39a, 0x0f9e5c], 0xffffff, 0xdcffe9, 0x12a05e, 0xffffff), dark: [0x35cf8c, 0xb4f0d3] },
+    Look { id: "monitor", carved: c([0x12a08c, 0x078575], 0xf2fffc, 0x067a6b, INK, 0xffffff), glass: c([0x5fe0c8, 0x08796c], 0xffffff, 0x056457, 0x056457, 0xffffff), dark: [0x2fcbb4, 0xeafffb] },
     Look { id: "music", carved: c([0xe23a46, 0xd42532], 0xfff4f3, 0xffb3ad, INK, 0xffffff), glass: c([0xff7a7a, 0xd3163c], 0xffffff, 0xffd8d8, 0xd3163c, 0xffffff), dark: [0xff5562, 0xffb3ad] },
     Look { id: "notes", carved: c([0xf8b338, 0xf0a221], 0xfffaf0, 0x3a2a18, 0xc9a878, 0xffe2b0), glass: c([0xffd451, 0xf28a14], 0xffffff, 0x4a2c10, 0xe08a1c, 0xffffff), dark: [0xf7b53c, 0xe9edf1] },
     Look { id: "phone", carved: c([0x26b267, 0x1a9a57], 0xf3fff8, 0xa4ecce, INK, 0xffffff), glass: c([0x7bea8c, 0x0d9b4e], 0xffffff, 0xd9ffe3, 0x0d9b4e, 0xffffff), dark: [0x2fd07a, 0xa4ecce] },
+    Look { id: "recorder", carved: c([0xf4f1ee, 0xe8e3de], 0xd9342b, 0x59626d, 0xffe3e0, 0xffffff), glass: c([0xff8a7a, 0xc21f2b], 0xffffff, 0xffdcd8, 0xc21f2b, 0xffffff), dark: [0xff5a4f, 0xe9edf1] },
     Look { id: "settings", carved: c([0xb1bdca, 0x9fadbb], 0x2a3037, 0x66788a, INK, 0xffffff), glass: c([0xb5c2d0, 0x5d6a79], 0xffffff, 0xf4f8fc, 0x38424d, 0xffffff), dark: [0xb9c5d1, 0x7f8f9f] },
     Look { id: "terminal", carved: c(NIGHT, 0xe4eaf0, 0xf5b02e, INK, 0xffffff), glass: c([0x3b434e, 0x0e1013], 0xe4ebf2, 0xffa928, INK, 0xffffff), dark: [0xe4eaf0, 0xf5b02e] },
 ];
@@ -184,9 +187,9 @@ macro_rules! forms {
 /// Every picture is there twice: 128 pixels wide, which a slow device unpacks in a quarter of the time, and 256.
 type Form = [(&'static str, [&'static [u8]; 2])];
 pub const FORMS: &[(&str, &Form)] = forms!(
-    "carved": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings";
-    "glass": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings" "terminal";
-    "line": "calculator" "calendar" "clock" "files" "flick" "gallery" "messages" "music" "notes" "phone" "settings" "terminal";
+    "carved": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings";
+    "glass": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings" "terminal";
+    "line": "calculator" "calendar" "camera" "clock" "files" "flick" "gallery" "messages" "monitor" "music" "notes" "phone" "recorder" "settings" "terminal";
 );
 const ARARA: [&[u8]; 2] = [
     include_bytes!("../../data/icons/arara-small.webp"),

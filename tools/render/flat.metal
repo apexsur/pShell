@@ -72,6 +72,21 @@ Part part(int i, float2 q) {
     if (i == 0) n = {rb(q, float2(0, .20), float2(.50, .42), .17), B, .52, false};
     if (i == 1) n = {rb(q, float2(0, -.07), float2(.70, .50), .22), A, .80, false};
     if (i == 2) n = {tri(q, float2(-.13, .12), float2(-.13, -.26), float2(.21, -.07)) - .065, D, .95, true};
+#elif ICON == 15 // camera
+    float r = length(q - float2(0, -.07));
+    if (i == 0) n = {smn(rb(q, float2(0, -.06), float2(.72, .48), .20), rb(q, float2(0, .38), float2(.28, .17), .11), .08), A, .78, false};
+    if (i == 1) n = {r - .30, B, .90, false};
+    if (i == 2) n = {r - .13, D, .92, true};
+    if (i == 3) n = {length(q - float2(.50, .22)) - .062, B, 1., true};
+#elif ICON == 16 // recorder
+    float2 u = q - float2(0, .06);
+    if (i == 0) { float a = max(abs(length(u) - .44) - .050, u.y); a = min(a, min(seg(u, float2(-.44, 0), float2(-.44, .06)), seg(u, float2(.44, 0), float2(.44, .06))) - .050);
+        n = {min(a, min(seg(q, float2(0, -.42), float2(0, -.62)), seg(q, float2(-.23, -.64), float2(.23, -.64))) - .050), B, .92, true}; }
+    if (i == 1) n = {seg(q, float2(0, .07), float2(0, .47)) - .235, A, .86, false};
+    if (i > 1 && i < 5) n = {seg(q, float2(-.075, .44 - .13 * (i - 2)), float2(.075, .44 - .13 * (i - 2))) - .028, D, .90, true};
+#elif ICON == 17 // monitor
+    if (i == 0) n = {rb(q, float2(0, .02), float2(.74, .58), .20), A, .74, false};
+    if (i == 1) n = {min(min(seg(q, float2(-.50, -.04), float2(-.27, -.04)), seg(q, float2(-.27, -.04), float2(-.11, .32))), min(seg(q, float2(-.11, .32), float2(.11, -.29)), min(seg(q, float2(.11, -.29), float2(.25, .02)), seg(q, float2(.25, .02), float2(.50, .02))))) - .050, B, .96, true};
 #elif ICON == 14 // settings
     float r = length(q), k = rad(45.), a = atan2(q.y, q.x) + k * .5 + 6.2831853; a = fmod(a, k) - k * .5; float2 t = r * float2(cos(a), sin(a));
     if (i == 0) { float g = smn(r - .555, max(abs(t.y) - (.125 - .20 * (t.x - .62)), abs(t.x - .60) - .125) - .012, .10); n = {smx(g, .245 - r, .03), A, .84, false}; }

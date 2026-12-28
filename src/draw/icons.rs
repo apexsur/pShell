@@ -14,14 +14,17 @@ macro_rules! own {
 const OWN: &[(&str, &str)] = own!(
     "calculator",
     "calendar",
+    "camera",
     "clock",
     "files",
     "flick",
     "gallery",
     "messages",
+    "monitor",
     "music",
     "notes",
     "phone",
+    "recorder",
     "settings"
 );
 

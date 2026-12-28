@@ -113,7 +113,12 @@ impl State {
         let Some(p) = s.buffer.as_ref().and_then(|b| b.data::<Picture>()) else {
             return;
         };
-        let own = p.copy();
+        let mut own = p.copy();
+        if let Source::Chip(b) = &p.source {
+            let (all, part) = (own.bounds(), [0.0, 0.0, p.w as f64, p.h as f64]);
+            own.clear(all, 0);
+            self.fetch(&mut own, b, all, all, part);
+        }
         let all = on.bounds();
         if (own.w, own.h) == (on.w, on.h) {
             on.draw(&own, all, 0, 0, 1.0);

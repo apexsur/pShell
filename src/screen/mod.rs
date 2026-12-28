@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 mod demo;
 #[cfg(target_os = "linux")]
+mod gpu;
+#[cfg(target_os = "linux")]
 mod kms;
 #[cfg(target_os = "linux")]
 mod plugs;

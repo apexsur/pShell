@@ -13,7 +13,8 @@
 
 pShell puts a home screen, app list, lock screen, quick settings, notifications, a touch
 keyboard and its own apps on a Linux phone, in one small Rust program that is also its Wayland
-server. It needs no graphics chip: on a 2011 Motorola Xoom it runs at 60 fps.
+server. It draws with the display hardware or the graphics chip where it can, and needs neither: on a 2011
+Motorola Xoom it runs at 60 fps.
 
 > **Early version.** It has run on one tablet and in virtual machines, not yet on a phone. See
 > [what it can't do yet](docs/install.md#what-it-cant-do-yet).
@@ -40,7 +41,8 @@ KDE apps can follow it.
 
 ![Settings, Clock, Calculator, Phone and Files](docs/pictures/apps.webp)
 
-Settings, Phone, Messages, Files, Gallery, Music, Flick (YouTube), Notes, Calendar, Calculator, Clock, and
+Settings, Phone, Messages, Camera, Gallery, Files, Music, Recorder, Flick (YouTube), Notes, Calendar, Calculator,
+Clock, Monitor, and
 [Arara](https://github.com/apexsur/arara), the terminal. Other Linux apps run beside them, and Android apps through
 Waydroid. Flick uses an Invidious or Piped API, or YouTube directly with `yt-dlp` installed; then searches and
 playback go to YouTube.
@@ -64,8 +66,8 @@ apps get matching frames and colours.
 - **Lock screen:** PIN, password or fingerprint, and a sheet of glass that lifts with your finger.
 - **Several users**, each with their own login, home screen and settings.
 - **Screenshots** you can crop and draw on, widgets, folders, and a volume for each app.
-- **Made for small, slow devices:** it drives the display itself, moves layers with the display hardware where it
-  can, blurs only where memory allows, and leaves out what isn't installed.
+- **Made for small, slow devices:** it drives the display itself, moves layers with the display hardware or the
+  graphics chip where it can, blurs only where memory allows, and leaves out what isn't installed.
 
 ## Install
 
@@ -99,7 +101,8 @@ Preview without a phone, on Linux or a Mac:
     target/release/pshell --size 1080x2400 --picture home.png
     target/release/pshell --size 1280x800 --app-picture settings settings.png
 
-Cross-compile one static file, or a Debian package:
+Cross-compile one static file, which runs anywhere but can't use the graphics chip, or a Debian package. On 64-bit
+Linux, for its own processor, the same commands make one that can:
 
     rustup target add aarch64-unknown-linux-musl
     packaging/build.sh arm64          # also armhf and amd64

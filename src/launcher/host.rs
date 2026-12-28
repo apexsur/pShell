@@ -515,7 +515,10 @@ impl Launcher {
                 }
             }
         }
-        if let Some(n) = self.hosts.all[at].app.every() {
+        // Covered, an app that is only there to be looked at rests: the camera goes off then.
+        let covered = self.hosts.all[at].app.only_seen()
+            && (self.locked() || self.recents.on || self.edit.on || self.shade.open.x >= 1.0);
+        if let Some(n) = self.hosts.all[at].app.every().filter(|_| !covered) {
             if self.hosts.all[at].beat + n <= t {
                 self.hosts.all[at].beat = t;
                 self.with_app(at, |a, cx| a.beat(cx));

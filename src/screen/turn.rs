@@ -97,6 +97,17 @@ pub struct Spin {
     pub at: f32,
 }
 
+/// One moment of it: how far it is turned, how large it is and where its middle is on the panel, and how much of
+/// the new picture there is.
+pub struct Moment {
+    pub angle: f32,
+    pub w: f32,
+    pub h: f32,
+    pub cx: f32,
+    pub cy: f32,
+    pub fade: f32,
+}
+
 /// Both pictures are kept as squares of this size while they turn.
 const SIDE: i32 = 640;
 const SECONDS: f32 = 0.42;
@@ -122,8 +133,11 @@ impl Spin {
         self.at >= 1.0
     }
 
-    /// Draws this moment for a panel of `panel` size onto a picture that may be smaller.
-    pub fn draw(&self, on: &mut Surface, panel: (i32, i32)) {
+    pub fn pictures(&self) -> [&Surface; 2] {
+        [&self.old, &self.new]
+    }
+
+    pub fn moment(&self) -> Moment {
         // Starts and ends softly.
         let p = self.at.clamp(0.0, 1.0);
         let p = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
@@ -139,9 +153,29 @@ impl Spin {
             mid(h0 as f32, h1 as f32) * less,
         );
         let ((ax, ay), (bx, by)) = (self.from.on.middle(), self.to.on.middle());
+        Moment {
+            angle,
+            w,
+            h,
+            cx: mid(ax, bx),
+            cy: mid(ay, by),
+            fade: ((p - 0.25) / 0.5).clamp(0.0, 1.0),
+        }
+    }
+
+    /// Draws this moment for a panel of `panel` size onto a picture that may be smaller.
+    pub fn draw(&self, on: &mut Surface, panel: (i32, i32)) {
+        let Moment {
+            angle,
+            w,
+            h,
+            cx,
+            cy,
+            fade,
+        } = self.moment();
         let k = panel.0 as f32 / on.w as f32;
-        let (cx, cy) = (mid(ax, bx) / k, mid(ay, by) / k);
-        let fade = (((p - 0.25) / 0.5).clamp(0.0, 1.0) * 256.0) as u32;
+        let (cx, cy) = (cx / k, cy / k);
+        let fade = (fade * 256.0) as u32;
         let (sin, cos) = angle.sin_cos();
         let one = 65536.0 * SIDE as f32 * k;
         // Along a row and down a column, in both squares at once.

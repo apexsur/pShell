@@ -20,9 +20,10 @@ pub struct App {
     pub env: Vec<(&'static str, String)>,
 }
 
-const BUNDLED: [(&str, &str, &str, u32); 11] = [
+const BUNDLED: [(&str, &str, &str, u32); 14] = [
     ("calendar", "Calendar", "event", 0x1a73e8),
     ("calculator", "Calculator", "calculate", 0x3c7d3f),
+    ("camera", "Camera", "photo_camera", 0x455a64),
     ("clock", "Clock", "schedule", 0x3f51b5),
     ("files", "Files", "folder", 0x1a73e8),
     ("gallery", "Gallery", "image", 0x0b57d0),
@@ -31,6 +32,8 @@ const BUNDLED: [(&str, &str, &str, u32); 11] = [
     ("messages", "Messages", "chat", 0x1a73e8),
     ("music", "Music", "music_note", 0xd81b60),
     ("flick", "Flick", "video_library", 0xc4302b),
+    ("recorder", "Recorder", "mic", 0xc62828),
+    ("monitor", "Monitor", "speed", 0x00796b),
     ("settings", "Settings", "settings", 0x5f6368),
 ];
 

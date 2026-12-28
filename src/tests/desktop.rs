@@ -540,6 +540,20 @@ fn a_finger_that_rests_is_the_right_button() {
 }
 
 #[test]
+fn a_tap_after_a_pause_is_no_long_press() {
+    let mut l = desk();
+    let t = run(&mut l, 1.0, 0.1) + 60.0;
+    let r = l.dock_row()[0].1;
+    let (x, y) = ((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    l.wakes_at(t);
+    l.desk_finger(Touch::Down, 0, x, y);
+    let t = run(&mut l, t, 0.06);
+    l.wakes_at(t);
+    l.desk_finger(Touch::Up, 0, x, y);
+    assert_eq!(l.desk.panel, Panel::All);
+}
+
+#[test]
 fn it_paints_windows_bars_and_names() {
     let mut l = desk();
     let mut asked = vec![];

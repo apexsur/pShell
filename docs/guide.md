@@ -96,6 +96,15 @@ one app.
 Nine wallpapers are made for these icons, each in a tall version for phones and a wide one for tablets and
 desktops. The one that fits is shown, also after turning the device.
 
+## Camera, Recorder and Monitor
+
+- **Camera:** photos go to `Camera` in your folder for pictures. Two fingers enlarge what you see, not the photo. The
+  buttons at the top open Gallery, set a timer, and change to another camera if there is one. The camera is off
+  whenever something covers it.
+- **Recorder:** goes on while you use other apps; tap the button again to stop. Recordings go to `Recordings` in your
+  folder for music. Tap one to play it.
+- **Monitor:** processor, memory, heat, and the programs behind them. Tap one of yours to end it.
+
 ## Settings worth knowing
 
 - **Wallpaper and colour > Text on the wallpaper:** *Automatic* writes dark on bright pictures and white on others.
@@ -121,6 +130,9 @@ and the shell hides what's missing:
 | Wi-Fi, calls, SMS | NetworkManager, ModemManager |
 | Fingerprint unlock | fprintd |
 | Vibration and sounds | feedbackd, or `pw-play` and a sound theme |
+| Camera | A webcam, or a phone's camera whose driver gives finished pictures; an account in the group `video` |
+| Recorder | `pw-record`, `parecord` or `arecord` |
+| Drawing on the graphics chip, also for apps | Mesa: `libegl1`, `libgles2` and `libgbm1` on Debian |
 | Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
 | Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
 | A volume for each app | `pactl` |

@@ -14,7 +14,8 @@ conflicts=('pshellmaterial')
 replaces=('pshellmaterial')
 makedepends=('cargo')
 options=('!lto')
-optdepends=('networkmanager: Wi-Fi'
+optdepends=('mesa: drawing on the graphics chip'
+	'networkmanager: Wi-Fi'
 	'modemmanager: calls, messages and mobile data'
 	'greetd: several users and a login screen'
 	'fprintd: fingerprint unlock'

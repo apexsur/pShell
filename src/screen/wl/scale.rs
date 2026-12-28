@@ -63,7 +63,7 @@ impl Surf {
         }
     }
     /// The part of the picture that is shown, in the picture's pixels.
-    fn part(&self, p: &Picture) -> [f64; 4] {
+    pub(super) fn part(&self, p: &Picture) -> [f64; 4] {
         let k = self.scale as f64;
         self.view
             .from
@@ -74,9 +74,9 @@ impl Surf {
 impl Picture {
     /// As large as `to`.
     fn stretch(&self, on: &mut Surface, area: Rect, to: Rect, from: [f64; 4]) {
-        self.pool.with(|data| {
+        self.with(|data, offset, stride| {
             let row = |y: usize| {
-                let at = self.offset + y * self.stride;
+                let at = offset + y * stride;
                 Some(data.get(at..at + self.w as usize * 4)?.as_chunks::<4>().0)
             };
             fit::stretch(on, area, to, row, (self.w, self.h), from, self.alpha);
@@ -114,6 +114,15 @@ impl State {
     pub(super) fn blit_surf(&self, on: &mut Surface, d: Rect, id: &ObjectId, x: i32, y: i32) {
         let Some(s) = self.surfs.get(id) else { return };
         let Some(p) = s.picture() else { return };
+        if let Source::Chip(b) = &p.source {
+            let (w, h, same) = s.extent(self.k);
+            let from = if same {
+                [0.0, 0.0, p.w as f64, p.h as f64]
+            } else {
+                s.part(p)
+            };
+            return self.fetch(on, b, d, Rect::new(x, y, w, h), from);
+        }
         match s.extent(self.k) {
             (_, _, true) => p.blit(on, d, x, y),
             (w, h, _) => p.stretch(on, d, Rect::new(x, y, w, h), s.part(p)),

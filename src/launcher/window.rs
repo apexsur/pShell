@@ -39,6 +39,27 @@ pub(super) struct Card {
     used: [Rect; 2],
 }
 
+impl Card {
+    /// Puts the corners back. True when they were cut.
+    pub(super) fn mend(&mut self, a: &mut Layer) -> bool {
+        let Some(kept) = self.cut.take() else {
+            return false;
+        };
+        let r = kept.w / 2;
+        let (w, h) = (a.s.w, a.s.h);
+        if 2 * r > w.min(h) {
+            return true;
+        }
+        for (x, kx) in [(0, 0), (w - r, r)] {
+            for (y, ky) in [(0, 0), (h - r, r)] {
+                a.s.draw(&kept, Rect::new(kx, ky, r, r), x, y, 1.0);
+                a.touch(Rect::new(x, y, r, r));
+            }
+        }
+        true
+    }
+}
+
 /// Below this the processor draws the card. Displays read the whole picture for a small one too, and the Xoom's
 /// memory is too slow for that from here on.
 const SMALL: f32 = 0.42;
@@ -377,6 +398,31 @@ impl Launcher {
     pub fn background(&self) -> u32 {
         0xff00_0000 | self.theme.surface
     }
+    /// Another app fills its place, and nothing of the shell looks at its picture or is about to move it.
+    pub fn app_rests(&self) -> bool {
+        self.settled()
+            && !self.moves()
+            && !self.native_front()
+            && !(self.desk.on || self.pane || self.lock.on || self.lock.menu)
+            && !(self.recents.on || self.edit.on)
+            && self.keys.up.x <= 0.0
+            && !self.keys.up.moving()
+            && self.shade.open.x <= 0.0
+            && !self.shade.open.moving()
+    }
+    /// Puts another picture of the app on its layer, also while that is a card already.
+    pub fn repaint_app(&mut self, area: Rect, paint: impl FnOnce(&mut Surface)) {
+        let app = &mut self.layers[Id::App as usize];
+        if (app.s.w, app.s.h) != (self.w, self.h) {
+            return;
+        }
+        let card = self.card.mend(app);
+        paint(&mut app.s);
+        app.touch(area);
+        if card {
+            self.cut();
+        }
+    }
     /// A text field lost the keyboard. Not our search field.
     pub fn hide_app_keys(&mut self) {
         if self.keys.to == Typing::App {
@@ -487,21 +533,7 @@ impl Launcher {
     }
     /// The whole picture again.
     pub(super) fn uncut(&mut self) {
-        let Some(kept) = self.card.cut.take() else {
-            return;
-        };
-        let r = kept.w / 2;
-        let a = &mut self.layers[Id::App as usize];
-        let (w, h) = (a.s.w, a.s.h);
-        if 2 * r > w.min(h) {
-            return;
-        }
-        for (x, kx) in [(0, 0), (w - r, r)] {
-            for (y, ky) in [(0, 0), (h - r, r)] {
-                a.s.draw(&kept, Rect::new(kx, ky, r, r), x, y, 1.0);
-                a.touch(Rect::new(x, y, r, r));
-            }
-        }
+        self.card.mend(&mut self.layers[Id::App as usize]);
     }
 
     pub(super) fn window_touch(&mut self, what: Touch, x: f32, y: f32, t: f64) {

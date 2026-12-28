@@ -1394,7 +1394,7 @@ fn recent_apps() {
         let up_and_hold = |a: &mut Hand| {
             a.l.finger(Touch::Down, 1, wf / 2.0, hf - 2.0, a.t);
             for i in 1..=10 {
-                a.wait(0.016);
+                a.wait(0.02);
                 a.l.finger(Touch::Move, 1, wf / 2.0, hf - 2.0 - 20.0 * i as f32, a.t);
             }
             a.wait(0.5);
@@ -1639,7 +1639,7 @@ fn home_and_recents_from_the_app_list() {
         assert!(a.l.opened());
         a.l.finger(Touch::Down, 1, 640.0, 798.0, a.t);
         for i in 1..=10 {
-            a.wait(0.016);
+            a.wait(0.02);
             a.l.finger(Touch::Move, 1, 640.0, 798.0 - 20.0 * i as f32, a.t);
         }
         if hold {
@@ -3486,4 +3486,209 @@ fn text_can_be_read_on_any_wallpaper() {
             assert_ne!(launcher(390, 844, 0, &set).l.ink().0, DARK_INK);
         }
     }
+}
+
+/// Every picture larger than a quarter of the screen that the launcher keeps, in megabytes.
+fn kept(l: &Launcher) -> (f64, String) {
+    let mut all: Vec<(String, &Surface)> = (l.layers.iter().enumerate())
+        .map(|(i, x)| (format!("layer {i}"), &x.s))
+        .collect();
+    all.push(("wall".into(), &l.wall));
+    all.extend(l.wall_under.iter().map(|s| ("wall_under".into(), s)));
+    all.extend(l.other_wall.iter().map(|s| ("other_wall".into(), s)));
+    all.extend(l.keys_back.iter().map(|s| ("keys_back".into(), s)));
+    all.extend(l.shade.soft.iter().map(|s| ("shade.soft".into(), s)));
+    all.extend(l.lock_pictures());
+    let mb = |s: &Surface| s.px.capacity() as f64 * 4.0 / 1048576.0;
+    all.retain(|s| s.1.px.capacity() as i32 > l.w * l.h / 4);
+    let sum = all.iter().map(|s| mb(s.1)).sum();
+    let list: Vec<_> = (all.iter())
+        .map(|s| format!("{} {:.1}", s.0, mb(s.1)))
+        .collect();
+    (sum, list.join(", "))
+}
+
+/// Says what a phone keeps in memory: `cargo test memory_of_a_phone -- --ignored --nocapture`.
+#[test]
+#[ignore = "only prints"]
+fn memory_of_a_phone() {
+    let mut h = launcher(1080, 2400, 12, &[("blur", true.into())]);
+    let (w, t) = (1080.0, 2400.0);
+    let say = |h: &Hand, what: &str| {
+        let (sum, list) = kept(&h.l);
+        eprintln!("{what}: {sum:.1} MB ({list})");
+    };
+    // Without the checks of `wait`: a phone's display takes larger layers than the Xoom's.
+    let wait = |h: &mut Hand, s: f64| {
+        for _ in 0..(s * 60.0) as i32 {
+            h.t += 1.0 / 60.0;
+            h.l.tick(h.t, 1.0 / 60.0);
+            h.l.scene();
+        }
+    };
+    wait(&mut h, 3.0);
+    say(&h, "started");
+    h.down(w * 0.5, t * 0.6);
+    for i in 1..=18 {
+        wait(&mut h, 1.01 / 60.0);
+        let y = t * (0.6 - 0.5 * i as f32 / 18.0);
+        h.l.touch(Touch::Move, w * 0.5, y, h.t);
+    }
+    h.l.touch(Touch::Up, w * 0.5, t * 0.1, h.t);
+    wait(&mut h, 3.0);
+    say(&h, "app list");
+    h.l.home();
+    wait(&mut h, 3.0);
+    say(&h, "home again");
+    h.l.show("prefs", "");
+    wait(&mut h, 3.0);
+    say(&h, "settings");
+    h.l.home();
+    wait(&mut h, 3.0);
+    say(&h, "home after settings");
+    h.l.lock_now();
+    wait(&mut h, 3.0);
+    say(&h, "locked");
+    h.l.power_button(true, h.t);
+    h.l.power_button(false, h.t);
+    wait(&mut h, 1.0);
+    h.l.unlock();
+    wait(&mut h, 4.0);
+    say(&h, "unlocked");
+}
+
+/// Row by row, it is the same picture as one layer after the other.
+#[test]
+fn composing_in_rows_changes_nothing() {
+    let mut l = launcher(800, 1280, 0, &[]).l;
+    let mut n = 1u32;
+    let mut some = move || {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        n >> 8
+    };
+    let mut fill = |l: &mut Launcher, id: Id, w, h, solid: bool| {
+        let mut s = Surface::new(w, h);
+        for p in &mut s.px {
+            let a = if solid {
+                1.0
+            } else {
+                [0.0, 1.0, 0.4][some() as usize % 3]
+            };
+            *p = crate::draw::surface::color(some() & 0xff_ffff, a);
+        }
+        l.layers[id as usize].s = s;
+        l.layers[id as usize].opaque = solid;
+    };
+    fill(&mut l, Id::Base, 800, 1280, true);
+    fill(&mut l, Id::Sheet, 800, 2000, false);
+    fill(&mut l, Id::Fab, 90, 90, false);
+    let put = |id, from: [i32; 4], to: [i32; 4]| {
+        let r = |v: [i32; 4]| Rect::new(v[0], v[1], v[2], v[3]);
+        Put {
+            id,
+            from: r(from),
+            to: r(to),
+        }
+    };
+    let base = put(Id::Base, [0, 0, 800, 1280], [0, 0, 800, 1280]);
+    for scene in [
+        vec![base],
+        vec![base, put(Id::Sheet, [0, 300, 800, 900], [0, 380, 800, 900])],
+        vec![
+            put(Id::Sheet, [0, 0, 800, 700], [0, 100, 800, 700]),
+            put(Id::Fab, [0, 0, 90, 90], [750, -20, 90, 90]),
+        ],
+        vec![base, put(Id::Fab, [0, 0, 90, 90], [-40, 900, 333, 501])],
+        vec![
+            put(Id::Base, [20, 32, 760, 1216], [0, 0, 800, 1280]),
+            put(Id::Fab, [5, 5, 60, 60], [3, 1250, 60, 60]),
+        ],
+        vec![put(Id::Base, [0, 200, 800, 1080], [0, 0, 800, 1080])],
+        vec![],
+    ] {
+        let mut want = Surface::new(800, 1280);
+        want.clear(want.bounds(), 0xff00_0000);
+        for p in &scene {
+            let s = &l.layers[p.id as usize].s;
+            if (p.from.w, p.from.h) == (p.to.w, p.to.h) {
+                want.draw(s, p.from, p.to.x, p.to.y, 1.0);
+            } else {
+                want.stretch(s, p.from, p.to);
+            }
+        }
+        let mut have = Surface::new(800, 1280);
+        l.compose_scene(&mut have, &scene);
+        assert!(have == want, "{scene:?}");
+        l.compose_rows(800, 1280, &scene, |y, row| {
+            assert!(row == &want.px[y as usize * 800..][..800], "{scene:?}")
+        });
+    }
+}
+
+/// At rest, only the home screen and what it is made of are there.
+#[test]
+fn a_phone_at_rest_keeps_little() {
+    let mut h = launcher(720, 1280, 0, &[("blur", true.into())]);
+    let gone = |h: &Hand, id: Id| h.l.layers[id as usize].s.w <= 1;
+    h.wait(2.0);
+    assert!(gone(&h, Id::App) && gone(&h, Id::Behind));
+    h.l.show("notes", "");
+    h.wait(2.0);
+    assert!(!gone(&h, Id::App));
+    h.l.home_button(true, h.t);
+    h.l.home_button(false, h.t);
+    h.wait(4.0);
+    assert!(h.l.front().is_none());
+    for id in [Id::App, Id::List, Id::Behind, Id::Past] {
+        assert!(gone(&h, id), "{id:?}");
+    }
+    // And all of it comes back.
+    h.l.show("notes", "");
+    h.wait(2.0);
+    assert_eq!(h.l.layers[Id::App as usize].s.w, 720);
+    h.l.lock_now();
+    h.wait(1.0);
+    h.l.unlock();
+    h.wait(3.0);
+    assert!(h.l.lock_pictures().iter().all(|p| p.1.w <= 1));
+}
+
+/// What needs no camera, microphone or /proc: the pages open, answer and close.
+#[test]
+fn apps_open_without_what_they_need() {
+    for (w, h) in [(412, 869), (1280, 800), (869, 412)] {
+        for id in ["camera", "recorder", "monitor"] {
+            let mut a = launcher(w, h, 0, &[]);
+            a.l.show(id, "");
+            a.wait(1.0);
+            assert_eq!(a.l.front().map(|f| &f[1..]), Some(id));
+            a.l.typed(Key::Back);
+            a.wait(0.5);
+        }
+    }
+}
+
+/// A page that is drawn again while it opens has its own corners afterwards, not those it had before.
+#[test]
+fn corners_are_those_of_the_page() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.show("recorder", "");
+    for _ in 0..200 {
+        if a.l.moves() {
+            break;
+        }
+        a.wait(0.02);
+    }
+    assert!(a.l.moves(), "it opens as a card");
+    // The page starts below the status bar, inside the round corner.
+    let at = |l: &Launcher| l.layers[Id::App as usize].s.at(0, l.d.status + 1);
+    let light = a.l.cfg.on("dark");
+    a.l.cfg.all["dark"] = (!light).into();
+    a.l.reload();
+    a.l.host_again();
+    a.wait(2.0);
+    assert!(!a.l.moves());
+    let now = at(&a.l);
+    a.l.host_again();
+    assert_eq!(now, at(&a.l), "{now:x}");
 }

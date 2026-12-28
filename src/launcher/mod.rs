@@ -348,6 +348,8 @@ pub struct Launcher {
     edge: f64,
     speed: Speed,
     clock: f64,
+    /// When something moved last, until what that needed was given back.
+    still: Option<f64>,
     carried: Option<String>,
     widgets: widgets::Widgets,
     mode: Mode,
@@ -574,6 +576,7 @@ impl Launcher {
             speed: Speed::default(),
             more: vec![],
             clock: 0.0,
+            still: Some(0.0),
             carried: None,
             widgets: Default::default(),
             mode: Mode::Home,
@@ -2400,6 +2403,13 @@ impl Launcher {
         }
     }
 
+    /// What time it is, before a hand does something on the desktop. It stood still while nothing moved, and then a
+    /// tap would look like a long press.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn wakes_at(&mut self, t: f64) {
+        self.clock = t;
+    }
+
     /// Any finger on the screen. Typing and apps use them all, the shell itself only the first.
     pub fn finger(&mut self, what: Touch, id: i32, x: f32, y: f32, t: f64) {
         self.clock = t;
@@ -3016,6 +3026,17 @@ impl Launcher {
 
     /// Moves everything on to `t`. True while something is still moving.
     pub fn tick(&mut self, t: f64, dt: f32) -> bool {
+        let moving = self.advance(t, dt);
+        if moving || !self.owners.is_empty() {
+            self.still = Some(t);
+        } else if self.still.is_some_and(|s| t - s > 1.5) && !self.pane {
+            // Not at once: whoever closes something may open it again.
+            self.still = None;
+            self.trim();
+        }
+        moving
+    }
+    fn advance(&mut self, t: f64, dt: f32) -> bool {
         self.clock = t;
         if self.pane {
             return self.pane_tick(t, dt);
@@ -3575,34 +3596,131 @@ impl Launcher {
     }
 
     pub fn compose_scene(&self, on: &mut Surface, scene: &[Put]) {
-        if scene
-            .first()
-            .is_none_or(|p| !self.solid(p.id) || p.to != on.bounds())
-        {
-            on.clear(on.bounds(), 0xff00_0000);
+        let (all, width) = (on.bounds(), on.w as usize);
+        let parts = self.parts(all, scene);
+        for (y, line) in (0..).zip(on.px.chunks_exact_mut(width)) {
+            compose_row(y, line, &parts);
         }
-        for p in scene {
-            let l = &self.layers[p.id as usize].s;
-            if self.solid(p.id)
-                && self.layers[p.id as usize].opaque
-                && p.from.w == p.to.w
-                && p.from.h == p.to.h
-                && p.to.clip(&on.bounds()) == p.to
-                && p.from.clip(&l.bounds()) == p.from
-            {
-                for dy in 0..p.to.h {
-                    let i = ((p.from.y + dy) * l.w + p.from.x) as usize;
-                    let o = ((p.to.y + dy) * on.w + p.to.x) as usize;
-                    on.px[o..o + p.to.w as usize].copy_from_slice(&l.px[i..i + p.to.w as usize]);
+    }
+    /// The same, handing out one row after the other: nothing as large as the screen is needed for it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn compose_rows(&self, w: i32, h: i32, scene: &[Put], mut put: impl FnMut(i32, &[u32])) {
+        let parts = self.parts(Rect::new(0, 0, w, h), scene);
+        let mut line = vec![0; w.max(0) as usize];
+        for y in 0..h {
+            compose_row(y, &mut line, &parts);
+            put(y, &line);
+        }
+    }
+    fn parts(&self, all: Rect, scene: &[Put]) -> Vec<Part<'_>> {
+        let one = |p: &Put| {
+            let l = &self.layers[p.id as usize];
+            Part::new(&l.s, p, all, self.solid(p.id) && l.opaque)
+        };
+        scene.iter().filter_map(one).collect()
+    }
+
+    /// Gives back what only the last movement needed. It is drawn again when something moves next, as it is
+    /// every time.
+    fn trim(&mut self) {
+        let mut idle = vec![];
+        if !self.opened() && self.sheet.x == 0.0 {
+            // The home screen as the app list blurs it, twice as high as the screen.
+            self.behind_ok = false;
+            idle.push(Id::Behind);
+        }
+        if !self.page_turns() {
+            idle.push(Id::Past);
+        }
+        if self.window.is_none() && !self.recents.on && !self.desk.on && !self.edit.on {
+            idle.extend([Id::App, Id::List]);
+        }
+        for id in idle {
+            let l = &mut self.layers[id as usize];
+            if l.s.w > 1 {
+                l.s = Surface::new(1, 1);
+                l.damage.clear();
+            }
+        }
+    }
+}
+
+/// One layer of a scene, cut to what can be seen of it.
+struct Part<'a> {
+    s: &'a Surface,
+    from: Rect,
+    to: Rect,
+    /// What of `to` is on the screen.
+    seen: Rect,
+    scaled: bool,
+    /// Its pixels replace what is below.
+    solid: bool,
+}
+impl<'a> Part<'a> {
+    fn new(s: &'a Surface, p: &Put, all: Rect, solid: bool) -> Option<Part<'a>> {
+        let scaled = (p.from.w, p.from.h) != (p.to.w, p.to.h);
+        let from = p.from.clip(&s.bounds());
+        if from.empty() || scaled && from != p.from {
+            return None;
+        }
+        let to = if scaled {
+            p.to
+        } else {
+            Rect::new(p.to.x, p.to.y, from.w, from.h)
+        };
+        let seen = to.clip(&all);
+        (!seen.empty()).then_some(Part {
+            s,
+            from,
+            to,
+            seen,
+            scaled,
+            solid: solid && !scaled,
+        })
+    }
+
+    fn row(&self, y: i32, line: &mut [u32]) {
+        use crate::draw::surface::over;
+        let (seen, from, to) = (self.seen, self.from, self.to);
+        let out = &mut line[seen.x as usize..][..seen.w as usize];
+        let row = |y: i32| &self.s.px[(y * self.s.w) as usize..][..self.s.w as usize];
+        if !self.scaled {
+            let src = &row(from.y + y - to.y)[(from.x + seen.x - to.x) as usize..][..out.len()];
+            if self.solid {
+                return out.copy_from_slice(src);
+            }
+            for (d, &p) in out.iter_mut().zip(src) {
+                match p >> 24 {
+                    0 => {}
+                    255 => *d = p,
+                    _ => *d = over(p, *d),
                 }
-                continue;
             }
-            if (p.from.w, p.from.h) == (p.to.w, p.to.h) {
-                on.draw(l, p.from, p.to.x, p.to.y, 1.0);
-            } else {
-                on.stretch(l, p.from, p.to);
-            }
+            return;
         }
+        let sx = ((from.w as i64) << 16) / to.w as i64;
+        let sy = ((from.h as i64) << 16) / to.h as i64;
+        let src = row(from.y + (((y - to.y) as i64 * sy + sy / 2) >> 16) as i32);
+        let mut at = ((from.x as i64) << 16) + (seen.x - to.x) as i64 * sx + sx / 2;
+        for d in out {
+            let p = src[(at >> 16) as usize];
+            *d = if p >> 24 == 255 { p } else { over(p, *d) };
+            at += sx;
+        }
+    }
+}
+
+/// Puts together one row, starting with the uppermost part that hides all below it.
+fn compose_row(y: i32, line: &mut [u32], parts: &[Part]) {
+    let here = |p: &Part| y >= p.seen.y && y < p.seen.y + p.seen.h;
+    let first = parts
+        .iter()
+        .rposition(|p| p.solid && here(p) && p.seen.w as usize == line.len());
+    if first.is_none() {
+        line.fill(0xff00_0000);
+    }
+    for p in parts[first.unwrap_or(0)..].iter().filter(|p| here(p)) {
+        p.row(y, line);
     }
 }
 

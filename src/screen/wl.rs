@@ -79,6 +79,7 @@ macro_rules! bind {
         }
     })* };
 }
+mod chip;
 mod extras;
 mod scale;
 mod windows;
@@ -94,21 +95,39 @@ use wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_v1:
 use windows::Spot;
 
 pub struct Picture {
-    pool: Arc<Pool>,
-    offset: usize,
+    source: Source,
     w: i32,
     h: i32,
-    stride: usize,
     alpha: bool,
+}
+/// Where an app has put its picture.
+enum Source {
+    Memory {
+        pool: Arc<Pool>,
+        offset: usize,
+        stride: usize,
+    },
+    Chip(Arc<super::gpu::Foreign>),
 }
 
 impl Picture {
+    /// Its rows, where they are in memory. The chip's pictures have none here.
+    fn with(&self, f: impl FnOnce(&[u8], usize, usize)) {
+        if let Source::Memory {
+            pool,
+            offset,
+            stride,
+        } = &self.source
+        {
+            pool.with(|data| f(data, *offset, *stride));
+        }
+    }
     /// All of it as it is, with what is see-through in it.
     fn copy(&self) -> Surface {
         let mut s = Surface::new(self.w, self.h);
-        self.pool.with(|data| {
+        self.with(|data, offset, stride| {
             for y in 0..self.h as usize {
-                let from = self.offset + y * self.stride;
+                let from = offset + y * stride;
                 let Some(src) = data.get(from..from + self.w as usize * 4) else {
                     return;
                 };
@@ -129,9 +148,9 @@ impl Picture {
         if r.empty() {
             return;
         }
-        self.pool.with(|data| {
+        self.with(|data, offset, stride| {
             for row in r.y..r.y + r.h {
-                let from = self.offset + (row - y) as usize * self.stride + (r.x - x) as usize * 4;
+                let from = offset + (row - y) as usize * stride + (r.x - x) as usize * 4;
                 let Some(src) = data.get(from..from + r.w as usize * 4) else {
                     return;
                 };
@@ -331,6 +350,8 @@ pub struct State {
     /// How the app under the pointer wants it to look, and a number that changes with it.
     look: extras::Pointing,
     extras: extras::Extras,
+    /// The graphics chip, once apps may draw with it.
+    chip: Option<chip::Chip>,
 }
 
 struct Visitor;
@@ -446,6 +467,7 @@ impl Server {
             held: vec![],
             look: Default::default(),
             extras: Default::default(),
+            chip: None,
         };
         Ok(Server {
             display,
@@ -1665,7 +1687,7 @@ macro_rules! ignore {
         fn request(_: &mut State, _: &Client, _: &$i, _: <$i as Resource>::Request, _: &$d, _: &DisplayHandle, _: &mut DataInit<'_, State>) {}
     })* };
 }
-ignore!(WlRegion, (); WlCallback, (); WlBuffer, Picture; WlOutput, ());
+ignore!(WlRegion, (); WlCallback, (); WlOutput, ());
 
 impl GlobalDispatch<WlShm, ()> for State {
     fn bind(
@@ -1950,11 +1972,13 @@ impl Dispatch<WlShmPool, Arc<Pool>> for State {
                 init.init(
                     id,
                     Picture {
-                        pool: pool.clone(),
-                        offset: offset as usize,
+                        source: Source::Memory {
+                            pool: pool.clone(),
+                            offset: offset as usize,
+                            stride: stride as usize,
+                        },
                         w: width,
                         h: height,
-                        stride: stride as usize,
                         alpha,
                     },
                 );

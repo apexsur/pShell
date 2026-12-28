@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: pShell
 Source: https://github.com/apexsur/pShell
-Comment: Paths are those of the source. The program is one static file. The libraries and protocol
+Comment: Paths are those of the source. The program holds all it is made of. The libraries and protocol
  descriptions inside it, with their notices, are in licences.txt next to this file. The full licence texts are
  in the folder licences next to it (LICENSE and LICENSES/ in the source).
 
