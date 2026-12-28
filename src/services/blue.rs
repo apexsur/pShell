@@ -15,9 +15,31 @@ pub struct Gadget {
     pub near: bool,
     /// How full its battery is, where it says so.
     pub battery: Option<u8>,
+    /// It says that it plays sound.
+    pub sound: bool,
 }
 impl Gadget {
+    /// Many headphones show up twice: whole, and once more as "Name-LE", which is only for their maker's app and
+    /// plays nothing. For such a half, the name of the whole.
+    pub fn half_of(&self) -> Option<&str> {
+        if self.sound {
+            return None;
+        }
+        let n = self.name.as_str();
+        ["-LE", "_LE", " LE"]
+            .iter()
+            .find_map(|e| n.strip_suffix(e))
+            .or_else(|| ["LE-", "LE_"].iter().find_map(|e| n.strip_prefix(e)))
+            .filter(|n| !n.is_empty())
+    }
     pub fn state(&self) -> String {
+        if self.half_of().is_some() {
+            return match (self.connected, self.paired) {
+                (true, _) => "Connected, but without sound".into(),
+                (_, true) => "Paired, but without sound".into(),
+                _ => "Without sound".into(),
+            };
+        }
         match (self.connected, self.battery) {
             (true, Some(n)) => format!("Connected, battery {n}%"),
             (true, None) => "Connected".into(),
@@ -83,6 +105,11 @@ fn sorted(all: Vec<Gadget>) -> Vec<Gadget> {
         .into_iter()
         .filter(|g| g.paired || g.connected || g.near && !g.name.is_empty() && !nameless(&g.name))
         .collect();
+    // A half that nobody uses is only in the way of the whole.
+    let names: Vec<String> = all.iter().map(|g| g.name.clone()).collect();
+    all.retain(|g| {
+        g.paired || g.connected || !g.half_of().is_some_and(|w| names.iter().any(|n| n == w))
+    });
     all.sort_by_key(|g| {
         (
             !g.connected,
@@ -127,6 +154,7 @@ pub fn look(_scan: bool) -> Option<Vec<Gadget>> {
         connected,
         near: true,
         battery,
+        sound: icon.starts_with("audio"),
     };
     Some(sorted(vec![
         g("Kitchen speaker", "audio-card", false, false, None),
@@ -210,6 +238,15 @@ mod linux {
             .unwrap_or("")
             .to_owned()
     }
+    /// Whether it takes sound, the usual way or as LE Audio.
+    fn plays(p: &Part) -> bool {
+        let all = p.get("UUIDs").and_then(|v| v.try_clone().ok());
+        let all = all.and_then(|v| Vec::<String>::try_from(v).ok());
+        let is = |u: &String| {
+            ["0000110b", "0000111e", "00001108", "0000184e"].contains(&u.get(..8).unwrap_or(""))
+        };
+        text(p, "Icon").starts_with("audio") || all.is_some_and(|l| l.iter().any(is))
+    }
     fn plain(e: zbus::Error) -> String {
         words(&format!("{e:?}")).to_owned()
     }
@@ -235,6 +272,7 @@ mod linux {
                 battery: i
                     .get("org.bluez.Battery1")
                     .and_then(|b| u8::try_from(b.get("Percentage")?).ok()),
+                sound: plays(d),
             })
         };
         Some(sorted(all.iter().filter_map(one).collect()))
@@ -385,6 +423,42 @@ mod tests {
         assert_eq!(glyph("audio-headset"), "headphones");
         assert_eq!(glyph("input-gaming"), "computer");
         assert!(words("MethodError(org.bluez.Error.NotReady)").contains("on first"));
+    }
+
+    #[test]
+    fn half_a_headphone_says_so() {
+        let g = |name: &str, paired, connected, sound| Gadget {
+            path: name.into(),
+            name: name.into(),
+            paired,
+            connected,
+            near: true,
+            sound,
+            ..Default::default()
+        };
+        let names =
+            |l: Vec<Gadget>| -> Vec<String> { sorted(l).into_iter().map(|g| g.name).collect() };
+        let half = g("Example 5-LE", true, true, false);
+        assert_eq!(half.half_of(), Some("Example 5"));
+        assert_eq!(half.state(), "Connected, but without sound");
+        assert_eq!(
+            g("LE_Example", false, false, false).half_of(),
+            Some("Example")
+        );
+        for whole in ["Example 5", "SAMPLE", "-LE"] {
+            assert_eq!(g(whole, true, true, false).half_of(), None);
+        }
+        // With LE Audio such a one does play.
+        assert_eq!(g("Example 5-LE", true, true, true).state(), "Connected");
+        // One in use stays, so that it can be removed. Alone, a new one stays too.
+        let whole = g("Example 5", false, false, true);
+        assert_eq!(
+            names(vec![half, whole.clone()]),
+            ["Example 5-LE", "Example 5"]
+        );
+        let new = g("Example 5-LE", false, false, false);
+        assert_eq!(names(vec![new.clone(), whole]), ["Example 5"]);
+        assert_eq!(names(vec![new]), ["Example 5-LE"]);
     }
 
     #[test]

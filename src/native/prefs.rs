@@ -1223,6 +1223,12 @@ impl Prefs {
         }
         body.push(Item::Head("Around you".into()));
         body.extend(some(false));
+        if let Some(whole) = all.iter().find_map(|g| g.half_of()) {
+            body.push(Item::text(format!(
+                "Headphones can show up twice, and the one with LE in its name plays no sound. Set them to pairing \
+                 mode and choose “{whole}”."
+            )));
+        }
         body.push(Item::text(
             "Tap one of yours to connect or disconnect it. To pair something new, set it to pairing \
              mode, then tap it here.",
