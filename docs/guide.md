@@ -166,6 +166,8 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 
 ## Settings worth knowing
 
+- **Wallpaper and colour > Style:** *Harpia* is always steel and *Monochrome* always grey. The others take the colour
+  you choose or the wallpaper's. Choosing a colour while Harpia is on changes the style to *Tonal*.
 - **Wallpaper and colour > Text on the wallpaper:** *Automatic* writes dark on bright pictures and white on others.
 - **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
 - **Home:** the dock as a plate, or edge to edge as on phones with a home button.

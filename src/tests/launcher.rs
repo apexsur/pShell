@@ -5027,3 +5027,28 @@ fn another_display_size_at_once() {
     assert_eq!(a.l.page_now(), 1);
     assert_eq!(a.l.d.icon, (56.0f32 * 1.6).round() as i32);
 }
+
+/// Harpia is steel whatever the colour is: choosing one there has to do something all the same.
+#[test]
+fn a_chosen_colour_is_seen() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.show("prefs", "Colour");
+    a.wait(1.0);
+    assert_eq!(a.l.cfg.str("style"), "harpia");
+    let steel = a.l.theme.primary;
+    a.choose((3, 6));
+    a.wait(0.5);
+    let red = a.l.theme.primary;
+    assert_eq!(
+        (a.l.cfg.str("style"), a.l.cfg.str("seed")),
+        ("tonal", "#c5221f")
+    );
+    a.choose((3, 2));
+    a.wait(0.5);
+    let green = a.l.theme.primary;
+    assert!(steel != red && red != green && green != steel);
+    // Another style that has colours stays.
+    a.l.cfg.all.insert("style".into(), "vibrant".into());
+    a.choose((3, 0));
+    assert_eq!(a.l.cfg.str("style"), "vibrant");
+}

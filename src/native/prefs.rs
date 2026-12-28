@@ -272,6 +272,9 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                         ("mono", "Monochrome"),
                     ],
                 ),
+                Say(
+                    "Harpia is always steel, and Monochrome grey. Choosing a colour leaves Harpia for Tonal.",
+                ),
                 Switch(
                     "themeApps",
                     "palette",
@@ -1060,7 +1063,7 @@ impl Prefs {
                     None => Item::text("No sound output was found."),
                 },
                 Seeds => {
-                    let now = c.seed();
+                    let now = (c.str("style") != "harpia").then(|| c.seed());
                     let one = |(n, (name, s)): (usize, &(&str, u32))| {
                         // The colour its name says. Styles such as Expressive turn the hue on the way to
                         // the theme, which made Blue look green here.
@@ -1068,7 +1071,7 @@ impl Prefs {
                         Cell {
                             pic: Some(dot(t.primary, cx.k)),
                             label: name.to_string(),
-                            on: now == *s,
+                            on: now == Some(*s),
                             msg: Some((SEED, n as i64)),
                             ..Default::default()
                         }
@@ -2148,7 +2151,13 @@ impl App for Prefs {
                 }
             }
             KEEP => cx.change(Change::Keep(n == 1)),
-            SEED => self.set("seed", format!("#{:06x}", SEEDS[at].1), cx),
+            SEED => {
+                // Harpia is steel whatever the colour is, so the choice would change nothing.
+                if cx.cfg.str("style") == "harpia" {
+                    self.set("style", "tonal", cx);
+                }
+                self.set("seed", format!("#{:06x}", SEEDS[at].1), cx);
+            }
             PAPER if n == -2 => cx.out.push(Out::Go("gallery", String::new())),
             PAPER => {
                 let v = if n < 0 {
