@@ -90,8 +90,8 @@ pub(super) struct Locker {
     pub(super) choices: Vec<(Rect, MenuChoice)>,
     /// What its buttons lie on.
     under: Surface,
-    /// What the lock screen lies on, and for what it was drawn.
-    wall: Option<(String, Surface)>,
+    /// What the lock screen lies on, and for what it was drawn; and the same behind the PIN pad, once that was seen.
+    pub(super) wall: Option<(String, Surface, Option<Surface>)>,
 
     // --- how it moves: see glass.rs
     pub(super) edge: Option<glass::Edge>,
@@ -162,13 +162,23 @@ const NOTE_HIGH: f32 = 70.0;
 impl Launcher {
     /// What the lock screen lies on, without the time. `ridge` is where the first blade of our own wallpaper
     /// begins. Kept until something of it changes.
-    fn lock_back(&mut self, asking: bool, ridge: f32, picture: bool) -> Surface {
+    pub(super) fn lock_back(&mut self, asking: bool, ridge: f32, picture: bool) -> Surface {
         let (w, h) = (self.w, self.h);
-        let key = format!("{w} {h} {asking} {ridge} {:?}", self.theme.lit);
-        if let Some((k, s)) = &self.lock.wall
+        let key = format!("{w} {h} {ridge} {:?}", self.theme.lit);
+        if let Some((k, plain, calm)) = &mut self.lock.wall
             && *k == key
         {
-            return s.clone();
+            if !asking {
+                return plain.clone();
+            }
+            if let Some(s) = calm {
+                return s.clone();
+            }
+            // Calm behind the digits, and readable on any picture.
+            let plain = std::mem::take(plain);
+            let s = self.behind_glass(&plain, plain.bounds(), Pane::Page, 0.70);
+            self.lock.wall = Some((key, plain, Some(s.clone())));
+            return s;
         }
         let mut s = Surface::new(w, h);
         if self.cfg.str("wallpaper") == BLADES {
@@ -182,12 +192,12 @@ impl Launcher {
                 s.veil(Rect::new(0, h - h / 4, w, h / 4), 0, 0.0, 0.34);
             }
         }
-        if asking {
-            // Calm behind the digits, and readable on any picture.
-            s = self.behind_glass(&s, s.bounds(), Pane::Page, 0.70);
+        if !asking {
+            self.lock.wall = Some((key, s.clone(), None));
+            return s;
         }
-        self.lock.wall = Some((key, s.clone()));
-        s
+        self.lock.wall = Some((key, s, None));
+        self.lock_back(asking, ridge, picture)
     }
 
     /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
