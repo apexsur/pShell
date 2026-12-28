@@ -18,7 +18,7 @@ use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
     wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 const LEFT: u32 = 0x110;
@@ -49,6 +49,17 @@ struct State {
     /// Which finger of the compositor is which of ours, and where it is.
     fingers: [Option<(i32, f32, f32)>; 10],
     mouse: (f32, f32),
+    /// The keys that are down.
+    keys: Vec<u16>,
+    seats: Vec<Seat>,
+}
+
+/// A seat, and what was asked of it. Each is given back when its last device goes, and asked for anew when one comes.
+struct Seat {
+    seat: wl_seat::WlSeat,
+    touch: Option<wl_touch::WlTouch>,
+    pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
 }
 
 impl State {
@@ -79,6 +90,24 @@ impl State {
     fn let_go(&mut self) {
         for (id, ..) in self.fingers.into_iter().flatten() {
             self.finger(Touch::Cancel, id, None);
+        }
+    }
+    fn key(&mut self, code: u16, down: bool) {
+        if down {
+            if !self.keys.contains(&code) {
+                self.keys.push(code);
+            }
+        } else if self.keys.contains(&code) {
+            self.keys.retain(|k| *k != code);
+        } else {
+            return; // it went down for another window
+        }
+        self.events.push(Event::Key(code, down as i32));
+    }
+    /// Another window has the keyboard now, and is told when they come up.
+    fn keys_up(&mut self) {
+        for code in std::mem::take(&mut self.keys) {
+            self.events.push(Event::Key(code, 0));
         }
     }
 }
@@ -556,7 +585,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             "wl_compositor" => s.compositor = Some(r.bind(name, version.min(4), qh, ())),
             "wl_shm" => s.shm = Some(r.bind(name, 1, qh, ())),
             "xdg_wm_base" => s.wm = Some(r.bind(name, 1, qh, ())),
-            "wl_seat" => drop(r.bind::<wl_seat::WlSeat, _, _>(name, version.min(5), qh, ())),
+            "wl_seat" => s.seats.push(Seat {
+                seat: r.bind(name, version.min(5), qh, ()),
+                touch: None,
+                pointer: None,
+                keyboard: None,
+            }),
             "wl_output" => s.outputs.push((r.bind(name, version.min(2), qh, ()), 1)),
             _ => {}
         }
@@ -664,31 +698,62 @@ impl Dispatch<wl_buffer::WlBuffer, std::sync::Arc<std::sync::atomic::AtomicBool>
 
 impl Dispatch<wl_seat::WlSeat, ()> for State {
     fn event(
-        _: &mut State,
+        s: &mut State,
         seat: &wl_seat::WlSeat,
         e: wl_seat::Event,
         _: &(),
         _: &Connection,
         qh: &QueueHandle<State>,
     ) {
-        // Told again whenever a device comes or goes: each kind is asked for once.
-        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-        static HAVE: AtomicU32 = AtomicU32::new(0);
-        if let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(c),
-        } = e
-        {
-            let new = c.bits() & !HAVE.fetch_or(c.bits(), Relaxed);
-            let new = wl_seat::Capability::from_bits_truncate(new);
-            if new.contains(wl_seat::Capability::Touch) {
-                seat.get_touch(qh, ());
+        use wl_seat::Capability;
+        let wl_seat::Event::Capabilities { capabilities } = e else {
+            return;
+        };
+        // Kinds that we don't know are no reason to miss the others.
+        let have = Capability::from_bits_truncate(capabilities.into());
+        let Some(own) = s.seats.iter_mut().find(|x| x.seat == *seat) else {
+            return;
+        };
+        // Told again whenever a device comes or goes. What was asked for before one came back stays silent.
+        let (mut fingers, mut keys) = (false, false);
+        // Before version 3 they can't be given back, only forgotten.
+        let old = seat.version() < 3;
+        if !have.contains(Capability::Touch) {
+            if let Some(t) = own.touch.take() {
+                fingers = true;
+                if !old {
+                    t.release();
+                }
             }
-            if new.contains(wl_seat::Capability::Pointer) {
-                seat.get_pointer(qh, ());
+        } else if own.touch.is_none() {
+            own.touch = Some(seat.get_touch(qh, ()));
+        }
+        if !have.contains(Capability::Pointer) {
+            if let Some(p) = own.pointer.take() {
+                fingers = true;
+                if !old {
+                    p.release();
+                }
             }
-            if new.contains(wl_seat::Capability::Keyboard) {
-                seat.get_keyboard(qh, ());
+        } else if own.pointer.is_none() {
+            own.pointer = Some(seat.get_pointer(qh, ()));
+        }
+        if !have.contains(Capability::Keyboard) {
+            if let Some(k) = own.keyboard.take() {
+                keys = true;
+                if !old {
+                    k.release();
+                }
             }
+        } else if own.keyboard.is_none() {
+            own.keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+        // Nobody says any more that these come up.
+        if fingers {
+            s.let_go();
+        }
+        if keys {
+            s.keys_up();
         }
     }
 }
@@ -770,15 +835,18 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
         _: &Connection,
         _: &QueueHandle<State>,
     ) {
-        if let wl_keyboard::Event::Key {
-            key,
-            state: WEnum::Value(k),
-            ..
-        } = e
-            && (1..=255).contains(&key)
-        {
-            let down = k == wl_keyboard::KeyState::Pressed;
-            s.events.push(Event::Key(key as u16, down as i32));
+        match e {
+            wl_keyboard::Event::Key {
+                key: key @ 1..=255,
+                state: WEnum::Value(k),
+                ..
+            } => match k {
+                wl_keyboard::KeyState::Pressed => s.key(key as u16, true),
+                wl_keyboard::KeyState::Released => s.key(key as u16, false),
+                _ => {}
+            },
+            wl_keyboard::Event::Leave { .. } => s.keys_up(),
+            _ => {}
         }
     }
 }
@@ -787,3 +855,162 @@ delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use wayland_server::protocol::{
+        wl_keyboard as keyboard, wl_pointer as pointer, wl_seat as seat, wl_touch as touch,
+    };
+    use wayland_server::{self as server, Resource};
+
+    /// A compositor with nothing but a seat.
+    #[derive(Default)]
+    struct Host {
+        seat: Option<seat::WlSeat>,
+        pointers: Vec<pointer::WlPointer>,
+        gone: usize,
+    }
+    impl server::GlobalDispatch<seat::WlSeat, ()> for Host {
+        fn bind(
+            h: &mut Host,
+            _: &server::DisplayHandle,
+            _: &server::Client,
+            new: server::New<seat::WlSeat>,
+            _: &(),
+            init: &mut server::DataInit<'_, Host>,
+        ) {
+            h.seat = Some(init.init(new, ()));
+        }
+    }
+    impl server::Dispatch<seat::WlSeat, ()> for Host {
+        fn request(
+            h: &mut Host,
+            _: &server::Client,
+            _: &seat::WlSeat,
+            r: seat::Request,
+            _: &(),
+            _: &server::DisplayHandle,
+            init: &mut server::DataInit<'_, Host>,
+        ) {
+            match r {
+                seat::Request::GetPointer { id } => h.pointers.push(init.init(id, ())),
+                seat::Request::GetKeyboard { id } => drop(init.init(id, ())),
+                seat::Request::GetTouch { id } => drop(init.init(id, ())),
+                _ => {}
+            }
+        }
+    }
+    impl server::Dispatch<pointer::WlPointer, ()> for Host {
+        fn request(
+            h: &mut Host,
+            _: &server::Client,
+            _: &pointer::WlPointer,
+            r: pointer::Request,
+            _: &(),
+            _: &server::DisplayHandle,
+            _: &mut server::DataInit<'_, Host>,
+        ) {
+            if let pointer::Request::Release = r {
+                h.gone += 1;
+            }
+        }
+    }
+    impl server::Dispatch<keyboard::WlKeyboard, ()> for Host {
+        fn request(
+            _: &mut Host,
+            _: &server::Client,
+            _: &keyboard::WlKeyboard,
+            _: keyboard::Request,
+            _: &(),
+            _: &server::DisplayHandle,
+            _: &mut server::DataInit<'_, Host>,
+        ) {
+        }
+    }
+    impl server::Dispatch<touch::WlTouch, ()> for Host {
+        fn request(
+            _: &mut Host,
+            _: &server::Client,
+            _: &touch::WlTouch,
+            _: touch::Request,
+            _: &(),
+            _: &server::DisplayHandle,
+            _: &mut server::DataInit<'_, Host>,
+        ) {
+        }
+    }
+
+    #[test]
+    fn a_mouse_that_comes_back_works_again() {
+        let mut display = server::Display::<Host>::new().unwrap();
+        let mut dh = display.handle();
+        dh.create_global::<Host, seat::WlSeat, _>(5, ());
+        let (a, b) = UnixStream::pair().unwrap();
+        dh.insert_client(a, std::sync::Arc::new(())).unwrap();
+        let conn = Connection::from_socket(b).unwrap();
+        let mut queue = conn.new_event_queue::<State>();
+        conn.display().get_registry(&queue.handle(), ());
+        let (mut host, mut s) = (Host::default(), State::default());
+        let mut talk = |host: &mut Host, s: &mut State| {
+            for _ in 0..4 {
+                conn.flush().unwrap();
+                display.dispatch_clients(host).unwrap();
+                display.flush_clients().unwrap();
+                if let Some(r) = queue.prepare_read() {
+                    let _ = r.read(); // there may be nothing
+                }
+                queue.dispatch_pending(s).unwrap();
+            }
+        };
+        talk(&mut host, &mut s);
+        let seat = host.seat.clone().unwrap();
+        let mouse = seat::Capability::Pointer;
+        seat.capabilities(mouse);
+        talk(&mut host, &mut s);
+        // Another device comes: the mouse is still the same one.
+        seat.capabilities(mouse | seat::Capability::Keyboard);
+        talk(&mut host, &mut s);
+        assert_eq!((host.pointers.len(), host.gone), (1, 0));
+        let press = |p: &pointer::WlPointer, state| p.button(1, 0, LEFT, state);
+        press(&host.pointers[0], pointer::ButtonState::Pressed);
+        talk(&mut host, &mut s);
+        assert_eq!(s.events.len(), 1);
+        // Unplugged with the button down, that isn't held for ever.
+        seat.capabilities(seat::Capability::Keyboard);
+        talk(&mut host, &mut s);
+        assert_eq!(host.gone, 1);
+        assert!(matches!(
+            s.events[..],
+            [
+                Event::Touch(Touch::Down, ..),
+                Event::Touch(Touch::Cancel, ..)
+            ]
+        ));
+        seat.capabilities(mouse | seat::Capability::Keyboard);
+        talk(&mut host, &mut s);
+        assert_eq!(host.pointers.len(), 2);
+        assert!(host.pointers[1].is_alive());
+        press(&host.pointers[1], pointer::ButtonState::Pressed);
+        talk(&mut host, &mut s);
+        assert!(matches!(s.events[2..], [Event::Touch(Touch::Down, ..)]));
+    }
+
+    #[test]
+    fn keys_come_up_when_another_window_has_the_keyboard() {
+        const ALT: u16 = 56;
+        const TAB: u16 = 15;
+        let mut s = State::default();
+        s.key(ALT, true);
+        s.key(TAB, true);
+        s.keys_up();
+        s.key(ALT, false); // for the other window
+        let want = [(ALT, 1), (TAB, 1), (ALT, 0), (TAB, 0)].map(|(k, v)| Event::Key(k, v));
+        assert_eq!(s.events, want);
+        // And again as before.
+        s.key(TAB, true);
+        s.key(TAB, false);
+        assert_eq!(s.events[4..], [Event::Key(TAB, 1), Event::Key(TAB, 0)]);
+    }
+}
