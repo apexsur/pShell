@@ -40,7 +40,7 @@ fn defaults() -> Map<String, Value> {
     let more = json!({
         "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "wifiStyle": "arcs", "signalStyle": "steps", "signalWord": true, "nightLight": false, "nightAuto": false, "nightWarmth": 0.55, "chargeShow": true, "tapToLock": true, "showNotifIcons": true, "fontScale": 1.0,
         "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "tapToWake": false, "lockOnStart": true, "lockNotes": true,
-        "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
+        "displaySize": 1.0, "modes": {}, "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
         "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "deskSpaces": 4, "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdShow": "always", "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
         "termSize": 13.0, "termKeys": true, "termColors": true, "termAuto": false,
@@ -140,7 +140,7 @@ impl Config {
 
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 31] = [
+        const UNSEEN: [&str; 33] = [
             "wallpaperDaily",
             "wallpaperDay",
             "nightLight",
@@ -172,6 +172,9 @@ impl Config {
             "termSize",
             "termColors",
             "settingsPage",
+            // The session sees to these itself.
+            "displaySize",
+            "modes",
         ];
         !UNSEEN.contains(&key)
     }

@@ -904,3 +904,33 @@ fn the_search_calculates() {
         ("36", Panel::All)
     );
 }
+
+#[test]
+fn windows_follow_the_display_size_and_stay_on_the_screen() {
+    let mut l = desk();
+    l.show("calculator", "");
+    let t = run(&mut l, 1.0, 0.3);
+    let own = l.desk.own[0].win.task;
+    l.desk_windows(vec![win(1, 100, 100, false), win(2, 860, 480, true)]);
+    l.desk_orders();
+    l.set_scale(1.3);
+    l.resize(1280, 800, 0);
+    assert_eq!((l.desk.own[0].l.scale(), l.scale()), (1.3, 1.3));
+    // A lower resolution: what was at the far corner is still there, whoever it belongs to.
+    l.set_scale(1.0);
+    l.resize(1024, 768, 0);
+    run(&mut l, t, 0.3);
+    let area = l.desk_area();
+    for w in l.desk.wins.clone() {
+        let f = l.frame_of(&w);
+        assert_eq!(f.clip(&area), f, "{}", w.title);
+    }
+    let r = rect(&l, 2);
+    assert!(l.desk_orders().contains(&Mouse::Place(2, r)));
+    let o = l.desk.own.iter().find(|o| o.win.task == own).unwrap();
+    assert_eq!(
+        (o.l.w, o.l.h, o.l.scale()),
+        (o.win.rect.w, o.win.rect.h, 1.0)
+    );
+    assert_eq!((o.pic.w, o.pic.h), (o.l.w, o.l.h));
+}

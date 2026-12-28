@@ -98,7 +98,9 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Apps" => "uninstall delete hidden show programs packages",
         "Colour" => "accent material theme background corners round radius",
         "Home" => "labels apps rows columns date glance",
-        "Display" => "font scale dark theme sleep timeout animations motion",
+        "Display" => {
+            "font scale zoom display size resolution refresh rate hz mode monitor dark theme sleep timeout animations motion"
+        }
         "Notifications" => "volume mute dnd",
         "Network" => "wifi cellular internet airplane",
         "Bluetooth" => "pair connect devices speaker mouse",

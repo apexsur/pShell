@@ -3,6 +3,7 @@
 
 use super::moves::Peek;
 use super::*;
+use crate::display::{self, Display};
 
 /// What the device says about itself. Something it doesn't have is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +20,8 @@ pub struct System {
     /// The colours of the screen can be made warmer.
     pub can_warm: bool,
     pub torch: Option<bool>,
+    /// Said by the session, not by the services.
+    pub display: Display,
 }
 
 /// The desktop shows its two parts by themselves.
@@ -34,6 +37,9 @@ pub(super) enum Side {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     Refresh,
+    /// Another mode for the display, or its own; then whether to keep it.
+    Mode(Option<display::Mode>),
+    Keep(bool),
     Wifi(bool),
     Bluetooth(bool),
     Airplane(bool),
@@ -938,6 +944,7 @@ impl Launcher {
     pub fn set_system(&mut self, mut s: System) {
         s.can_sleep |= self.system.can_sleep; // said once, by another service
         s.can_warm |= self.system.can_warm;
+        s.display = self.system.display.clone();
         if s != self.system {
             // The finger knows better than a report that is already old.
             let held = self.shade.hold;
@@ -960,6 +967,22 @@ impl Launcher {
             self.settings_slider(settings::Control::Volume);
             self.shade_changed();
             self.draw_host();
+        }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn display(&self) -> &Display {
+        &self.system.display
+    }
+    /// What Settings offers for the display, and whether it asks about a new mode.
+    pub fn set_display(&mut self, d: Display) {
+        if d == self.system.display {
+            return;
+        }
+        self.system.display = d;
+        self.draw_host();
+        for t in self.desk.own.iter().map(|o| o.win.task).collect::<Vec<_>>() {
+            self.in_pane(t, |l| l.draw_host());
         }
     }
 
@@ -1005,7 +1028,7 @@ impl Launcher {
         self.notes_changed();
     }
     /// From one of our own apps.
-    pub(super) fn local_note(&mut self, app: &str, from: &str, title: &str, body: &str) {
+    pub fn local_note(&mut self, app: &str, from: &str, title: &str, body: &str) {
         // Counts down from the top, clear of the ids other programs get.
         let id = self
             .shade

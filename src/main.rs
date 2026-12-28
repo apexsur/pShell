@@ -5,6 +5,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod apps;
 mod config;
+mod display;
 mod draw;
 mod launcher;
 mod native;
@@ -60,6 +61,11 @@ impl Options {
         } else {
             scale_for(w, h, mm)
         }
+    }
+    /// The same with the display size from the settings.
+    pub fn sized(&self, w: i32, h: i32, mm: Option<(u32, u32)>, saved: f32) -> f32 {
+        let k = self.display_scale(w, h, mm);
+        k * display::size(saved, k, w, h)
     }
 }
 
@@ -338,6 +344,7 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
         brightness: Some(0.6),
         volume: Some(0.35),
         gadget: String::new(),
+        display: Default::default(),
     });
     for i in 1..4 {
         l.note(launcher::Note {
@@ -389,7 +396,7 @@ fn run() -> Result<(), String> {
         let mut l = Launcher::new(
             o.size.0,
             o.size.1,
-            o.display_scale(o.size.0, o.size.1, None),
+            o.sized(o.size.0, o.size.1, None, cfg.num("displaySize")),
             cfg,
             apps,
         )?;
@@ -407,6 +414,12 @@ fn run() -> Result<(), String> {
                 airplane: Some(false),
                 brightness: Some(0.65),
                 volume: Some(0.42),
+                ..Default::default()
+            });
+            let k = o.display_scale(l.w, l.h, None);
+            l.set_display(display::Display {
+                sizes: display::sizes(k, l.w, l.h),
+                size: l.scale() / k,
                 ..Default::default()
             });
             let start = std::time::Instant::now();

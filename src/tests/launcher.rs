@@ -4404,3 +4404,141 @@ fn corners_from_square_to_round() {
     assert_eq!((round::by(10.0), round::end(20)), (16.0, 10.0));
     round::set(1.0);
 }
+
+/// The display as Settings hears of it from the session.
+fn display(k: f32, w: i32, h: i32) -> crate::display::Display {
+    use crate::display::{Display, Mode, sizes};
+    let mode = |w, h, hz| Mode { w, h, hz };
+    Display {
+        sizes: sizes(k, w, h),
+        size: 1.0,
+        modes: vec![
+            mode(1920, 1080, 60),
+            mode(1920, 1080, 50),
+            mode(1280, 720, 60),
+        ],
+        ..Default::default()
+    }
+}
+impl Hand {
+    fn prefs(&self) -> &host::Host {
+        &self.l.hosts.all[self.l.host_at().expect("an app of ours is open")]
+    }
+    /// Taps something in Settings by what it says.
+    fn choose(&mut self, m: crate::native::Msg) {
+        let (r, roll) = self.prefs().tap_at(m).expect("it is there");
+        let at = self.l.host_at().unwrap();
+        self.l.hosts.all[at].roll.x = roll;
+        self.wait(0.1);
+        let (x, y) = r.middle();
+        self.press(x, y);
+        self.wait(0.3);
+    }
+    fn chips(&self, name: &str) -> Vec<(String, bool, crate::native::Msg)> {
+        let mut all = self.prefs().view.body.iter();
+        all.find_map(|i| match i {
+            crate::native::Item::Chips { title, list } if title == name => Some(list.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+    }
+}
+
+#[test]
+fn display_size_and_resolution_on_every_screen() {
+    let all = [
+        (320, 568, 1.0),
+        (568, 320, 1.0),
+        (640, 1136, 2.0),
+        (1136, 640, 2.0),
+        (1280, 800, 1.0),
+        (1920, 1080, 1.0),
+        (2560, 1600, 2.0),
+    ];
+    at_once(&all, |&(w, h, base)| {
+        for size in crate::display::sizes(base, w, h) {
+            let mut a = launcher(w, h, 0, &[]);
+            a.l.set_scale(base * size);
+            a.l.resize(w, h, 0);
+            a.l.set_display(crate::display::Display {
+                size,
+                ..display(base, w, h)
+            });
+            a.l.show("prefs", "Display");
+            a.wait(1.0);
+            assert_eq!(a.l.front(), Some("@prefs"), "{w}x{h} {size}");
+            // Every choice can be reached, on the screen.
+            let sizes = a.chips("Display size");
+            let modes = a.chips("Resolution");
+            assert_eq!(sizes.len() > 1, crate::display::sizes(base, w, h).len() > 1);
+            assert_eq!(modes.len(), 4);
+            assert!(modes[0].1 && modes[0].0 == "Automatic");
+            for (_, _, m) in sizes.iter().chain(&modes) {
+                let (r, _) = a.prefs().tap_at(*m).unwrap();
+                let v = a.prefs().viewport;
+                assert_eq!(r.clip(&v), r, "{w}x{h} {size} {m:?}");
+            }
+            // So can the question.
+            a.l.actions();
+            a.choose(modes[3].2);
+            let mode = a.l.display().modes[2];
+            let try_it = Action::Change(Change::Mode(Some(mode)));
+            assert!(a.l.actions().contains(&try_it), "{w}x{h} {size}");
+            for (keep, n) in [(true, 1), (false, 0)] {
+                a.l.set_display(crate::display::Display {
+                    left: Some(15),
+                    ..display(base, w, h)
+                });
+                assert!(a.l.host_asks());
+                let (r, _) = a.prefs().tap_at((36, n)).unwrap();
+                assert_eq!(r.clip(&Rect::new(0, 0, w, h)), r, "{w}x{h} {size}");
+                a.choose((36, n));
+                assert!(a.l.actions().contains(&Action::Change(Change::Keep(keep))));
+                assert!(!a.l.host_asks());
+            }
+        }
+    });
+}
+
+#[test]
+fn a_display_with_one_mode_offers_none() {
+    let mut a = launcher(640, 1136, 0, &[]);
+    a.l.set_scale(2.0);
+    a.l.resize(640, 1136, 0);
+    let mut d = display(2.0, 640, 1136);
+    d.modes.truncate(1);
+    a.l.set_display(d);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    assert!(a.chips("Resolution").is_empty());
+    assert_eq!(a.chips("Display size").len(), 3);
+}
+
+#[test]
+fn another_display_size_at_once() {
+    let mut a = launcher(640, 1136, 40, &[]);
+    a.l.set_scale(2.0);
+    a.l.resize(640, 1136, 0);
+    a.two_pages();
+    a.l.reload();
+    a.l.page.jump(640.0);
+    a.l.set_display(display(2.0, 640, 1136));
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    let small = a.chips("Display size")[0].clone();
+    assert_eq!(small.0, "80%");
+    a.l.actions();
+    a.choose(small.2);
+    assert_eq!(a.l.cfg.all["displaySize"], serde_json::json!(0.8));
+    assert!(a.l.actions().contains(&Action::Save(vec!["displaySize"])));
+    // What the session does then. Settings stays open, and so does the page of the home screen.
+    let before = a.prefs().view.body.len();
+    a.l.set_scale(1.6);
+    a.l.resize(640, 1136, 0);
+    a.wait(0.5);
+    assert_eq!((a.l.w, a.l.scale()), (640, 1.6));
+    assert_eq!(a.l.front(), Some("@prefs"));
+    assert_eq!(a.prefs().view.body.len(), before);
+    assert_eq!(a.l.page_now(), 1);
+    assert_eq!(a.l.d.icon, (56.0f32 * 1.6).round() as i32);
+}

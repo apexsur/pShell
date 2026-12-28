@@ -5,6 +5,7 @@ use super::storage::bytes;
 use super::*;
 use crate::apps::App as Program;
 use crate::apps::remove::{self, Source};
+use crate::display::Mode;
 use crate::draw::signs;
 use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
@@ -31,6 +32,9 @@ enum P {
     /// Setting, title, smallest, largest, step, unit.
     Range(&'static str, &'static str, f32, f32, f32, Unit),
     Light,
+    /// How large everything is drawn, and the modes of the display.
+    Sizes,
+    Modes,
     Volume,
     Seeds,
     Wallpapers,
@@ -132,6 +136,9 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             &[
                 Head("Brightness"),
                 Light,
+                Head("Size"),
+                Sizes,
+                Modes,
                 Head("Screen"),
                 Range(
                     "screenTimeout",
@@ -654,6 +661,9 @@ const CODE: u16 = 33; // whether a pairing code is right
 const HIDE: u16 = 29; // an app, whether it is shown
 const AWAY: u16 = 30; // an app, to remove
 const MIX: u16 = 28; // one app's volume
+const SIZE: u16 = 34;
+const MODE: u16 = 35; // -1 is the display's own
+const KEEP: u16 = 36; // whether the new mode stays
 /// The search field above that list.
 const FIND: u16 = 9;
 const SETUP: u16 = 60;
@@ -988,6 +998,40 @@ impl Prefs {
                     },
                     None => Item::text("This screen's brightness can't be changed."),
                 },
+                Sizes => {
+                    let d = &cx.sys.display;
+                    if d.sizes.len() < 2 {
+                        Item::text("This screen only has room for one display size.")
+                    } else {
+                        let one = |(n, s): (usize, &f32)| {
+                            let name = if *s == 1.0 {
+                                "Automatic".into()
+                            } else {
+                                shown(*s, Percent)
+                            };
+                            (name, *s == d.size, (SIZE, n as i64))
+                        };
+                        Item::Chips {
+                            title: "Display size".into(),
+                            list: d.sizes.iter().enumerate().map(one).collect(),
+                        }
+                    }
+                }
+                Modes => {
+                    let d = &cx.sys.display;
+                    if d.modes.len() < 2 {
+                        continue;
+                    }
+                    let one = |(n, m): (usize, &Mode)| {
+                        (m.to_string(), d.mode == Some(*m), (MODE, n as i64))
+                    };
+                    let own = ("Automatic".to_owned(), d.mode.is_none(), (MODE, -1));
+                    let all = d.modes.iter().enumerate().map(one);
+                    Item::Chips {
+                        title: "Resolution".into(),
+                        list: std::iter::once(own).chain(all).collect(),
+                    }
+                }
                 Volume => match cx.sys.volume {
                     Some(v) => Item::Slide {
                         glyph: "volume_up",
@@ -1273,6 +1317,23 @@ impl Prefs {
     }
 
     fn dialog(&self, cx: &Cx) -> Option<Dialog> {
+        if let Some(s) = cx.sys.display.left {
+            let s = if s == 1 {
+                "1 second".into()
+            } else {
+                format!("{s} seconds")
+            };
+            return Some(Dialog {
+                title: "Keep this resolution?".into(),
+                body: vec![
+                    Item::text(format!("It goes back by itself in {s}.")),
+                    Item::Buttons(vec![
+                        press("Go back", Look::Quiet, (KEEP, 0)),
+                        press("Keep", Look::Filled, (KEEP, 1)),
+                    ]),
+                ],
+            });
+        }
         if let Some((code, asks)) = &self.code {
             let say = if *asks {
                 "Does the other device show the same code?"
@@ -2009,6 +2070,20 @@ impl App for Prefs {
                     self.set(k, v, cx);
                 }
             }
+            SIZE => {
+                if let Some(s) = cx.sys.display.sizes.get(at) {
+                    // As it reads, and not 0.8999999761581421.
+                    let s = (*s as f64 * 100.0).round() / 100.0;
+                    self.set("displaySize", s, cx);
+                }
+            }
+            MODE => {
+                let mode = cx.sys.display.modes.get(at).filter(|_| n >= 0).copied();
+                if mode != cx.sys.display.mode {
+                    cx.change(Change::Mode(mode));
+                }
+            }
+            KEEP => cx.change(Change::Keep(n == 1)),
             SEED => self.set("seed", format!("#{:06x}", SEEDS[at].1), cx),
             PAPER if n == -2 => cx.out.push(Out::Go("gallery", String::new())),
             PAPER => {
@@ -2313,7 +2388,9 @@ impl App for Prefs {
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
-        if !matches!(self.ask, Ask::Nothing) {
+        if cx.sys.display.left.is_some() {
+            cx.change(Change::Keep(false));
+        } else if !matches!(self.ask, Ask::Nothing) {
             self.ask(Ask::Nothing, None, cx);
         } else if self.two_panes(cx) && !self.query.is_empty() {
             // Back from a search first leaves the search.

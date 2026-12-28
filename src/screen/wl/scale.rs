@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! How large apps draw. A phone has whole steps, so that they draw exactly what is shown. A desktop has the scale
-//! that was set: apps that know the protocol for it are just as sharp there, the others are made smaller.
+//! How large apps draw. A phone has whole steps, so that they draw exactly what is shown, unless somebody chose
+//! another display size. That and a desktop have the scale that was set: apps that know the protocol for it are just as sharp there, the others are made smaller.
 
 use super::*;
 use crate::draw::fit::{self, Scale};
@@ -85,13 +85,16 @@ impl Picture {
 }
 
 impl State {
-    /// Pixels per unit of the apps, for another monitor.
-    pub fn set_scale(&mut self, k: f32) {
-        self.wish = k;
+    /// Pixels per unit of the apps, for another monitor or another display size. `exact`: not in whole steps, also
+    /// without a desktop. The windows hear their new size with the next `set_area`.
+    pub fn set_scale(&mut self, k: f32, exact: bool) {
+        let was = self.k;
+        (self.wish, self.exact) = (k, exact);
         self.rescale();
+        self.scaled |= self.k != was;
     }
     pub(super) fn rescale(&mut self) {
-        let k = if self.desktop {
+        let k = if self.desktop || self.exact {
             Scale::exact(self.wish)
         } else {
             Scale::whole(self.wish)

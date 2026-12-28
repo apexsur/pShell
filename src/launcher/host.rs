@@ -96,6 +96,17 @@ impl Host {
     pub(super) fn place(&self, i: usize) -> Rect {
         self.places[i]
     }
+    /// A button or chip of the page or its dialog, on the screen once the page is scrolled this far.
+    pub(super) fn tap_at(&self, m: native::Msg) -> Option<(Rect, f32)> {
+        let is = |h: &&Hit| matches!(h.what, What::Tap(t) if t == m);
+        let (h, v) = (self.hits.iter().rev().find(is)?, self.viewport);
+        if !h.body {
+            return Some((h.r, self.roll.x));
+        }
+        let to = (h.r.y - v.h / 3).clamp(0, (self.total - v.h).max(0));
+        let r = Rect::new(h.r.x + v.x, h.r.y + v.y - to, h.r.w, h.r.h);
+        Some((r, to as f32))
+    }
     pub(super) fn action(&self, n: usize) -> Option<Rect> {
         let tap = |h: &&Hit| !h.body && matches!(h.what, What::Tap(_));
         self.hits.iter().filter(tap).nth(n).map(|h| h.r)
@@ -206,7 +217,8 @@ impl Launcher {
                         Change::Brightness(v) => y.brightness = Some(v),
                         Change::Volume(v) => y.volume = Some(v),
                         Change::Torch(v) => y.torch = Some(v),
-                        Change::Refresh => {}
+                        Change::Keep(_) => y.display.left = None,
+                        Change::Mode(_) | Change::Refresh => {}
                     }
                     self.actions.push(Action::Change(*c));
                 }

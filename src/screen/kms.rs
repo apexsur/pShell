@@ -2,6 +2,7 @@
 //! The real screen. Each layer of the launcher becomes a plane of the display controller where that is
 //! possible. Where it isn't, the graphics chip puts them together, and without one the processor does.
 
+use crate::display::{self, Listed};
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Id, LAYERS, Launcher, Put};
 use crate::screen::backlight;
@@ -9,10 +10,12 @@ use crate::screen::gpu::{self, Frame, Gpu, Live, Shared};
 use crate::screen::turn::{self, Spin, Turn};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
-    AtomicCommitFlags as Flags, Device as _, Event as Flip, Mode, PlaneType, atomic::AtomicModeReq,
-    connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane, property,
+    AtomicCommitFlags as Flags, Device as _, Event as Flip, Mode, ModeFlags, ModeTypeFlags,
+    PlaneType, atomic::AtomicModeReq, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, plane,
+    property,
 };
 use drm::{ClientCapability, Device as _, control};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -22,6 +25,12 @@ struct Card(File);
 impl AsFd for Card {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+}
+impl Card {
+    /// The same open file once more.
+    fn again(&self) -> Result<Card, String> {
+        self.0.try_clone().map(Card).map_err(text)
     }
 }
 impl drm::Device for Card {}
@@ -80,6 +89,10 @@ pub struct Screen {
     crtc: crtc::Handle,
     con: connector::Handle,
     mode: Mode,
+    /// Which display it is, what modes that has, and one that it didn't take.
+    pub name: String,
+    pub modes: Vec<Listed>,
+    pub refused: Option<display::Mode>,
     /// What it hangs on was unplugged and nothing else is there: the picture goes on for nobody.
     lost: bool,
     planes: Vec<Plane>,
@@ -118,11 +131,11 @@ fn named(card: &Card, set: drm::control::PropertyValueSet) -> Named {
     set.iter().filter_map(one).collect()
 }
 
-/// The monitor to use, and how: the one in use as long as it is connected, otherwise the first that is.
+/// The monitor to use: the one in use as long as it is connected, otherwise the first that is.
 fn monitor(
     card: &Card,
     keep: Option<connector::Handle>,
-) -> Result<Option<(connector::Info, Mode)>, String> {
+) -> Result<Option<connector::Info>, String> {
     let res = card.resource_handles().map_err(text)?;
     let mut all: Vec<_> = res
         .connectors()
@@ -131,10 +144,33 @@ fn monitor(
         .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
         .collect();
     all.sort_by_key(|c| Some(c.handle()) != keep);
-    Ok(all.into_iter().next().map(|c| {
-        let mode = c.modes()[0];
-        (c, mode)
-    }))
+    Ok(all.into_iter().next())
+}
+fn plain(m: &Mode) -> display::Mode {
+    let (w, h) = m.size();
+    display::Mode {
+        w: w as i32,
+        h: h as i32,
+        hz: m.vrefresh(),
+    }
+}
+/// Its modes, in its own order.
+fn listed(con: &connector::Info) -> Vec<Listed> {
+    let one = |m: &Mode| Listed {
+        mode: plain(m),
+        odd: (m.flags()).intersects(ModeFlags::INTERLACE | ModeFlags::DBLSCAN),
+        preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+    };
+    con.modes().iter().map(one).collect()
+}
+/// What a choice of mode is kept under: the display itself, or what it hangs on if it doesn't say.
+fn name(card: &Card, con: &connector::Info) -> String {
+    let edid = (card.get_properties(con.handle()).ok())
+        .and_then(|p| Some(named(card, p).get("EDID")?.1))
+        .filter(|id| *id != 0)
+        .and_then(|id| card.get_property_blob(id).ok());
+    edid.and_then(|e| display::identity(&e))
+        .unwrap_or_else(|| con.to_string())
 }
 
 /// What [`Screen::open`] says when only a monitor is missing.
@@ -147,8 +183,8 @@ fn left_by_firmware(driver: &str) -> bool {
 
 impl Screen {
     /// The same, but a device that starts before its monitor is on waits for that.
-    pub fn wait(plugs: Option<&mut super::plugs::Plugs>) -> Result<Screen, String> {
-        let first = Screen::open();
+    pub fn wait(plugs: Option<&mut super::plugs::Plugs>, modes: &Value) -> Result<Screen, String> {
+        let first = Screen::open(modes);
         let (Some(plugs), Err(e)) = (plugs, &first) else {
             return first;
         };
@@ -158,11 +194,12 @@ impl Screen {
         let mut now = first;
         while now.as_ref().is_err_and(|e| e == NONE) {
             plugs.wait();
-            now = Screen::open();
+            now = Screen::open(modes);
         }
         now
     }
-    pub fn open() -> Result<Screen, String> {
+    /// `modes` are those that were chosen, by display.
+    pub fn open(modes: &Value) -> Result<Screen, String> {
         let mut last = "no screen found".to_string();
         let open = |i| {
             let mut how = File::options();
@@ -176,7 +213,7 @@ impl Screen {
                 .is_ok_and(|d| left_by_firmware(&d.name().to_string_lossy()))
         });
         for card in cards {
-            match Self::on(card, None) {
+            match Self::start(card, None, modes, None) {
                 Ok(s) => return Ok(s),
                 // Another card may fail for another reason, but a monitor can still come to this one.
                 Err(e) if last != NONE => last = e,
@@ -188,17 +225,22 @@ impl Screen {
 
     /// Something about the monitors changed. True when the picture has another size or place now, and everything
     /// has to be shown again.
-    pub fn look_again(&mut self) -> Result<bool, String> {
-        let Some((con, mode)) = monitor(&self.card, Some(self.con))? else {
+    pub fn look_again(&mut self, modes: &Value) -> Result<bool, String> {
+        let Some(con) = monitor(&self.card, Some(self.con))? else {
             self.lost = true;
             return Ok(false);
         };
+        let (name, all) = (name(&self.card, &con), listed(&con));
+        // Another display may take what this one didn't.
+        let refused = self.refused.filter(|_| name == self.name);
+        let mode = con.modes()[display::choose(&all, display::wish(modes, &name), refused)];
         if con.handle() == self.con && mode == self.mode && !self.lost {
+            (self.name, self.modes, self.refused) = (name, all, refused);
             return Ok(false);
         }
         // The same open file: a second one couldn't change what is shown.
-        let card = Card(self.card.0.try_clone().map_err(text)?);
-        let new = Self::on(card, Some((self.con, self.crtc)))?;
+        let card = self.card.again()?;
+        let new = Self::start(card, Some((self.con, self.crtc)), modes, refused)?;
         std::mem::replace(self, new).free();
         Ok(true)
     }
@@ -229,6 +271,10 @@ impl Screen {
         self.card.destroy_dumb_buffer(p.buffer).map_err(text)
     }
 
+    /// The mode in use.
+    pub fn mode(&self) -> display::Mode {
+        plain(&self.mode)
+    }
     pub fn fd(&self) -> RawFd {
         self.card.0.as_raw_fd()
     }
@@ -258,14 +304,47 @@ impl Screen {
         Ok(())
     }
 
+    /// Shows the first picture, in the mode that was chosen or, if the display doesn't take that, in its own.
     /// `was` is the monitor used until now, and what drove it.
-    fn on(card: Card, was: Option<(connector::Handle, crtc::Handle)>) -> Result<Screen, String> {
+    fn start(
+        card: Card,
+        was: Option<(connector::Handle, crtc::Handle)>,
+        modes: &Value,
+        mut refused: Option<display::Mode>,
+    ) -> Result<Screen, String> {
+        let con = monitor(&card, was.map(|w| w.0))?.ok_or(NONE)?;
+        let (name, all) = (name(&card, &con), listed(&con));
+        let wish = display::wish(modes, &name);
+        let own = display::choose(&all, None, None);
+        loop {
+            let at = display::choose(&all, wish, refused);
+            match Self::on(card.again()?, was, &con, con.modes()[at]) {
+                Err(e) if at != own => {
+                    eprintln!("{} doesn't work, so the display chooses: {e}", all[at].mode);
+                    refused = Some(all[at].mode);
+                }
+                s => {
+                    return s.map(|s| Screen {
+                        name,
+                        modes: all,
+                        refused,
+                        ..s
+                    });
+                }
+            }
+        }
+    }
+    fn on(
+        card: Card,
+        was: Option<(connector::Handle, crtc::Handle)>,
+        con: &connector::Info,
+        mode: Mode,
+    ) -> Result<Screen, String> {
         card.set_client_capability(ClientCapability::UniversalPlanes, true)
             .map_err(text)?;
         card.set_client_capability(ClientCapability::Atomic, true)
             .map_err(text)?;
         let res = card.resource_handles().map_err(text)?;
-        let (con, mode) = monitor(&card, was.map(|w| w.0))?.ok_or(NONE)?;
         // Stay with the controller that shows the picture now, if there is one.
         let now = con
             .current_encoder()
@@ -321,6 +400,9 @@ impl Screen {
             crtc,
             con: con.handle(),
             mode,
+            name: String::new(),
+            modes: vec![],
+            refused: None,
             lost: false,
             planes,
             straight: driver == "tegra",
@@ -366,9 +448,10 @@ impl Screen {
         for i in 1..s.planes.len() {
             s.plane(&mut r, i, None)?;
         }
-        s.card
-            .atomic_commit(Flags::ALLOW_MODESET, r)
-            .map_err(|e| format!("can't take over the screen: {e}"))?;
+        if let Err(e) = s.card.atomic_commit(Flags::ALLOW_MODESET, r) {
+            s.free();
+            return Err(format!("can't take over the screen: {e}"));
+        }
         if !s.layered {
             s.find_chip();
         }

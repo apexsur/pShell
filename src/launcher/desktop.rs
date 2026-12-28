@@ -162,7 +162,7 @@ pub(super) struct Desk {
     pub cursor: (f32, f32),
     /// All windows, bottom to top, and those of them that are the server's.
     pub wins: Vec<Win>,
-    others: Vec<Win>,
+    pub others: Vec<Win>,
     pub own: Vec<Own>,
     order: Vec<u32>,
     /// The desktop that is seen, which one each window is on, and the windows of those one doesn't see.
@@ -282,7 +282,7 @@ use crate::draw::cursor;
 impl Launcher {
     // --- where things are ------------------------------------------------
 
-    fn title_bar(&self) -> i32 {
+    pub(super) fn title_bar(&self) -> i32 {
         self.px(38.0)
     }
     /// The bar at the top, unless everything is in the one at the bottom.
@@ -1033,7 +1033,7 @@ impl Launcher {
     }
     /// A window's own place, below its title bar.
     /// `tiled`: it is a part of the desktop.
-    fn desk_place(&mut self, task: u32, r: Rect, tiled: bool) {
+    pub(super) fn desk_place(&mut self, task: u32, r: Rect, tiled: bool) {
         match self.own_mut(task) {
             Some(o) => (o.win.rect, o.win.max) = (r, false),
             None => {

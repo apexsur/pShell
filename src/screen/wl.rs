@@ -309,6 +309,9 @@ pub struct State {
     k: Scale,
     /// The shell's own scale, which on a desktop is the apps' too.
     wish: f32,
+    /// The scale isn't in whole steps, and it is new, so that every window needs another size.
+    exact: bool,
+    scaled: bool,
     scalers: Vec<WpFractionalScaleV1>,
     size: (i32, i32),
     outputs: Vec<WlOutput>,
@@ -436,6 +439,8 @@ impl Server {
             dh,
             k: Scale::whole(scale),
             wish: scale,
+            exact: false,
+            scaled: false,
             scalers: vec![],
             size: (w, h),
             outputs: vec![],
@@ -670,7 +675,8 @@ impl State {
 
     /// Where apps may draw has changed: the keyboard came or went.
     pub fn set_area(&mut self, a: Rect) {
-        if a == self.area {
+        let scaled = std::mem::take(&mut self.scaled);
+        if a == self.area && !scaled {
             return;
         }
         self.area = a;
@@ -678,7 +684,8 @@ impl State {
         let ids: Vec<ObjectId> = self
             .surfs
             .iter()
-            .filter(|s| s.1.is_window() && (self.desktop || Some(s.1.task) == self.front))
+            .filter(|s| s.1.is_window())
+            .filter(|s| self.desktop || scaled || Some(s.1.task) == self.front)
             .map(|s| s.0.clone())
             .collect();
         for id in ids {
@@ -1427,7 +1434,10 @@ impl State {
                 xdg_toplevel::State::Maximized,
                 xdg_toplevel::State::Activated,
             ];
-            top.configure(k.fits(a.w), k.fits(a.h), states(&st));
+            // Between whole steps, over the edge rather than short of it.
+            let whole = k.get().fract() == 0.0;
+            let units = |v| if whole { k.fits(v) } else { k.covers(v) };
+            top.configure(units(a.w), units(a.h), states(&st));
         }
         xdg.configure(serial);
         *configured = true;

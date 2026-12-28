@@ -641,15 +641,16 @@ impl Launcher {
         self.desk_reload();
     }
 
-    /// Pixels per dp, for another monitor. What is drawn follows with the next `resize`.
-    #[cfg(target_os = "linux")]
+    /// Pixels per dp, for another monitor or another display size. What is drawn follows with the next `resize`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn set_scale(&mut self, k: f32) {
         if k != self.k {
             self.k = k;
             self.faces.clear();
             (self.keys_back, self.other_wall) = (None, None);
-            // Never the same as before, so that everything is laid out again.
-            self.w = 0;
+            // Never the same as before, so that everything is laid out again. The page stays.
+            self.page.jump(self.page_now() as f32);
+            self.w = 1;
         }
     }
     #[cfg(target_os = "linux")]
@@ -712,7 +713,7 @@ impl Launcher {
         if (w, h, turn) == (self.w, self.h, self.turn) {
             return;
         }
-        let same = (w, h) == (self.w, self.h);
+        let (same, turned) = ((w, h) == (self.w, self.h), turn != self.turn);
         self.cancel_widget_edit();
         self.stamp_list();
         self.stamp_host();
@@ -749,6 +750,9 @@ impl Launcher {
         self.shade_changed();
         self.shot_away();
         self.edit_shape();
+        if self.desk.on && !turned {
+            self.desk_fit();
+        }
     }
 
     /// Every style of the status bar's signs on a small plate, to choose from.

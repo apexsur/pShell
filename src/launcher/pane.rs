@@ -224,6 +224,37 @@ impl Launcher {
         self.desk.loading = false;
     }
 
+    /// The screen has another size or scale: windows stay on it, and ours are drawn in the new scale.
+    pub(super) fn desk_fit(&mut self) {
+        let (a, bar) = (self.desk_area(), self.title_bar());
+        let least = (self.px(LEAST.0), self.px(LEAST.1));
+        let fit = |r: Rect, bar: i32, least: (i32, i32)| {
+            let (w, h) = (r.w.max(least.0).min(a.w), r.h.max(least.1).min(a.h - bar));
+            let x = r.x.min(a.x + a.w - w).max(a.x);
+            Rect::new(x, r.y.min(a.y + a.h - h).max(a.y + bar), w, h)
+        };
+        let k = self.k;
+        for t in self.desk.own.iter().map(|o| o.win.task).collect::<Vec<_>>() {
+            self.in_pane(t, |l| {
+                let (w, h) = (l.w, l.h);
+                l.set_scale(k);
+                l.resize(w, h, 0);
+            });
+        }
+        let own = self.desk.own.iter().map(|o| (&o.win, least));
+        let all = own.chain(self.desk.others.iter().map(|w| (w, (0, 0))));
+        let moved: Vec<(u32, Rect)> = all
+            .filter(|(w, _)| !(w.max || w.full))
+            .map(|(w, least)| (w, fit(w.rect, if w.bar { bar } else { 0 }, least)))
+            .filter(|(w, r)| w.rect != *r)
+            .map(|(w, r)| (w.task, r))
+            .collect();
+        for (t, r) in moved {
+            self.desk_place(t, r, false);
+        }
+        self.desk_merge();
+    }
+
     /// Time passes in all of our windows. True while something moves in one of them.
     pub(super) fn panes_tick(&mut self, t: f64, dt: f32) -> bool {
         self.desk

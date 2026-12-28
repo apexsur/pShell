@@ -172,6 +172,7 @@ fn look() -> System {
         torch: torch().map(|t| !matches!(read(&t.join("brightness")).as_str(), "" | "0")),
         brightness: None,
         volume: volume(&run(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])),
+        display: Default::default(),
     }
 }
 
@@ -232,7 +233,8 @@ impl Device {
                                 );
                             }
                         }
-                        Change::Brightness(_) => continue,
+                        // Not from here.
+                        Change::Brightness(_) | Change::Mode(_) | Change::Keep(_) => continue,
                         Change::Refresh => {}
                     }
                     ask = true;

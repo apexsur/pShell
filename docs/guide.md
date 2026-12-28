@@ -155,12 +155,16 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
   **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.
 - **Sound:** a volume for each app (needs `pactl`).
+- **Display > Display size:** how large everything is drawn, also in open apps. It follows at once. Only steps that leave
+  room for Settings are offered, so a small screen may have fewer. **Text size** changes only the letters.
+- **Display > Resolution:** for monitors with more than one mode. A new one goes back by itself after 15 seconds unless
+  you keep it. Each display remembers its own; *Automatic* is the one it prefers.
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
   **Show the keyboard** can keep it down while a real one is connected, or never show it. A password on
   the lock screen always gets it, and programs other than the shell's own can have it pulled up by hand.
 - **Terminal:** install a newer Arara for yourself, and undo it.
-- `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size;
+- `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size, and **Display size** starts from there;
   `--skip-setup` or `PSHELL_SKIP_SETUP=1` skips first-start setup for the session.
   You can also skip from the Welcome screen or run setup again from **Settings > About this device**.
 

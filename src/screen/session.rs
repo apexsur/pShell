@@ -2,6 +2,7 @@
 //! The shell on a real screen, from start to end: one round of the loop looks at the clock, the hands, what the
 //! launcher wants done, what the services report and what apps drew, shows a frame, and waits for the next thing.
 
+use crate::display::{self, Display, TRIAL, Trial};
 use crate::draw::cursor;
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::{Action, Change, Id, LEFT, Launcher, Leave, Media, Mouse, Touch, Typing};
@@ -70,6 +71,9 @@ struct Session<'a> {
     o: &'a Options,
     screen: Screen,
     plugs: Option<Plugs>,
+    /// The mode of the display has to be looked at again, and one that waits for somebody to confirm it.
+    again: bool,
+    trial: Option<Trial>,
     l: Launcher,
     /// The server for other apps. The login screen has none: nobody is logged in yet.
     apps: Option<Server>,
@@ -150,11 +154,12 @@ impl<'a> Session<'a> {
     fn new(o: &'a Options, cfg: Config, apps: Vec<App>) -> Result<Session<'a>, String> {
         // Before the screen, so that no change after it is missed.
         let mut plugs = Plugs::new();
-        let mut screen = Screen::wait(plugs.as_mut())?;
+        let mut screen = Screen::wait(plugs.as_mut(), &cfg.all["modes"])?;
         // The one before may have ended while the screen slept. The output itself is on since the line above.
         backlight::set(backlight::ALL.as_ref(), true);
         let scale = o.display_scale(screen.w, screen.h, screen.mm);
-        let mut l = Launcher::new(screen.w, screen.h, scale, cfg, apps)?;
+        let size = display::size(cfg.num("displaySize"), scale, screen.w, screen.h);
+        let mut l = Launcher::new(screen.w, screen.h, scale * size, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
         let as_desktop = o.desktop && !o.greeter;
         if as_desktop {
@@ -195,10 +200,13 @@ impl<'a> Session<'a> {
         let mut apps = if o.greeter {
             None
         } else {
-            Server::new(l.w, l.h, scale, area_of(&l))
+            Server::new(l.w, l.h, l.scale(), area_of(&l))
                 .inspect_err(|e| eprintln!("apps can't open: {e}"))
                 .ok()
         };
+        if let Some(a) = &mut apps {
+            a.s.set_scale(l.scale(), size != 1.0);
+        }
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
         }
@@ -212,6 +220,8 @@ impl<'a> Session<'a> {
             o,
             screen,
             plugs,
+            again: false,
+            trial: None,
             l,
             apps,
             live: None,
@@ -247,6 +257,7 @@ impl<'a> Session<'a> {
         s.l.found_home_button(s.inputs.home_button());
         s.l.desk_keyboard(s.inputs.keyboard());
         s.saved = s.written();
+        s.show_display();
         Ok(s)
     }
 
@@ -276,6 +287,7 @@ impl<'a> Session<'a> {
         if self.o.seconds.is_some_and(|s| t - 1.0 > s) || self.demo.as_ref().is_some_and(shown) {
             return Ok(Next::End);
         }
+        self.trial_ends(t);
         self.plugged();
         self.turn_along(t);
         self.warm_up(t);
@@ -350,8 +362,10 @@ impl<'a> Session<'a> {
             new.all.insert("desktop".into(), true.into());
         }
         let repaint = self.l.cfg.redraw_needed(&new);
+        self.again |= self.l.cfg.all["modes"] != new.all["modes"];
         self.l.cfg = new;
         self.follow_desktop();
+        self.follow_size();
         if repaint {
             self.l.reload();
             if let Some(a) = &mut self.apps {
@@ -384,12 +398,26 @@ impl<'a> Session<'a> {
 
     /// A monitor came, went or changed: goes on with the one there is now.
     fn plugged(&mut self) {
-        if self.waiting || self.spin.is_some() || !self.plugs.as_mut().is_some_and(|p| p.news()) {
+        if self.waiting || self.spin.is_some() {
+            return;
+        }
+        let news = self.plugs.as_mut().is_some_and(|p| p.news());
+        if !(std::mem::take(&mut self.again) || news) {
             return;
         }
         self.settle();
-        match self.screen.look_again() {
-            Ok(false) => return,
+        let modes = (self.trial.as_ref()).map_or(&self.l.cfg.all["modes"], |t| &t.modes);
+        let looked = self.screen.look_again(modes);
+        // The new mode was refused, or that display is gone: back to what is saved.
+        let s = &self.screen;
+        let over = |t: &mut Trial| looked.is_err() || t.failed(&s.name, s.refused);
+        if self.trial.take_if(over).is_some() {
+            self.again = looked.is_ok();
+            let (title, body) = ("Resolution", "The display didn't take it.");
+            self.l.local_note("Settings", "prefs", title, body);
+        }
+        match looked {
+            Ok(false) => return self.show_display(),
             Ok(true) => {
                 if let Some(a) = self.apps.as_mut().filter(|a| a.s.has_chip()) {
                     a.s.change_chip(self.screen.for_apps());
@@ -398,20 +426,108 @@ impl<'a> Session<'a> {
             Err(e) => {
                 // The old one stays, and the next change is another chance.
                 eprintln!("{e}");
-                return;
+                return self.show_display();
             }
         }
-        let k = (self.o).display_scale(self.screen.w, self.screen.h, self.screen.mm);
         self.screen.turn = self.screen.turned(self.l.turn(), &self.l.cfg);
         // Another screen is not warm yet.
         self.warm = (0.0, 0.0);
         self.l.set_can_warm(self.screen.warms());
+        self.lay_out();
+        self.show_display();
+        if self.l.is_dark() {
+            // A new mode lights it.
+            self.screen.light(false);
+        }
+    }
+
+    /// Another mode was chosen in Settings. It is only saved once somebody can see it.
+    fn try_mode(&mut self, mode: Option<display::Mode>) {
+        let (s, saved) = (&mut self.screen, &self.l.cfg.all["modes"]);
+        // It gets another chance.
+        s.refused = None;
+        let modes = display::with(saved, &s.name, mode);
+        let new = display::choose(&s.modes, mode, None);
+        if s.modes.get(new).is_none_or(|l| l.mode == s.mode()) {
+            // Nothing changes that anybody could see.
+            return self.keep_modes(modes);
+        }
+        self.trial = Some(Trial {
+            display: s.name.clone(),
+            modes,
+            until: self.now() + TRIAL,
+        });
+        self.again = true;
+    }
+    /// Whether the new mode stays.
+    fn end_trial(&mut self, keep: bool) {
+        let Some(t) = self.trial.take() else { return };
+        if keep {
+            self.keep_modes(t.modes);
+        } else {
+            self.again = true;
+            self.show_display();
+        }
+    }
+    fn keep_modes(&mut self, modes: serde_json::Value) {
+        self.l.cfg.all.insert("modes".into(), modes);
+        act(&self.l, Action::Save(vec!["modes"]), self.o.dry);
+        self.saved = self.written();
+        self.show_display();
+    }
+    /// Nobody confirmed the new mode in time. Until then Settings counts the seconds.
+    fn trial_ends(&mut self, t: f64) {
+        let left = self.trial.as_ref().map(|v| v.left(t));
+        match left {
+            Some(None) => self.end_trial(false),
+            Some(left) if left != self.l.display().left => self.show_display(),
+            _ => {}
+        }
+    }
+
+    /// The scale this screen has by itself, and the step of the display size that was chosen for it.
+    fn size(&self) -> (f32, f32) {
+        let s = &self.screen;
+        let k = self.o.display_scale(s.w, s.h, s.mm);
+        let saved = self.l.cfg.num("displaySize");
+        (k, display::size(saved, k, s.w, s.h))
+    }
+    /// Another display size was chosen.
+    fn follow_size(&mut self) {
+        let (k, size) = self.size();
+        if k * size != self.l.scale() {
+            self.settle();
+            // It is drawn again in its new size.
+            self.screen.no_pointer();
+            self.lay_out();
+        }
+        self.show_display();
+    }
+    /// Tells Settings what there is to choose from.
+    fn show_display(&mut self) {
+        let ((k, size), t, s) = (self.size(), self.now(), &self.screen);
+        let modes = (self.trial.as_ref()).map_or(&self.l.cfg.all["modes"], |t| &t.modes);
+        let all = display::modes(&s.modes);
+        self.l.set_display(Display {
+            sizes: display::sizes(k, s.w, s.h),
+            size,
+            mode: display::wish(modes, &s.name)
+                .filter(|m| all.contains(m) && s.refused != Some(*m)),
+            modes: all,
+            left: self.trial.as_ref().and_then(|v| v.left(t)),
+        });
+    }
+
+    /// Everything gets the size and the scale that the screen has now.
+    fn lay_out(&mut self) {
+        let (k, size) = self.size();
+        let k = k * size;
         let (w, h) = self.screen.turn.size();
         self.l.set_scale(k);
         self.l.resize(w, h, self.screen.turn.n);
         self.all_again();
         if let Some(a) = &mut self.apps {
-            a.s.set_scale(k);
+            a.s.set_scale(k, size != 1.0);
             a.s.set_size(w, h);
             a.s.set_area(area_of(&self.l));
             a.s.set_desktop(self.l.desktop(), self.l.desk_bar());
@@ -713,6 +829,8 @@ impl<'a> Session<'a> {
     fn do_it(&mut self, a: Action) {
         use crate::services::sounds::Ask;
         match a {
+            Action::Change(Change::Mode(m)) => self.try_mode(m),
+            Action::Change(Change::Keep(yes)) => self.end_trial(yes),
             Action::Change(c) => self.device.change(c),
             Action::Open(p) => system::open_file(&p),
             Action::Run(a) => system::start(&a),
@@ -731,7 +849,7 @@ impl<'a> Session<'a> {
             Action::NoteOpen(n) => self.device.note(n, true),
             Action::Radio(r) => self.device.radio(r),
             Action::NoteGone(n) => self.device.note(n, false),
-            Action::Save(_) => {
+            a @ Action::Save(_) => {
                 if !self.o.greeter && !self.o.dry {
                     theme_others(&self.l);
                 }
@@ -740,6 +858,9 @@ impl<'a> Session<'a> {
                 // Whoever turned it off meant it, however it was started.
                 self.as_desktop &= self.l.cfg.on("desktop");
                 self.follow_desktop();
+                self.follow_size();
+                // All settings may be as they were at first.
+                self.again |= matches!(&a, Action::Save(k) if k.contains(&"modes"));
                 act(&self.l, a, self.o.dry);
                 self.saved = self.written();
             }
@@ -1078,7 +1199,7 @@ impl<'a> Session<'a> {
         if self.waiting {
             return 100.0;
         }
-        if self.moving {
+        if self.moving || self.again {
             return 4.0;
         }
         if self.shots.saving.is_some()
@@ -1090,6 +1211,7 @@ impl<'a> Session<'a> {
         }
         let step = self.demo.as_ref().and_then(|d| d.steps.get(d.next));
         let next = step.map_or(f64::MAX, |s| s.0).min(self.minute);
+        let next = self.trial.as_ref().map_or(next, |v| next.min(v.until));
         ((next - self.now()) * 1000.0).clamp(1.0, 1000.0 * self.l.clock_wait())
     }
 
