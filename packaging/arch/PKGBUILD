@@ -1,7 +1,7 @@
 # Maintainer: apexsur <apexsur@users.noreply.github.com>
 # Build and install: makepkg -si
 pkgname=pshell
-pkgver=26.12.7
+pkgver=26.12.8
 pkgrel=1
 pkgdesc='Android-style Material 3 shell for Linux phones and tablets'
 arch=('x86_64' 'aarch64' 'armv7h')
