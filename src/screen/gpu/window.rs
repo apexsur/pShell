@@ -54,10 +54,16 @@ impl Gpu {
                 .iter()
                 .all(|&(what, n)| g.config(c, what) == n)
         };
-        g.begin((0x31d8, display), window, 3, plain)?;
+        // Only the blur needs version 3. A chip without it still draws everything else.
+        let version = g.begin((0x31d8, display), window, &[3, 2], plain)?;
         // SAFETY: the display is started and the context current. The shell waits for the compositor by itself.
         unsafe { (pace.interval)(g.display, 0) };
-        g.blur = blur::Blur::new(&g)
+        let blur = if version < 3 {
+            Err("the chip has only OpenGL ES 2".into())
+        } else {
+            blur::Blur::new(&g)
+        };
+        g.blur = blur
             .inspect_err(|e| eprintln!("the processor blurs: {e}"))
             .ok();
         Ok(g)

@@ -420,7 +420,8 @@ impl Gpu {
             }
         }
         let shows = |g: &Gpu, c: Ptr| g.config(c, 0x302e) as u32 == XR24;
-        self.begin((0x31d7, self.device), self.surface, 2, shows)
+        self.begin((0x31d7, self.device), self.surface, &[2], shows)
+            .map(drop)
     }
 
     fn config(&self, c: Ptr, what: c_int) -> c_int {
@@ -430,15 +431,16 @@ impl Gpu {
         v
     }
 
-    /// Starts EGL and OpenGL ES of at least this version, on what the platform calls a display and a window. `fits`
-    /// says which format is the right one.
+    /// Starts EGL and OpenGL ES, on what the platform calls a display and a window. `fits` says which format is the
+    /// right one. Gives the first of these versions that the chip has.
     fn begin(
         &mut self,
         (platform, native): (c_uint, Ptr),
         onto: Ptr,
-        version: c_int,
+        versions: &[c_int],
         fits: impl Fn(&Gpu, Ptr) -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<c_int, String> {
+        let mut have = 0;
         // SAFETY: as above.
         unsafe {
             self.display = (self.egl.display)(platform, native, std::ptr::null());
@@ -463,9 +465,15 @@ impl Gpu {
             let mut all = all[..n.clamp(0, 128) as usize].iter().copied();
             let config = all.find(|c| fits(self, *c));
             let config = config.ok_or("it can't draw what the display shows")?;
-            let version = [0x3098, version, 0x3038];
-            self.context =
-                (self.egl.context)(self.display, config, std::ptr::null_mut(), version.as_ptr());
+            for &version in versions {
+                let ask = [0x3098, version, 0x3038];
+                self.context =
+                    (self.egl.context)(self.display, config, std::ptr::null_mut(), ask.as_ptr());
+                if !self.context.is_null() {
+                    have = version;
+                    break;
+                }
+            }
             if self.context.is_null() {
                 return Err(self.failed("no context"));
             }
@@ -494,7 +502,7 @@ impl Gpu {
         }
         self.prepare()?;
         self.import = self.imports(&can);
-        Ok(())
+        Ok(have)
     }
 
     fn text(&self, what: c_uint) -> String {
