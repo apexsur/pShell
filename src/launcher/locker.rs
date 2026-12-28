@@ -585,7 +585,7 @@ impl Launcher {
             }
             for i in 0..list {
                 let r = Rect::new(cx, y, cw, card);
-                s.shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
+                s.soft_shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
                 self.glass()(&mut s, r, round::by(24.0 * k), &self.theme, k);
                 let n = self.shade.notes[i].clone();
                 self.note_card(&mut s, r, &n, hide.then_some("Unlock to read"));

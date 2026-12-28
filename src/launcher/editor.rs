@@ -644,7 +644,7 @@ impl Launcher {
             let p = Rect::new((self.w - w) / 2, c.y + c.h - h - self.px(14.0), w, h);
             let pad = self.px(18.0);
             let s = &mut self.layers[Id::Edit as usize].s;
-            s.shadow(p, h as f32 / 2.0, 10.0 * k, 2, 0.4);
+            s.soft_shadow(p, h as f32 / 2.0, 10.0 * k, 2, 0.4);
             let face = self.theme.container_highest;
             steel::plate(s, p, [h as f32 / 2.0; 4], face, &self.theme, k);
             let (x, y) = (p.x + pad, p.y as f32 + h as f32 * 0.5 + 5.0 * k);
