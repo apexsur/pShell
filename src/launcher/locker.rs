@@ -54,10 +54,14 @@ pub(super) struct Locker {
     shake: Option<(Surface, f32)>,
     pub(super) hint: String,
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
+    /// It was locked again since that was asked: the answer lets nobody in.
+    late: bool,
     pub(super) hits: Vec<(Rect, Press)>,
     /// How far it is pushed up.
     pub(super) up: Spring,
     pub(super) from: Option<(f32, f32)>,
+    /// Unlocked, and only still on its way up: it is in nobody's way any more.
+    pub(super) leaves: bool,
     lit: Option<Press>,
     /// When the finger came down, to hold a shortcut rather than brush it.
     down_at: f64,
@@ -120,9 +124,11 @@ impl Locker {
             shake: None,
             hint: String::new(),
             busy: None,
+            late: false,
             hits: vec![],
             up: Spring::new(0.0, 16.0, 0.5),
             from: None,
+            leaves: false,
             lit: None,
             down_at: 0.0,
             scan: false,
@@ -200,6 +206,10 @@ impl Launcher {
 
     /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
+        !self.lock.leaves && self.lock_shows()
+    }
+    /// Also while it leaves.
+    fn lock_shows(&self) -> bool {
         self.lock.on && !(self.front() == Some("@call") && self.settled())
     }
     /// At the start of the session.
@@ -213,7 +223,8 @@ impl Launcher {
         if self.greeting() {
             return;
         }
-        if !self.lock.on {
+        // While it leaves, something may have been opened below it already.
+        if !self.lock.on || self.lock.leaves {
             self.shade.open.jump(0.0);
             if self.front() != Some("@call") {
                 self.hide_keys(true);
@@ -222,15 +233,16 @@ impl Launcher {
             self.close_recents();
             self.owners.clear();
         }
-        self.lock.on = true;
+        (self.lock.on, self.lock.leaves) = (true, false);
         (self.lock.again, self.lock.misses) = (0.0, 0);
+        self.lock.late = self.lock.busy.is_some();
         self.lock.up.jump(0.0);
         self.lock_reset();
     }
     /// Makes this the login screen. It stays until somebody is logged in.
     pub fn greet(&mut self, people: Vec<crate::users::people::Person>) {
         self.lock.people = people;
-        (self.lock.on, self.lock.asking) = (true, true);
+        (self.lock.on, self.lock.asking, self.lock.leaves) = (true, true, false);
         self.draw_lock();
     }
     fn greeting(&self) -> bool {
@@ -255,6 +267,13 @@ impl Launcher {
         self.draw_lock();
     }
     pub(super) fn unlock(&mut self) {
+        if !self.lock.on || self.lock.leaves {
+            return;
+        }
+        // A finger that is still on it has nothing to hold any more.
+        self.lock.leaves = true;
+        (self.lock.from, self.lock.lit) = (None, None);
+        self.owners.retain(|o| o.1 != Owner::Lock);
         if self.lock.asking && self.glassy() && !self.greeting() {
             // The pad goes up with the sheet, all of it there, and nothing on it is pressed any more.
             if let Some(f) = &mut self.lock.fade {
@@ -1015,7 +1034,7 @@ impl Launcher {
         self.lock.count = secret.chars().count();
         let mut vault = Vault::load(self.cfg.dir());
         let (send, got) = channel();
-        self.lock.busy = Some(got);
+        (self.lock.busy, self.lock.late) = (Some(got), false);
         let person = self.lock.people.get(self.lock.who).map(|p| p.name.clone());
         std::thread::spawn(move || {
             let r = match person {
@@ -1035,7 +1054,7 @@ impl Launcher {
     /// The fingerprint reader has news.
     pub fn finger_said(&mut self, v: crate::services::finger::Verdict) {
         use crate::services::finger::Verdict;
-        if !self.lock.scan {
+        if !self.lock.scan || self.lock.leaves {
             return;
         }
         let hint = match v {
@@ -1187,7 +1206,9 @@ impl Launcher {
         if let Some(Ok((vault, good, why))) = self.lock.busy.as_ref().map(|b| b.try_recv()) {
             self.lock.busy = None;
             self.lock.vault = vault;
-            if good && self.greeting() {
+            if std::mem::take(&mut self.lock.late) {
+                self.draw_lock();
+            } else if good && self.greeting() {
                 self.actions.push(Action::Leave(Leave::Out));
             } else if good {
                 self.lock.count = 0;
@@ -1224,8 +1245,8 @@ impl Launcher {
         if self.lock.from.is_none() {
             self.lock.up.step(dt);
         }
-        if self.lock.up.to > 0.0 && !self.lock.up.moving() && self.lock.from.is_none() {
-            self.lock.on = false;
+        if self.lock.leaves && !self.lock.up.moving() {
+            (self.lock.on, self.lock.leaves) = (false, false);
             self.lock.asking = false;
             self.lock.up.jump(0.0);
             (self.lock.edge, self.lock.fade, self.lock.stretch) = (None, None, None);
@@ -1286,7 +1307,7 @@ impl Launcher {
 
     pub(super) fn lock_put(&self) -> Option<Put> {
         let up = self.lock.up.x.round().clamp(0.0, self.h as f32) as i32;
-        (self.locked() && up < self.h).then(|| Put {
+        (self.lock_shows() && up < self.h).then(|| Put {
             id: Id::Lock,
             from: Rect::new(0, up, self.w, self.h - up),
             to: Rect::new(0, 0, self.w, self.h - up),

@@ -38,6 +38,9 @@ impl Hand {
         for _ in 0..(s * 60.0) as i32 {
             self.t += 1.0 / 60.0;
             self.l.tick(self.t, 1.0 / 60.0);
+            if self.l.desktop() {
+                self.l.desk_paint(&[], &mut |_, _, _| {});
+            }
             let scene = self.l.scene();
             assert!(scene.len() <= 3, "{scene:?}");
             // The first Tegras add up the upper two layers where both are. Allowed only while an icon is carried.
@@ -1547,6 +1550,301 @@ fn unlocking_with_a_finger() {
     a.wait(1.0);
     assert!(a.l.lock.on, "after five wrong ones only the PIN helps");
     std::fs::remove_dir_all(d).unwrap();
+}
+
+impl Hand {
+    /// Swipes a lock screen without a PIN away.
+    fn swipe_in(&mut self) {
+        let (x, h) = (self.l.w as f32 / 2.0, self.l.h as f32);
+        self.pull((x, h * 0.8), (x, h * 0.3));
+        assert!(self.l.lock.on && self.l.lock.up.to == h, "it is on its way");
+    }
+    /// One finger along these places, one every frame. The lock screen may only go further away meanwhile.
+    fn along(&mut self, places: &[(f32, f32)], what: &str) {
+        let mut up = self.l.lock.up.x;
+        let last = places.len() - 1;
+        for (i, (x, y)) in places.iter().enumerate() {
+            let t = if i == 0 { Touch::Down } else { Touch::Move };
+            self.l.finger(t, 0, *x, *y, self.t);
+            if i == last {
+                self.l.finger(Touch::Up, 0, *x, *y, self.t);
+            }
+            self.wait(1.01 / 60.0);
+            let l = &self.l.lock;
+            assert!(!l.on || l.up.x >= up, "{what}: back at {i}");
+            up = l.up.x;
+        }
+        self.wait(1.0);
+        assert!(!self.l.lock.on, "{what}: it stays");
+    }
+}
+
+/// Once it is unlocked, no finger brings the lock screen back.
+#[test]
+fn a_lock_screen_that_leaves_is_gone() {
+    use crate::services::finger::Verdict;
+    for (w, h) in [(412, 869), (320, 568), (1280, 800)] {
+        for (glass, blur) in [(true, true), (true, false), (false, false)] {
+            let (mut a, d) = pinned(&format!("leaves{w}{glass}{blur}"), w, h);
+            a.l.cfg.all.insert("lockGlass".into(), glass.into());
+            a.l.cfg.all.insert("blur".into(), blur.into());
+            let (x, y) = (w as f32 / 2.0, h as f32 / 2.0);
+            let tap = vec![(x, y); 3];
+            let hold = vec![(x, y); 50];
+            let way = |y1: f32| (0..=10).map(|i| (x, y + y1 * i as f32 / 10.0)).collect();
+            let (up, down): (Vec<_>, Vec<_>) = (way(-y * 0.7), way(y * 0.7));
+            for by in ["finger", "pad and finger", "swipe"] {
+                if by == "swipe" {
+                    std::fs::remove_file(d.join("lock.json")).unwrap();
+                }
+                for (name, places) in [("tap", &tap), ("hold", &hold), ("up", &up), ("down", &down)]
+                {
+                    for after in [0.0, 0.05, 0.15, 0.3] {
+                        a.l.lock_now();
+                        a.wait(0.5);
+                        if by == "swipe" {
+                            a.swipe_in();
+                        } else {
+                            if by != "finger" {
+                                a.pull((x, h as f32 * 0.9), (x, y));
+                                a.wait(0.5);
+                            }
+                            a.l.finger_said(Verdict::Match);
+                        }
+                        a.wait(after);
+                        a.along(places, &format!("{w} {glass} {by} {name} {after}"));
+                        // Whatever that opened.
+                        a.l.shade.open.jump(0.0);
+                        a.l.close_over();
+                        a.l.home();
+                        a.wait(1.0);
+                    }
+                }
+            }
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+}
+
+/// It is as if it were gone already: what is below it can be used.
+#[test]
+fn touches_reach_what_is_below_a_leaving_lock_screen() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        let mut a = launcher(w, h, 3, &[]);
+        a.wait(0.5);
+        let icon = a.icon(&a.l.placed[0].0.clone());
+        let (x, y) = (w as f32 / 2.0, h as f32);
+        a.l.lock_now();
+        a.wait(0.5);
+        a.swipe_in();
+        a.press(icon.0, icon.1);
+        assert!(a.l.lock.on, "still on its way");
+        assert!(a.l.window.is_some(), "the app opens");
+        a.wait(1.5);
+        a.l.home();
+        a.l.window = None;
+        a.wait(1.0);
+        a.l.lock_now();
+        a.wait(0.5);
+        a.swipe_in();
+        a.pull((x, y * 0.6), (x, y * 0.1));
+        a.wait(1.0);
+        assert!(a.l.opened() && !a.l.lock.on);
+    }
+}
+
+/// A finger that was on the lock screen as it was unlocked in another way does nothing any more.
+#[test]
+fn a_finger_left_on_the_lock_screen_lets_go() {
+    use crate::services::finger::Verdict;
+    for pad in [false, true] {
+        let (mut a, d) = pinned(&format!("lefton{pad}"), 412, 869);
+        a.l.lock_now();
+        a.wait(0.5);
+        if pad {
+            a.pull((206.0, 780.0), (206.0, 430.0));
+            a.wait(0.5);
+        }
+        a.l.finger(Touch::Down, 0, 206.0, 700.0, a.t);
+        a.wait(0.1);
+        a.l.finger(Touch::Move, 0, 206.0, 600.0, a.t);
+        a.l.finger_said(Verdict::Match);
+        a.wait(0.1);
+        let up = a.l.lock.up.x;
+        assert!(up > 0.0, "it doesn't wait for the finger");
+        a.l.finger(Touch::Move, 0, 206.0, 690.0, a.t);
+        a.wait(0.05);
+        assert!(a.l.lock.up.x > up);
+        a.l.finger(Touch::Up, 0, 206.0, 690.0, a.t);
+        a.wait(1.0);
+        assert!(!a.l.lock.on && !a.l.opened() && a.l.front().is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn locking_again_while_it_leaves() {
+    use crate::services::finger::Verdict;
+    for (w, h) in [(412, 869), (1280, 800)] {
+        for desk in [false, true] {
+            let (mut a, d) = pinned(&format!("again{w}{desk}"), w, h);
+            a.l.set_desktop(desk);
+            let (x, y) = (w as f32 / 2.0, h as f32);
+            for power in [false, true] {
+                for after in [0.0, 0.05, 0.15, 0.3] {
+                    a.l.lock_now();
+                    a.wait(0.5);
+                    a.l.finger_said(Verdict::Match);
+                    a.wait(after);
+                    // A finger is busy below it as it locks.
+                    a.l.finger(Touch::Down, 0, x, y * 0.6, a.t);
+                    a.wait(0.02);
+                    assert!(a.l.lock.on && !a.l.locked());
+                    if power {
+                        a.l.power_button(true, a.t);
+                        a.l.power_button(false, a.t);
+                        assert!(a.l.is_dark() && a.l.locked());
+                        a.l.set_screen(true);
+                    } else {
+                        a.l.lock_now();
+                    }
+                    a.l.actions();
+                    a.l.finger(Touch::Move, 0, x, y * 0.1, a.t);
+                    a.l.finger(Touch::Up, 0, x, y * 0.1, a.t);
+                    a.pull((x, 3.0), (x, y * 0.8));
+                    a.press(x, y * 0.5);
+                    a.l.hard_key(125, 1);
+                    a.l.hard_key(125, 0);
+                    for _ in 0..60 {
+                        a.wait(1.01 / 60.0);
+                        assert!(a.l.locked() && a.l.mouse_taps() && a.l.lock.up.x == 0.0);
+                        assert!(a.l.scene().iter().all(|p| p.id == Id::Lock));
+                    }
+                    assert!(a.l.front().is_none() && !a.l.opened() && a.l.shade.open.x == 0.0);
+                    assert!(
+                        !a.l.actions()
+                            .iter()
+                            .any(|x| matches!(x, Action::Launch(_) | Action::Finger(..)))
+                    );
+                }
+            }
+            // And the PIN still opens it.
+            a.pin("1234");
+            assert!(!a.l.lock.on);
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+}
+
+/// The right PIN, but the power button was pressed before it was checked.
+#[test]
+fn a_late_answer_does_not_unlock() {
+    for (n, power) in [false, true].into_iter().enumerate() {
+        let (mut a, d) = pinned(&format!("late{n}"), 412, 869);
+        a.l.lock_now();
+        a.wait(0.5);
+        for c in "1234".chars() {
+            a.l.lock_hard(Key::Char(c));
+        }
+        a.l.lock_hard(Key::Enter);
+        assert!(a.l.lock.busy.is_some());
+        if power {
+            a.l.power_button(true, a.t);
+            a.l.power_button(false, a.t);
+            assert!(a.l.is_dark());
+        } else {
+            a.l.lock_now();
+        }
+        while a.l.lock.busy.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.wait(0.02);
+        }
+        a.wait(1.0);
+        assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+        assert!(a.l.lock.hint.is_empty() && !a.l.lock.asking);
+        // The next one counts again.
+        a.l.set_screen(true);
+        a.wait(0.5);
+        a.pin("1234");
+        assert!(!a.l.lock.on);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn half_a_swipe_does_not_unlock() {
+    for (w, h) in [(412, 869), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        let (x, y) = (w as f32 / 2.0, h as f32 * 0.7);
+        a.l.lock_now();
+        a.wait(0.5);
+        for _ in 0..2 {
+            a.l.finger(Touch::Down, 0, x, y, a.t);
+            for i in 1..=30 {
+                a.wait(1.01 / 60.0);
+                let up = h as f32 * 0.15 * i as f32 / 30.0;
+                a.l.finger(Touch::Move, 0, x, y - up, a.t);
+            }
+            a.wait(0.3);
+            assert!(a.l.locked() && a.l.lock.up.x > 0.0);
+            a.l.finger(Touch::Up, 0, x, y - h as f32 * 0.15, a.t);
+            // It is still locked as it falls back: a tap there is the lock screen's.
+            a.wait(0.05);
+            assert!(a.l.locked());
+            a.press(x, y);
+            a.wait(1.0);
+            assert!(a.l.locked() && a.l.lock.up.x == 0.0 && a.l.front().is_none());
+        }
+    }
+}
+
+/// With windows the session asks who gets the mouse and the fingers: the desktop, as soon as it is unlocked.
+#[test]
+fn the_desktop_can_be_used_while_the_lock_screen_leaves() {
+    for finger in [false, true] {
+        for after in [0.0, 0.05, 0.15, 0.3] {
+            let mut a = launcher(1280, 800, 0, &[]);
+            a.l.set_desktop(true);
+            a.l.desk_windows(vec![super::desktop::Win {
+                task: 1,
+                app: "clock".into(),
+                rect: Rect::new(300, 200, 400, 300),
+                front: true,
+                bar: true,
+                ..Default::default()
+            }]);
+            a.l.lock_now();
+            a.wait(0.5);
+            assert!(a.l.mouse_taps(), "the lock screen gets it");
+            a.swipe_in();
+            a.wait(after);
+            let mut up = a.l.lock.up.x;
+            for (i, x) in [500.0, 520.0, 560.0, 600.0].into_iter().enumerate() {
+                // By the title bar, to the right.
+                assert!(!a.l.mouse_taps() && a.l.lock.on);
+                if finger {
+                    let t = if i == 0 { Touch::Down } else { Touch::Move };
+                    a.l.desk_finger(t, 0, x, 185.0);
+                } else {
+                    a.l.desk_move(x, 185.0);
+                    if i == 0 {
+                        a.l.desk_button(0x110, true);
+                    }
+                }
+                a.wait(1.01 / 60.0);
+                assert!(a.l.lock.up.x > up || !a.l.lock.on);
+                up = a.l.lock.up.x;
+            }
+            if finger {
+                a.l.desk_finger(Touch::Up, 0, 600.0, 185.0);
+            } else {
+                a.l.desk_button(0x110, false);
+            }
+            assert_eq!(a.l.desk.wins[0].rect.x, 400, "the window came along");
+            a.wait(1.0);
+            assert!(!a.l.lock.on && !a.l.mouse_taps());
+        }
+    }
 }
 
 #[test]

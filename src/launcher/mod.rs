@@ -2509,7 +2509,7 @@ impl Launcher {
                 Owner::Pop
             } else if locked {
                 if keys { Owner::Keys } else { Owner::Lock }
-            } else if self.lock.on && y < self.d.status as f32 {
+            } else if self.lock.on && !self.lock.leaves && y < self.d.status as f32 {
                 return; // a call in front of the lock: nothing else is open
             } else if self.edit.on {
                 Owner::Edit
