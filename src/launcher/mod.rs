@@ -13,6 +13,7 @@ use crate::config::{Config, Place};
 use crate::draw::icons;
 use crate::draw::motion::{Roll, Speed, Spring};
 use crate::draw::signs;
+use crate::draw::soft::Soft;
 use crate::draw::steel::{self, Pane};
 use crate::draw::surface::{Rect, Surface, color};
 use crate::draw::text::{Text, Weight};
@@ -1159,7 +1160,7 @@ impl Launcher {
             let n = (dock.len() + self.more.len()) as i32;
             let r = dock_plate(&self.d, n, self.k);
             let radius = (30.0 * self.k).min(r.h as f32 / 2.0);
-            s.shadow(
+            s.soft_shadow(
                 r,
                 radius,
                 14.0 * self.k,
@@ -2036,7 +2037,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let radius = 22.0 * self.k;
         let card = Rect::new(m, m, w, h);
-        s.shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
+        s.soft_shadow(card, radius, m as f32 * 0.9, self.px(3.0), 0.36);
         let face = if t.dark { t.container_high } else { t.plate };
         steel::plate(&mut s, card, [radius; 4], face, t, self.k);
         let mut rows = vec![];
@@ -2124,7 +2125,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let panel = Rect::new(m, m, w, h);
         let radius = 32.0 * self.k;
-        s.shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
+        s.soft_shadow(panel, radius, m as f32 * 0.9, self.px(3.0), 0.38);
         let t = &self.theme;
         let face = if t.dark { t.container_high } else { t.plate };
         steel::plate(&mut s, panel, [radius; 4], face, t, self.k);

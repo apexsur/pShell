@@ -74,7 +74,7 @@ impl Launcher {
         let mut s = Surface::new(w + 2 * m, h + 2 * m);
         let r = Rect::new(m, m, w, h);
         let rim = Rect::new(m - edge, m - edge, w + 2 * edge, h + 2 * edge);
-        s.shadow(rim, 17.0 * k, 11.0 * k, self.px(3.0), 0.5);
+        s.soft_shadow(rim, 17.0 * k, 11.0 * k, self.px(3.0), 0.5);
         s.round(rim, 17.0 * k, 0xffff_ffff);
         let mut face = small(pic, w, h);
         face.cut_corners(face.bounds(), 14.0 * k);

@@ -108,7 +108,7 @@ impl Launcher {
         let m = self.px(RIM);
         let mut s = Surface::new(plate.w + 2 * m, plate.h + 2 * m);
         let at = Rect::new(m, m, plate.w, plate.h);
-        s.shadow(
+        s.soft_shadow(
             at,
             radius,
             11.0 * self.k,
