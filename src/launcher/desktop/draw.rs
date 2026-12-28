@@ -10,6 +10,11 @@ pub(super) const SHADOW: f32 = 40.0;
 /// How round a window's corners are.
 const ROUND: f32 = 14.0;
 
+/// How round they are on this screen.
+pub(super) fn round(l: &Launcher) -> i32 {
+    l.px(round::by(ROUND))
+}
+
 impl Launcher {
     /// Draws what changed, and says where. `windows` draws one app's windows into the part given.
     pub fn desk_paint(
@@ -19,6 +24,8 @@ impl Launcher {
     ) -> Option<Rect> {
         // Something of the shell's is on the layer: the desktop is drawn again when it leaves.
         if self.window.is_some() {
+            self.fly_there();
+            self.fly_drawn();
             self.desk.all = true;
             self.desk.dirty.clear();
             return None;
@@ -27,6 +34,7 @@ impl Launcher {
             self.take_thumbs(windows);
             self.panel_draw();
         }
+        self.fly_take(windows);
         let screen = Rect::new(0, 0, self.w, self.h);
         let mut rects: Vec<Rect> = std::mem::take(&mut self.desk.dirty);
         rects.extend(damage.iter().copied());
@@ -49,6 +57,7 @@ impl Launcher {
             s = Surface::new(self.w, self.h);
         }
         self.paint_desk(&mut s, d, windows);
+        self.fly_drawn();
         self.redraws += (d.w * d.h) as u64;
         self.layers[Id::App as usize].s = s;
         self.layers[Id::App as usize].opaque = true;
@@ -63,6 +72,7 @@ impl Launcher {
     /// or lies between it and the screen. The chip can draw that one, if it can.
     pub fn desk_live(&self) -> Option<(u32, Rect)> {
         let rests = self.desk.on
+            && self.desk.fly.is_none()
             && !self.desk_covered()
             && !self.lock.on
             && !self.recents.on
@@ -287,7 +297,9 @@ impl Launcher {
         let from = full
             .and_then(|t| wins.iter().position(|w| w.task == t))
             .unwrap_or(0);
-        for w in wins[from..].iter().filter(|w| !w.min) {
+        let out = self.fly_out();
+        let there = |w: &&Win| !w.min && out != Some(w.task);
+        for w in wins[from..].iter().filter(there) {
             self.paint_window(s, d, w, windows);
         }
         self.desk
@@ -337,7 +349,7 @@ impl Launcher {
         s.draw(&own, from, part.x, part.y, 1.0);
     }
 
-    fn paint_window(
+    pub(super) fn paint_window(
         &mut self,
         s: &mut Surface,
         d: Rect,

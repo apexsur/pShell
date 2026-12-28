@@ -27,6 +27,8 @@ pub mod cutout;
 mod desktop;
 mod dress;
 mod editor;
+mod gaps;
+mod give;
 mod glass;
 mod host;
 mod keys;
@@ -40,6 +42,7 @@ mod recents;
 pub mod settings;
 mod shade;
 mod shot;
+mod slip;
 mod timepiece;
 mod widgets;
 mod window;
@@ -78,8 +81,11 @@ pub enum Id {
     /// A picture of the screen on its way into the corner, and the editor for pictures.
     Shot,
     Edit,
+    /// What moves by itself over the open shade, and below it the dark that comes and goes with it.
+    Slip,
+    Dim,
 }
-pub const LAYERS: usize = 18;
+pub const LAYERS: usize = 20;
 
 /// A picture, and which part of it changed since the screen last took it.
 #[derive(Default)]
@@ -349,9 +355,12 @@ pub struct Launcher {
     over_at: Rect,
     over_from: (f32, f32),
     zoom: Spring,
+    gaps: gaps::Gaps,
     grip: Grip,
     hit: Hit,
     lit: Option<(Id, Rect, Surface)>,
+    /// How far the icon under the finger is pressed in.
+    sunk: Spring,
     down: (f32, f32),
     last: (f32, f32),
     from: f32,
@@ -576,9 +585,11 @@ impl Launcher {
             over_at: Rect::default(),
             over_from: (0.0, 0.0),
             zoom: Spring::new(1.0, 24.0, 0.004).bouncy(0.76),
+            gaps: Default::default(),
             grip: Grip::None,
             hit: Hit::Nothing,
             lit: None,
+            sunk: Spring::new(0.0, 32.0, 0.02).bouncy(0.65),
             down: (0.0, 0.0),
             last: (0.0, 0.0),
             from: 0.0,
@@ -688,12 +699,15 @@ impl Launcher {
         if self.page.to > last {
             self.page.jump(last);
         }
+        let dock = self.dock_was();
         self.draw_base();
-        self.draw_pages();
+        self.pages_change();
         self.draw_dots();
-        let at = self.roll.x;
+        self.dock_change(dock);
+        let (at, list) = (self.roll.x, self.list_was());
         self.search();
         self.roll.x = at.clamp(0.0, self.roll.max.max(0.0));
+        self.list_change(list);
         self.draw_host();
     }
 
@@ -977,7 +991,9 @@ impl Launcher {
         let now = self.dock_more();
         if now != self.more {
             self.more = now;
+            let dock = self.dock_was();
             self.draw_base();
+            self.dock_change(dock);
         }
     }
 
@@ -1226,13 +1242,7 @@ impl Launcher {
         }
         self.wall_under = Some(self.layers[0].s.clone());
         self.draw_status();
-        if !self.more.is_empty() {
-            // A line between those that stay and those that come and go.
-            let (r, h) = (self.dock_cell(dock.len()), self.d.icon * 6 / 10);
-            let y = r.y + self.px(8.0) + (self.d.icon - h) / 2;
-            let line = Rect::new(r.x, y, self.px(1.0).max(1), h);
-            self.layers[0].s.fill(line, color(ink, 0.35));
-        }
+        self.dock_line();
         for (i, id) in self.dock_all().iter().enumerate() {
             let r = self.dock_cell(i);
             self.draw_app(Id::Base, id, r.x + r.w / 2, r.y + self.px(8.0), r.w, None);
@@ -1242,6 +1252,17 @@ impl Launcher {
         self.draw_caret();
         self.draw_strip(Id::Base, h - self.nav(), ink);
         self.drew(Id::Base, Rect::new(0, 0, w, h));
+        self.dock_drawn();
+    }
+    /// A line in the dock, between those that stay and those that come and go.
+    fn dock_line(&mut self) {
+        if !self.more.is_empty() {
+            let (r, h) = (self.dock_cell(self.dock().len()), self.d.icon * 6 / 10);
+            let y = r.y + self.px(8.0) + (self.d.icon - h) / 2;
+            let line = Rect::new(r.x, y, self.px(1.0).max(1), h);
+            let (ink, _) = self.ink();
+            self.layers[0].s.fill(line, color(ink, 0.35));
+        }
     }
 
     /// Puts the wallpaper back before drawing on it again.
@@ -1651,19 +1672,23 @@ impl Launcher {
         // The home screen changes, and with it what the app list blurs.
         self.behind_ok = false;
         self.unflatten();
+        self.pops_gone();
         let n = self.window();
         self.first = self.page_now().saturating_sub(n / 2).min(self.total() - n);
         let mut s = Surface::new(self.w * n as i32, self.d.pages.h);
         std::mem::swap(&mut self.layers[Id::Pages as usize].s, &mut s);
         let ink = self.cfg.on("labels").then(|| self.ink());
+        let mut drawn = vec![];
         for (id, p) in self.placed.clone() {
             if p.page < self.first || p.page >= self.first + n || self.in_the_air(&id) {
                 continue;
             }
+            drawn.push((id.clone(), p));
             let c = self.cell(p);
             let x = (p.page - self.first) as i32 * self.w + c.x + c.w / 2;
             self.draw_app(Id::Pages, &id, x, self.icon_top(c), c.w, ink);
         }
+        self.pages_drawn(drawn);
         for i in 0..n {
             self.paint_widgets(Id::Pages, self.first + i, i as i32 * self.w, 0);
         }
@@ -1748,6 +1773,7 @@ impl Launcher {
         }
         self.roll.max = (h - self.h) as f32;
         self.stamped = false;
+        self.list_drawn();
         self.drew(Id::Sheet, Rect::new(0, 0, self.w, h));
     }
 
@@ -2263,8 +2289,10 @@ impl Launcher {
     /// The dock changed: lay everything out again, since its icons share the room.
     fn docked(&mut self) {
         self.arrange();
+        let dock = self.dock_was();
         self.draw_base();
         self.draw_pages();
+        self.dock_change(dock);
         self.actions.push(Action::Save(vec!["dock"]));
     }
 
@@ -2287,7 +2315,7 @@ impl Launcher {
         if self.page.to > last {
             self.page.go(last, 0.0);
         }
-        self.draw_pages();
+        self.pages_change();
         self.draw_dots();
         self.actions
             .push(Action::Save(vec!["home", "homeAt", "folders"]));
@@ -2448,27 +2476,45 @@ impl Launcher {
         let mut old = Surface::new(r.w, r.h);
         old.draw(s, r, 0, 0, 1.0);
         if round {
-            match id {
-                Id::Base => self.wipe(r),
-                Id::Sheet => self.sheet_back(r),
-                _ => self.layers[id as usize].s.clear(r, 0),
-            }
-            let by = r.w * 5 / 100;
-            let mut small = old.resized(r.w - 2 * by, r.h - 2 * by);
-            if id == Id::Pages {
-                small.sheen(small.bounds(), 0.0, color(0, 0.24));
-            }
-            self.layers[id as usize]
-                .s
-                .draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
-        } else {
-            s.sheen(r, 0.0, color(self.theme.text, 0.10));
+            self.lit = Some((id, r, old));
+            self.sunk.jump(0.0);
+            self.sunk.go(1.0, 0.0);
+            // The first of it at once, and all of it where nothing moves.
+            return self.sink_icon(1.0 / 60.0);
         }
+        s.sheen(r, 0.0, color(self.theme.text, 0.10));
+        self.lit = Some((id, r, old));
+        self.drew(id, r);
+    }
+    /// The icon under the finger gives way. Only that is drawn.
+    fn sink_icon(&mut self, dt: f32) {
+        if !self.sunk.moving() {
+            return;
+        }
+        let Some((id, r, old)) = self.lit.take() else {
+            return self.sunk.jump(0.0);
+        };
+        self.sunk.step(dt);
+        let p = self.sunk.x.max(0.0);
+        match id {
+            Id::Base => self.wipe(r),
+            Id::Sheet => self.sheet_back(r),
+            _ => self.layers[id as usize].s.clear(r, 0),
+        }
+        let by = (r.w as f32 * 0.06 * p).round() as i32;
+        let mut small = old.resized(r.w - 2 * by, r.h - 2 * by);
+        if id == Id::Pages {
+            small.sheen(small.bounds(), 0.0, color(0, 0.24 * p.min(1.0)));
+        }
+        self.layers[id as usize]
+            .s
+            .draw(&small, small.bounds(), r.x + by, r.y + by, 1.0);
         self.lit = Some((id, r, old));
         self.drew(id, r);
     }
 
     fn unlight(&mut self) {
+        self.sunk.jump(0.0);
         if let Some((id, r, old)) = self.lit.take() {
             let s = &mut self.layers[id as usize].s;
             if r.clip(&s.bounds()) == r {
@@ -2682,6 +2728,7 @@ impl Launcher {
                 (self.down, self.last, self.since) = ((x, y), (x, y), t);
                 self.speed.start(t, x, y);
                 self.caught = false;
+                self.gaps_there();
                 if std::mem::take(&mut self.moves.fading) {
                     self.zoom.jump(1.0);
                 }
@@ -3150,6 +3197,7 @@ impl Launcher {
         self.caret.step(dt);
         self.draw_caret();
         self.zoom.step(dt);
+        self.sink_icon(dt);
         if self.grip != Grip::List {
             self.roll.step(dt);
         }
@@ -3212,7 +3260,10 @@ impl Launcher {
         {
             self.dock_fresh();
         }
+        // Last, because it goes by which layer the icons are on now.
+        let gaps = self.gaps_tick(dt);
         others
+            || gaps
             || self.flat.is_some() && !flat
             || self.page.moving()
             || self.sheet.moving()
@@ -3464,7 +3515,8 @@ impl Launcher {
                 to: all,
             };
             let over = self
-                .shade_put()
+                .fly_put()
+                .or_else(|| self.shade_put())
                 .or(keys)
                 .or_else(|| self.desk_put())
                 .or_else(|| self.level_put())
@@ -3482,6 +3534,9 @@ impl Launcher {
 
     fn scene_below(&mut self, keys: Option<Put>) -> Vec<Put> {
         let (w, h) = (self.w, self.h);
+        if let Some(s) = self.slip_alone() {
+            return s;
+        }
         let shade = self.shade_put();
         let level = if shade.is_none() {
             self.level_put().or_else(|| self.shot_put())

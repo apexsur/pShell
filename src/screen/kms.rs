@@ -889,6 +889,7 @@ impl Screen {
     }
 
     pub fn show(&mut self, l: &mut Launcher) -> io::Result<()> {
+        l.moves.planes = self.layered;
         let scene = l.scene();
         let flags = Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT;
         let bad = |e: String| io::Error::other(e);

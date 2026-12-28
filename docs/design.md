@@ -42,6 +42,12 @@ saturation, then a tint that gets denser the further the light is from it, so th
 picture. It is worked out with fractions on a small copy and rounded once, with a grain, so there are no
 bands. It is drawn once, as something opens, on up to four cores; moving it costs nothing.
 
+Something that is part of a layer at rest gets one of its own (`Id::Slip`) while it moves: the card of a held tile and
+the notifications in the open shade (`slip.rs`), and a window of the desktop (`desktop/fly.rs`). It is drawn there once,
+and once more where it belongs when it arrives. Only small things are drawn for each frame: an icon or a tile under a
+finger (`give.rs`), one cell, the dock, or about two rows of the app list where an icon comes or goes (`gaps.rs`). A touch
+puts all of that at its place at once.
+
 The lock screen (`src/launcher/glass.rs`) is the exception to drawing nothing while things move. As it lifts,
 its lower 66 dp are drawn for each frame, from the layers below. The PIN pad and the time draw the whole
 layer, line by line from two pictures. `glass_speed`, an ignored test, says what a frame of each costs. Without

@@ -615,6 +615,7 @@ fn glass_shows_the_windows_behind_it() {
         w.rect.h = 380;
         l.desk_windows(vec![w]);
         l.desk_orders();
+        l.fly_there(); // at its place at once
         l.desk_paint(&[], &mut { red });
         assert!(
             hue(&l, x, y) > before + 20,
@@ -933,4 +934,134 @@ fn windows_follow_the_display_size_and_stay_on_the_screen() {
         (o.win.rect.w, o.win.rect.h, 1.0)
     );
     assert_eq!((o.pic.w, o.pic.h), (o.l.w, o.l.h));
+}
+
+// --- windows that move ---
+
+/// Stripes, so that a part of a window can be told from another.
+fn stripes(s: &mut Surface, r: Rect, what: Show) {
+    if let Show::Window(t) = what {
+        for y in r.y..r.y + r.h {
+            let c = 0xff00_0000 | t * 0x30_1050 + (y as u32 / 8 % 2) * 0x40_4040;
+            s.clear(Rect::new(r.x, y, r.w, 1), c);
+        }
+    }
+}
+/// Lets it go on for some frames. How many points were drawn after the first of them.
+fn frames(l: &mut Launcher, t: &mut f64, n: usize) -> u64 {
+    let mut first = 0;
+    for i in 0..n {
+        *t += 1.0 / 60.0;
+        l.tick(*t, 1.0 / 60.0);
+        l.desk_paint(&[], &mut stripes);
+        assert!(l.scene().len() <= 3);
+        if i == 0 {
+            first = l.redraws;
+        }
+    }
+    l.redraws - first
+}
+/// It ended, nothing is left of it, and the desktop looks as if it had just been drawn.
+fn landed(l: &mut Launcher, t: &mut f64) {
+    frames(l, t, 60);
+    assert!(!l.fly_moves());
+    assert_eq!(l.layers[Id::Slip as usize].s.w, 1);
+    assert!(l.scene().iter().all(|p| p.id != Id::Slip));
+    let there = l.layers[Id::App as usize].s.clone();
+    l.desk_again();
+    l.desk_paint(&[], &mut stripes);
+    assert!(l.layers[Id::App as usize].s.px == there.px);
+}
+fn slip(l: &mut Launcher) -> Option<Rect> {
+    let s = l.scene().into_iter().find(|p| p.id == Id::Slip);
+    s.map(|p| p.to)
+}
+
+#[test]
+fn windows_move_to_their_places() {
+    for blur in [false, true] {
+        let mut l = empty(&[("blur", blur.into())]);
+        let mut t = 0.0;
+        frames(&mut l, &mut t, 5);
+        let steps: [(&str, fn(&mut Launcher)); 7] = [
+            ("opens", |l| {
+                l.desk_windows(vec![win(1, 300, 200, true)]);
+            }),
+            ("another", |l| {
+                l.desk_windows(vec![win(1, 300, 200, false), win(2, 500, 250, true)]);
+            }),
+            ("snaps", |l| l.desk_snap(2, [0.0, 0.0, 0.5, 1.0])),
+            ("goes", |l| l.desk_min(2)),
+            ("comes back", |l| l.desk_raise(2)),
+            ("large", |l| {
+                let mut w = l.desk.others.clone();
+                let a = l.desk_area();
+                (w[1].max, w[1].free) = (true, w[1].rect);
+                w[1].rect = Rect::new(a.x, a.y + 38, a.w, a.h - 38);
+                l.desk_windows(w);
+            }),
+            ("closes", |l| {
+                let w = l.desk.others[..1].to_vec();
+                l.desk_windows(w);
+            }),
+        ];
+        for (what, f) in steps {
+            f(&mut l);
+            assert!(l.fly_moves(), "{what}");
+            let n = frames(&mut l, &mut t, 6);
+            assert_eq!(n, 0, "{what}: it only moves");
+            let a = slip(&mut l).expect(what);
+            frames(&mut l, &mut t, 1);
+            assert_ne!(slip(&mut l), Some(a), "{what}");
+            assert_eq!(l.desk_live(), None, "{what}: the chip waits");
+            landed(&mut l, &mut t);
+        }
+        assert_eq!(l.desk_live().map(|w| w.0), Some(1));
+    }
+}
+
+#[test]
+fn moving_windows_do_not_wait() {
+    let mut l = empty(&[]);
+    let mut t = 0.0;
+    frames(&mut l, &mut t, 5);
+    l.desk_windows(vec![win(1, 300, 200, true)]);
+    frames(&mut l, &mut t, 4);
+    // Put away while it still comes: from where it is.
+    let was = slip(&mut l).unwrap();
+    l.desk_min(1);
+    frames(&mut l, &mut t, 1);
+    let is = slip(&mut l).unwrap();
+    assert!((is.w - was.w).abs() < 60, "{was:?} {is:?}");
+    landed(&mut l, &mut t);
+    // A press finds it at its place. It is never missing.
+    l.desk_raise(1);
+    frames(&mut l, &mut t, 4);
+    l.desk_move(500.0, 182.0);
+    l.desk_button(LEFT, true);
+    assert_eq!(slip(&mut l).map(|r| r.w), Some(480), "until it is drawn");
+    l.desk_move(520.0, 192.0);
+    frames(&mut l, &mut t, 1);
+    assert!(!l.fly_moves());
+    l.desk_button(LEFT, false);
+    assert_eq!(rect(&l, 1), Rect::new(320, 210, 400, 300));
+    landed(&mut l, &mut t);
+    // One that a hand moves or sizes doesn't move by itself, nor does one that takes another size by itself.
+    let mut w = l.desk.others.clone();
+    w[0].rect.w += 50;
+    l.desk_windows(w);
+    assert!(!l.fly_moves());
+    // Something opens over it.
+    l.desk_min(1);
+    l.desk_raise(1);
+    frames(&mut l, &mut t, 3);
+    l.desk_show(Panel::Start);
+    frames(&mut l, &mut t, 2);
+    assert!(!l.fly_moves());
+    l.desk_shut();
+    landed(&mut l, &mut t);
+    // Another desktop is there at once.
+    l.desk_go(1);
+    assert!(!l.fly_moves());
+    landed(&mut l, &mut t);
 }

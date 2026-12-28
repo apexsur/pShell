@@ -36,6 +36,9 @@ pub enum News {
 /// The card.
 pub(super) struct Quick {
     pub(super) which: Which,
+    /// The tile it came out of, and where the card was drawn last.
+    pub(super) tile: Rect,
+    pub(super) card: Rect,
     nets: Option<Vec<Net>>,
     gadgets: Option<Vec<Gadget>>,
     code: Option<(String, bool)>,
@@ -44,9 +47,11 @@ pub(super) struct Quick {
     note: String,
 }
 
+/// How dark it gets behind the card.
+pub(super) const DARK: f32 = 0.45;
 const HEAD: f32 = 64.0;
 const ROW: f32 = 54.0;
-const FOOT: f32 = 58.0;
+pub(super) const FOOT: f32 = 58.0;
 const MOST: usize = 6;
 
 /// One row: its key, symbol, name, what is below that, and whether it is in use.
@@ -125,8 +130,11 @@ impl Launcher {
             Item::Lock => return self.settings_shortcut("Security"),
             _ => return,
         };
+        let from = self.shade.hits.iter().find(|h| h.1 == i).map(|h| h.0);
         self.shade.quick = Some(Quick {
             which,
+            tile: from.unwrap_or_default(),
+            card: Rect::default(),
             nets: None,
             gadgets: None,
             code: None,
@@ -134,10 +142,12 @@ impl Launcher {
             note: String::new(),
         });
         self.actions.push(Action::Radio(Radio::Watch(which)));
-        self.draw_shade();
+        self.quick_grows();
     }
     pub(super) fn quick_shut(&mut self) {
-        if self.shade.quick.take().is_some() {
+        if self.shade.quick.is_some() {
+            self.quick_shrinks();
+            self.shade.quick = None;
             self.actions.push(Action::Radio(Radio::Rest));
             self.shade_changed();
         }
@@ -157,7 +167,7 @@ impl Launcher {
             }
             _ => return,
         }
-        self.shade_changed();
+        self.quick_news();
     }
 
     pub(super) fn quick_press(&mut self, i: Item) {
@@ -230,25 +240,60 @@ impl Launcher {
         q.map_or(0, |q| self.quick_size(q, room - 2 * m).1 + 2 * m)
     }
 
+    /// Where the card belongs now, and how many rows it shows.
+    pub(super) fn quick_card(&self) -> Option<(usize, Rect)> {
+        let (all, top) = (self.shade_card(), self.shade_top());
+        let q = self.shade.quick.as_ref()?;
+        let (shown, h) = self.quick_size(q, all.h - top - self.px(20.0));
+        let w = (all.w - self.px(36.0)).min(self.px(380.0));
+        let y = (top + (all.h - top - h) / 3).max(top);
+        Some((shown, Rect::new((all.w - w) / 2, y, w, h)))
+    }
+
     /// Over everything else in the shade, which is `all`. Only what is on the card can be touched then.
-    pub(super) fn draw_quick(
+    pub(super) fn draw_quick(&mut self, s: &mut Surface, all: Rect, hits: &mut Vec<(Rect, Item)>) {
+        let Some((shown, card)) = self.quick_card() else {
+            return;
+        };
+        hits.clear();
+        if let Some(q) = &mut self.shade.quick {
+            q.card = card;
+        }
+        if self.slip_dims() {
+            s.sheen(all, 0.0, color(0, DARK));
+        }
+        if self.shade.slip.is_some() {
+            // It is on its way, on a layer of its own.
+            let m = self.slip_rim();
+            let mut own = Surface::new(card.w + 2 * m, card.h + 2 * m);
+            self.paint_quick(&mut own, Rect::new(m, m, card.w, card.h), shown, hits);
+            for h in hits.iter_mut() {
+                (h.0.x, h.0.y) = (h.0.x + card.x - m, h.0.y + card.y - m);
+            }
+            self.slip_set(
+                own,
+                Rect::new(card.x - m, card.y - m, card.w + 2 * m, card.h + 2 * m),
+            );
+        } else {
+            self.paint_quick(s, card, shown, hits);
+        }
+        hits.push((all, Item::QuickShut));
+    }
+
+    /// The card itself.
+    fn paint_quick(
         &mut self,
         s: &mut Surface,
-        all: Rect,
-        top: i32,
+        card: Rect,
+        shown: usize,
         hits: &mut Vec<(Rect, Item)>,
     ) {
         let Some(q) = self.shade.quick.take() else {
             return;
         };
-        hits.clear();
         let (k, t) = (self.k, self.theme.clone());
         let px = |v: f32| (v * k).round() as i32;
-        s.sheen(all, 0.0, color(0, 0.45));
-        let (shown, h) = self.quick_size(&q, all.h - top - px(20.0));
-        let w = (all.w - px(36.0)).min(px(380.0));
-        let y = (top + (all.h - top - h) / 3).max(top);
-        let card = Rect::new((all.w - w) / 2, y, w, h);
+        let (w, h) = (card.w, card.h);
         let radius = round::by(30.0 * k);
         s.shadow(card, radius, 22.0 * k, px(6.0), 0.5);
         let face = if t.dark { t.container_high } else { t.plate };
@@ -373,7 +418,6 @@ impl Launcher {
             x -= px(8.0);
         }
         hits.push((card, Item::QuickCard));
-        hits.push((all, Item::QuickShut));
         self.shade.quick = Some(q);
     }
 }

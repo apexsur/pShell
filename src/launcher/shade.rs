@@ -117,7 +117,7 @@ impl Item {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hold {
+pub(super) enum Hold {
     Nothing,
     Press,
     Pull,
@@ -134,7 +134,7 @@ pub struct Shade {
     pub notes: Vec<Note>,
     pub(super) hits: Vec<(Rect, Item)>,
     card: Rect, // in its layer
-    hold: Hold,
+    pub(super) hold: Hold,
     from: f32,
     /// What a slider had when the finger came down on it.
     slid: f32,
@@ -146,9 +146,9 @@ pub struct Shade {
     /// What is under the finger, as it was before that.
     lit: Option<(Rect, Surface)>,
     /// A notification that was sent away, how far aside it is and how fast it goes.
-    away: Option<(u32, f32, f32)>,
+    pub(super) away: Option<(u32, f32, f32)>,
     /// What was below it, where that began, and how far it still has to come up.
-    closes: Option<(Surface, Rect, Spring)>,
+    pub(super) closes: Option<(Surface, Rect, Spring)>,
     /// When each notification came, as the clock showed it.
     pub(super) came: HashMap<u32, String>,
     /// The volume is shown until then, after a button was pressed.
@@ -157,6 +157,12 @@ pub struct Shade {
     again: f64,
     /// The card of a tile that was held.
     pub(super) quick: Option<radio::Quick>,
+    /// What moves over it at the moment.
+    pub(super) slip: Option<slip::Slip>,
+    /// The tiles as they were drawn, for which look of everything, and those of them that move.
+    pub(super) shown: Vec<give::Shown>,
+    pub(super) drawn: u32,
+    pub(super) give: Vec<give::Give>,
 }
 
 impl Shade {
@@ -182,6 +188,10 @@ impl Shade {
             held: 0,
             again: 0.0,
             quick: None,
+            slip: None,
+            shown: vec![],
+            drawn: 0,
+            give: vec![],
         }
     }
 }
@@ -244,8 +254,19 @@ impl Launcher {
         }
     }
     /// It covers the whole screen, the status bar too.
-    fn shade_all(&self) -> bool {
+    pub(super) fn shade_all(&self) -> bool {
         self.shade_at() == Rect::new(0, 0, self.w, self.h)
+    }
+    /// Where what is on it begins.
+    pub(super) fn shade_top(&self) -> i32 {
+        if self.shade_all() {
+            self.d.status + self.px(10.0)
+        } else {
+            self.px(14.0)
+        }
+    }
+    pub(super) fn shade_card(&self) -> Rect {
+        self.shade.card
     }
     /// Too low for everything below each other: a phone on its side.
     fn shade_low(&self) -> bool {
@@ -424,11 +445,7 @@ impl Launcher {
         let (pad, gap) = (px(18.0), px(12.0));
         // It covers the status bar where it is as wide as the screen, and shows that itself.
         let own = self.shade_all();
-        let top = if own {
-            self.d.status + px(10.0)
-        } else {
-            px(14.0)
-        };
+        let top = self.shade_top();
         let beside = self.shade_low();
         let w = at.w - 2 * pad;
         let half = (w - px(26.0)) / 2;
@@ -505,6 +522,10 @@ impl Launcher {
         let h = if own { at.h } else { h };
         self.shade.card = Rect::new(0, 0, at.w, h);
 
+        let mut tiles: Vec<give::Shown> = (pair.iter().chain(&small))
+            .map(|t| (t.0, Rect::default(), t.3, t.4.clone()))
+            .collect();
+        let kept = self.give_keep(&tiles);
         let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
         if (s.w, s.h) != (at.w, at.h) {
             s = Surface::new(at.w, at.h);
@@ -582,20 +603,40 @@ impl Launcher {
             self.shade_title(&mut s, y, right, shown, &mut hits);
         }
         y += title;
+        // Those that move are on a layer of their own, with the one that just lost its place.
+        let first = self.cards_first();
+        if notes && first != usize::MAX {
+            let r = Rect::new(right.x, y + first as i32 * self.note_step(), right.w, note);
+            let all = self.shade.notes.len().min(shown + 1);
+            let n = (all.saturating_sub(first), shown.saturating_sub(first));
+            self.cards_draw(r, first, n.0, n.1);
+        }
         for i in 0..shown {
             let r = Rect::new(right.x, y, right.w, note);
-            self.shade_note(&mut s, r, i);
+            if i < first {
+                self.shade_note(&mut s, r, i);
+            }
             hits.push((r, Item::Note(self.shade.notes[i].id)));
             y += note + px(8.0);
         }
         let bar = Rect::new((at.w - px(44.0)) / 2, h - px(14.0), px(44.0), px(4.0));
         s.round(bar, 2.0 * k, color(self.theme.text, 0.55));
-        self.draw_quick(&mut s, Rect::new(0, 0, at.w, h), top, &mut hits);
-        self.shade.hits = hits;
+        for t in &mut tiles {
+            t.1 = hits
+                .iter()
+                .find(|h| h.1 == t.0)
+                .map_or(t.1, |h: &(Rect, Item)| h.0);
+        }
+        self.shade.shown = tiles;
         self.layers[Id::Shade as usize].s = s;
+        self.give_go(kept);
         if own {
             self.status_on(Id::Shade, 0, solid(self.theme.text), false);
         }
+        let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
+        self.draw_quick(&mut s, Rect::new(0, 0, at.w, h), &mut hits);
+        self.shade.hits = hits;
+        self.layers[Id::Shade as usize].s = s;
         self.drew(Id::Shade, Rect::new(0, 0, at.w, at.h));
     }
 
@@ -928,7 +969,11 @@ impl Launcher {
             .draw(s, &l, x as f32, mid + 15.0 * k, solid(t.text_dim));
     }
 
-    fn shade_note(&mut self, s: &mut Surface, r: Rect, i: usize) {
+    /// From one notification to the next.
+    pub(super) fn note_step(&self) -> i32 {
+        self.px(NOTE) + self.px(8.0)
+    }
+    pub(super) fn shade_note(&mut self, s: &mut Surface, r: Rect, i: usize) {
         steel::frost(s, r, [round::by(24.0 * self.k); 4], &self.theme, self.k);
         let n = self.shade.notes[i].clone();
         self.note_card(s, r, &n, None);
@@ -1011,7 +1056,9 @@ impl Launcher {
             .notes
             .iter()
             .any(|o| (o.id, &o.title, &o.body) == (n.id, &n.title, &n.body));
+        let there = self.shade.notes.len();
         self.shade.notes.retain(|o| o.id != n.id);
+        let there = self.shade.notes.len() < there;
         if new {
             let now = clock_face(&self.now);
             self.shade.came.insert(n.id, now);
@@ -1025,6 +1072,9 @@ impl Launcher {
         self.shade
             .came
             .retain(|id, _| notes.iter().any(|n| n.id == *id));
+        if !there {
+            self.cards_in();
+        }
         self.notes_changed();
     }
     /// From one of our own apps.
@@ -1104,6 +1154,24 @@ impl Launcher {
     }
 
     pub fn note_gone(&mut self, id: u32) {
+        // The last one leaves to the side, otherwise those below it come up.
+        let at = self.shade.notes.iter().position(|n| n.id == id);
+        let seen = |i: &usize| {
+            self.shade
+                .hits
+                .iter()
+                .any(|h| h.1 == Item::Note(self.shade.notes[*i].id))
+        };
+        if let Some(i) = at.filter(seen) {
+            if i + 1 == self.shade.notes.len() {
+                self.cards_leave(i);
+            } else {
+                self.cards_up(i);
+            }
+        }
+        self.note_out(id);
+    }
+    fn note_out(&mut self, id: u32) {
         if id == SCREENSHOT_NOTE {
             self.shade.screenshot = None;
         }
@@ -1152,6 +1220,7 @@ impl Launcher {
         let (lx, ly) = (x - at.x as f32, y - at.y as f32);
         match what {
             Touch::Down => {
+                self.slip_there();
                 if let Some((id, ..)) = self.shade.away.take() {
                     self.send_away(id);
                 }
@@ -1184,6 +1253,7 @@ impl Launcher {
                 let (dx, dy) = (x - self.down.0, y - self.down.1);
                 if self.shade.hold == Hold::Press && dx.hypot(dy) > 12.0 * self.k {
                     let hit = self.shade_hit(self.down.0 - at.x as f32, self.down.1 - at.y as f32);
+                    self.give_there();
                     self.lift();
                     self.shade.hold = match hit {
                         Some(Item::Note(id)) if dx.abs() > dy.abs() => Hold::Away(id),
@@ -1204,6 +1274,9 @@ impl Launcher {
                 }
             }
             Touch::Up | Touch::Cancel => {
+                if self.shade.hold == Hold::Press {
+                    self.give_back();
+                }
                 self.lift();
                 match std::mem::replace(&mut self.shade.hold, Hold::Nothing) {
                     Hold::Pull => {
@@ -1406,7 +1479,7 @@ impl Launcher {
     }
 
     /// Puts back what a piece of the shade lies on.
-    fn shade_wipe(&self, s: &mut Surface, r: Rect) {
+    pub(super) fn shade_wipe(&self, s: &mut Surface, r: Rect) {
         match &self.shade.soft {
             Some(b) => s.draw(b, r, r.x, r.y, 1.0),
             None => s.clear(r, solid(self.theme.surface)),
@@ -1420,6 +1493,9 @@ impl Launcher {
             return;
         };
         if matches!(i, Item::QuickCard | Item::QuickShut) && r.w > self.px(200.0) {
+            return;
+        }
+        if self.give_in(i, r) {
             return;
         }
         let mut s = std::mem::take(&mut self.layers[Id::Shade as usize].s);
@@ -1492,7 +1568,7 @@ impl Launcher {
             up.go(0.0, 0.0);
             (s, r, up)
         });
-        self.note_gone(id);
+        self.note_out(id);
         self.shade.closes = rest;
     }
     /// What moves inside it by itself.
@@ -1508,11 +1584,13 @@ impl Launcher {
                 && let Some(i) = self.shade_hit(x, y)
                 && i.holds()
             {
+                self.give_there();
                 self.lift();
                 self.shade.hold = Hold::Nothing;
                 self.tile_held(i);
             }
         }
+        let slips = self.slip_tick(dt) | self.give_tick(dt);
         if self.shade.open.x == 0.0 {
             if !self.shade.open.moving() {
                 self.quick_shut();
@@ -1536,7 +1614,7 @@ impl Launcher {
             return true;
         }
         let Some((rest, r, mut up)) = self.shade.closes.take() else {
-            return false;
+            return slips;
         };
         up.step(dt);
         if !up.moving() {
@@ -1613,6 +1691,7 @@ impl Launcher {
             }
             Item::Clear => {
                 self.shade.screenshot = None;
+                self.cards_leave(0);
                 for n in std::mem::take(&mut self.shade.notes) {
                     self.actions.push(Action::NoteGone(n.id));
                 }

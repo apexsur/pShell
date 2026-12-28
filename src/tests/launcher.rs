@@ -3,6 +3,8 @@ use super::radio::Which;
 use super::*;
 use std::path::Path;
 
+mod moving;
+
 struct Hand {
     l: Launcher,
     t: f64,

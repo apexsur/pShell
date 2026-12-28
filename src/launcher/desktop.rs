@@ -9,6 +9,7 @@ use super::pane::{LEAST, OWN, Own};
 use super::*;
 
 mod draw;
+mod fly;
 mod panel;
 pub(super) use panel::Panel;
 
@@ -198,6 +199,10 @@ pub(super) struct Desk {
     pub view: panel::View,
     /// How far the dock is out of the way: 0 it is there, 1 it isn't.
     away: Spring,
+    /// The window that moves by itself, the one that gets a part of the desktop now, and whether that is another one.
+    fly: Option<fly::Fly>,
+    snaps: Option<u32>,
+    hops: bool,
 
     /// Modifier keys that are down: Ctrl, Alt, the one with the logo; and whether that was all since it went down.
     keys: (bool, bool, bool, bool),
@@ -258,6 +263,9 @@ impl Default for Desk {
             panel: Panel::None,
             view: Default::default(),
             away: Spring::new(0.0, 18.0, 0.004),
+            fly: None,
+            snaps: None,
+            hops: false,
             keys: (false, false, false, false),
             touch: false,
             dirty: vec![],
@@ -391,6 +399,7 @@ impl Launcher {
             }
             self.desk_shut();
         }
+        self.fly_there();
         self.desk.on = on;
         self.desk.cursor = (self.w as f32 / 2.0, self.h as f32 / 2.0);
         self.layers[Id::App as usize].opaque = true;
@@ -894,6 +903,7 @@ impl Launcher {
             return;
         }
         let old = std::mem::replace(&mut self.desk.wins, wins);
+        self.fly_starts(&old);
         let new = self.desk.wins.clone();
         let order = |l: &[Win]| l.iter().map(|w| (w.task, w.min)).collect::<Vec<_>>();
         let moved = order(&old) != order(&new);
@@ -947,7 +957,7 @@ impl Launcher {
         (self.desk.drag, self.desk.hint, self.desk.finger) = (None, None, None);
         self.desk.space = n;
         self.desk.view.put_away.clear();
-        self.desk.all = true;
+        (self.desk.all, self.desk.hops) = (true, true);
         self.desk_merge();
     }
     /// Puts a window on another desktop, with what it opened.
@@ -1073,7 +1083,9 @@ impl Launcher {
             r.h -= self.title_bar();
         }
         self.desk_raise(task);
+        self.desk.snaps = Some(task);
         self.desk_place(task, r, true);
+        self.desk.snaps = None;
         self.desk.snapped.insert(task, (free, r));
     }
 
@@ -1260,6 +1272,7 @@ impl Launcher {
     fn press_at(&mut self, code: u32, p: Part, x: f32, y: f32) {
         // Whatever is pressed, the key with the logo was not alone.
         self.desk.keys.3 = false;
+        self.fly_there();
         if !matches!(p, Part::Content(t) if t < OWN) {
             self.desk.todo.push(Mouse::Menus);
         }
@@ -1518,6 +1531,7 @@ impl Launcher {
         let theirs = Mouse::Finger(on, what, id, x, y);
         match what {
             Touch::Down => {
+                self.fly_there();
                 let mut out = vec![];
                 if self.desk.finger.is_none() {
                     self.desk.finger = Some(Finger {
@@ -1808,7 +1822,7 @@ impl Launcher {
 
     /// True while something on the desktop moves, or waits to be drawn.
     pub(super) fn desk_tick(&mut self, t: f64, dt: f32) -> bool {
-        let moves = self.panes_tick(t, dt);
+        let moves = self.panes_tick(t, dt) | self.fly_tick(dt);
         self.desk.view.zoom.step(dt);
         // Resting on the button that makes it large shows how the desktop can be divided.
         if let Part::Max(task) = self.desk.hover
