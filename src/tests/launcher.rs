@@ -3418,6 +3418,77 @@ fn glass_speed() {
     }
 }
 
+/// The slowest moments of what a finger does. Not a test either: `gesture_speed`, like `glass_speed`.
+#[test]
+#[ignore]
+fn gesture_speed() {
+    let (w, h, k) = (828.0f32, 1726.0f32, 2.0);
+    let mut c = Config::load(Path::new("/nonexistent"));
+    c.all.insert("nav".into(), "buttons".into());
+    let mut l = Launcher::new(w as i32, h as i32, k, c, crate::apps::all(false)).unwrap();
+    l.chip = true;
+    l.system.brightness = Some(0.5);
+    l.system.volume = Some(0.5);
+    let mut t = 1.0;
+    // Fingers, each with the time until the next, and what the slowest of them and the slowest frame took, in ms.
+    let mut run = |l: &mut Launcher, name: &str, what: &[(Touch, f32, f32, f64)]| {
+        let (mut hand, mut frame, mut slow) = (0.0f64, 0.0f64, 0);
+        for &(what, x, y, rest) in what {
+            let from = Instant::now();
+            l.finger(what, 0, x, y, t);
+            hand = hand.max(from.elapsed().as_secs_f64() * 1e3);
+            for _ in 0..(rest * 60.0).round().max(1.0) as i32 {
+                t += 1.0 / 60.0;
+                let from = Instant::now();
+                l.tick(t, 1.0 / 60.0);
+                l.scene();
+                let ms = from.elapsed().as_secs_f64() * 1e3;
+                (frame, slow) = (frame.max(ms), slow + (ms > 8.0) as i32);
+            }
+        }
+        println!("{name}: finger {hand:.1} ms, frame {frame:.1} ms, {slow} frames over 8 ms");
+    };
+    let drag = |a: (f32, f32), b: (f32, f32)| {
+        let mut v = vec![(Touch::Down, a.0, a.1, 0.0)];
+        for i in 1..=12 {
+            let k = i as f32 / 12.0;
+            v.push((Touch::Move, a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, 0.0));
+        }
+        v.push((Touch::Up, b.0, b.1, 1.0));
+        v
+    };
+    let tap = |x: f32, y: f32| [(Touch::Down, x, y, 0.05), (Touch::Up, x, y, 1.0)];
+    run(&mut l, "shade, first", &drag((400.0, 4.0), (400.0, 900.0)));
+    assert_eq!(l.shade.open.x, 1.0);
+    let hits = l.shade.hits.clone();
+    for (r, item) in &hits {
+        let (x, y) = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+        if let shade::Item::Light | shade::Item::Sound = item {
+            run(&mut l, "shade, slider", &drag((x, y), (x, y - 90.0)));
+        }
+    }
+    run(&mut l, "shade, closed", &drag((400.0, 1500.0), (400.0, 300.0)));
+    run(&mut l, "shade, again", &drag((400.0, 4.0), (400.0, 900.0)));
+    run(&mut l, "shade, closed", &drag((400.0, 1500.0), (400.0, 300.0)));
+    let from = Instant::now();
+    l.open_settings();
+    println!("settings: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+    run(&mut l, "settings open", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
+    run(&mut l, "settings scrolled", &drag((400.0, 1300.0), (400.0, 800.0)));
+    for page in ["Display", "Home", "Users", "About"] {
+        let from = Instant::now();
+        l.show("prefs", page);
+        println!("page {page}: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+        run(&mut l, "  comes", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
+        run(&mut l, "  scrolled", &drag((400.0, 1300.0), (400.0, 800.0)));
+        run(&mut l, "  tapped", &tap(600.0, 700.0));
+        let from = Instant::now();
+        l.go(nav::Go::Back);
+        println!("  back: {:.1} ms", from.elapsed().as_secs_f64() * 1e3);
+        run(&mut l, "  gone", &[(Touch::Cancel, 0.0, 0.0, 1.0)]);
+    }
+}
+
 /// Going to the PIN pad and back is what a finger waits for: what both lie on is kept, and stays the same.
 #[test]
 fn the_ground_of_the_lock_screen_is_drawn_once() {
