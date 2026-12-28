@@ -821,7 +821,11 @@ impl Prefs {
             ..Default::default()
         };
         cx.out.push(Out::Top);
-        match page {
+        self.look(cx);
+    }
+    /// Finds out what the page shows.
+    fn look(&mut self, cx: &mut Cx) {
+        match self.page {
             "Network" => {
                 cx.change(Change::Refresh);
                 cx.work(|| Nets(wifi::look(true)));
@@ -1893,6 +1897,10 @@ fn languages(listed: &str) -> Vec<(String, String)> {
 
 impl App for Prefs {
     fn opened(&mut self, what: &str, cx: &mut Cx) {
+        if what.is_empty() && !self.page.is_empty() {
+            // Back from the home screen or the recent apps: it is as it was left.
+            return self.look(cx);
+        }
         // A page, and maybe what it is about.
         let (what, about) = what.split_once(':').unwrap_or((what, ""));
         let name = PAGES

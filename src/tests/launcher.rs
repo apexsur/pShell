@@ -5054,3 +5054,107 @@ fn a_chosen_colour_is_seen() {
     a.choose((3, 0));
     assert_eq!(a.l.cfg.str("style"), "vibrant");
 }
+
+/// With the device's home button: out of a page of Settings, and back into it through the recent apps.
+#[test]
+fn settings_come_back_as_they_were_left() {
+    let mut a = launcher(412, 869, 3, &[("nav", "key".into())]);
+    let push = |a: &mut Hand, n: usize| {
+        for _ in 0..n {
+            a.l.home_button(true, a.t);
+            a.wait(0.05);
+            a.l.home_button(false, a.t);
+            a.wait(0.1);
+        }
+        a.wait(1.2);
+    };
+    let title = |a: &Hand| a.prefs().view.title.clone();
+    a.l.open_settings();
+    a.wait(1.0);
+    a.l.show("prefs", "StatusBar");
+    a.wait(1.0);
+    a.pull((200.0, 700.0), (200.0, 300.0));
+    a.wait(1.5);
+    let at = a.l.host_at().unwrap();
+    let (page, rolled) = (title(&a), a.l.hosts.all[at].roll.x);
+    assert!(rolled > 0.0);
+    for _ in 0..3 {
+        push(&mut a, 1);
+        assert_eq!(a.l.front(), None);
+        push(&mut a, 2);
+        assert!(a.l.recents.on);
+        a.press(206.0, 400.0);
+        a.wait(1.2);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        assert_eq!(
+            (title(&a), a.l.hosts.all[at].roll.x),
+            (page.clone(), rolled)
+        );
+    }
+    // Another page can still be asked for.
+    a.l.show("prefs", "Display");
+    a.wait(0.5);
+    assert_ne!(title(&a), page);
+    // Thrown away, it begins with its list again.
+    push(&mut a, 1);
+    push(&mut a, 2);
+    a.pull((206.0, 434.0), (206.0, 100.0));
+    a.wait(0.8);
+    assert!(a.l.recents.list.iter().all(|r| r.0 != settings::PANEL));
+    assert!(a.l.hosts.all.is_empty());
+}
+
+/// The same with a program: it is started once, never closed, and only comes forward again.
+#[test]
+fn programs_stay_through_the_recent_apps() {
+    for way in ["key", "buttons", "swipes"] {
+        let mut a = launcher(412, 869, 3, &[("nav", way.into())]);
+        a.l.launch("x0");
+        a.l.window_ready("x0");
+        a.wait(1.0);
+        for _ in 0..3 {
+            a.l.actions();
+            a.l.go(nav::Go::Home);
+            a.wait(1.2);
+            a.l.go(nav::Go::Recents);
+            a.wait(1.0);
+            a.press(206.0, 400.0);
+            // Its last picture grows from the card, not the one for an app that starts.
+            let w = a.l.window.as_ref().unwrap();
+            assert!(w.z.x > 0.3, "{way}: {}", w.z.x);
+            a.l.window_ready("x0");
+            a.wait(1.2);
+            assert_eq!(a.l.front(), Some("x0"), "{way}");
+            let acts = a.l.actions();
+            assert!(!acts.iter().any(|x| matches!(x, Action::Close(_))), "{way}");
+            // The last word is that it is in front.
+            let last = acts
+                .iter()
+                .rev()
+                .find(|x| matches!(x, Action::Launch(_) | Action::Home));
+            assert!(matches!(last, Some(Action::Launch(_))), "{way}: {acts:?}");
+        }
+    }
+}
+
+/// Who uses the device is at the top of the list and goes away with it.
+#[test]
+fn the_account_scrolls_with_the_settings() {
+    let mut a = launcher(412, 869, 0, &[]);
+    a.l.open_settings();
+    a.wait(1.0);
+    let v = a.l.panel.viewport;
+    let i = (a.l.panel.hits.iter())
+        .position(|h| h.1 == settings::Control::Page("Users"))
+        .unwrap();
+    let r = a.l.panel.hits[i].0;
+    assert!(i >= a.l.panel.list_at && r.y == v.y);
+    a.pull((200.0, 800.0), (200.0, 500.0));
+    a.wait(2.0);
+    assert!(a.l.settings_list().unwrap().from.y > r.h / 2);
+    a.pull((200.0, 500.0), (200.0, 850.0));
+    a.wait(2.0);
+    a.press(r.middle().0, r.middle().1);
+    a.wait(1.0);
+    assert_eq!(a.l.front(), Some("@prefs"));
+}

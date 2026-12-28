@@ -211,7 +211,10 @@ impl Launcher {
                 self.recents
                     .list
                     .iter()
-                    .find(|r| r.0.trim_start_matches('@') == id || r.0 == id)
+                    .find(|r| {
+                        let known = r.0.trim_start_matches('@');
+                        known == id || r.0 == id || (known, id) == ("settings", "prefs")
+                    })
                     .map(|r| r.1.clone())
             })
             .flatten();

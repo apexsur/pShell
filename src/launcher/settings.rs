@@ -164,7 +164,7 @@ pub(super) struct Panel {
     pub(super) held: Option<(i32, Rect, Control)>,
     query: String,
     search: bool,
-    list_at: usize,
+    pub(super) list_at: usize,
     pub(super) viewport: Rect,
     pub(super) roll: Roll,
     speed: Speed,
@@ -285,9 +285,9 @@ impl Launcher {
         let begin = if !home {
             80.
         } else if tall {
-            252.
+            154.
         } else {
-            228.
+            130.
         };
         self.head_fade = top + dp(begin);
         steel::page(s, area, self.head_fade, t);
@@ -347,57 +347,6 @@ impl Launcher {
             hits.push((r, Find));
             y += r.h + dp(14.);
         }
-        if home {
-            // Who is using the device, as One UI puts the account first.
-            let me = crate::users::people::everyone().into_iter().find(|p| p.me);
-            let name = me
-                .map(|p| if p.full.is_empty() { p.name } else { p.full })
-                .or_else(|| std::env::var("USER").ok())
-                .unwrap_or_else(|| "You".into());
-            let r = Rect::new(pad + cx0, y, col, dp(84.));
-            steel::plate(s, r, [round::by(26. * k); 4], t.plate, t, k);
-            let d = dp(54.);
-            let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
-            steel::raised(s, face, d as f32 / 2., t, k);
-            let g = icons::glyph("person", dp(30.), t.on_primary);
-            s.draw(
-                &g,
-                g.bounds(),
-                face.x + (d - g.w) / 2,
-                face.y + (d - g.h) / 2,
-                1.,
-            );
-            label(
-                s,
-                r.x + d + dp(32.),
-                r.y + dp(39.),
-                r.w - d - dp(72.),
-                20.,
-                &name,
-                t.text,
-                Weight::Strong,
-            );
-            label(
-                s,
-                r.x + d + dp(32.),
-                r.y + dp(60.),
-                r.w - d - dp(72.),
-                13.5,
-                "Account · Users and lock screen",
-                t.text_dim,
-                Weight::Regular,
-            );
-            let g = icons::glyph("chevron_right", dp(20.), t.text_dim);
-            s.draw(
-                &g,
-                g.bounds(),
-                r.x + r.w - dp(16.) - g.w,
-                r.y + (r.h - g.h) / 2,
-                1.,
-            );
-            hits.push((r, Page("Users")));
-            y += r.h + dp(14.);
-        }
         self.panel.list_at = hits.len();
         let viewport = Rect::new(pad, y, width, (area.y + area.h - y - dp(8.)).max(1));
         self.panel.viewport = viewport;
@@ -405,7 +354,9 @@ impl Launcher {
         let row = dp(68.).max((52. * fs) as i32);
         let between = dp(16.);
         let mut places = vec![];
-        let mut at = 0;
+        // Who is using the device comes first, as in One UI, and moves with the list.
+        let card = Rect::new(cx0, 0, col, dp(84.));
+        let mut at = if home { card.h + dp(14.) } else { 0 };
         for (i, r) in rows.iter().enumerate() {
             let Page(p) = r.3 else { continue };
             if i > 0 && GROUPS.contains(&p) {
@@ -434,6 +385,58 @@ impl Launcher {
         } else {
             &mut *s
         };
+        if home {
+            let me = crate::users::people::everyone().into_iter().find(|p| p.me);
+            let name = me
+                .map(|p| if p.full.is_empty() { p.name } else { p.full })
+                .or_else(|| std::env::var("USER").ok())
+                .unwrap_or_else(|| "You".into());
+            let r = Rect::new(ox + card.x, oy, card.w, card.h);
+            steel::plate(canvas, r, [round::by(26. * k); 4], t.plate, t, k);
+            let d = dp(54.);
+            let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
+            steel::raised(canvas, face, d as f32 / 2., t, k);
+            let g = icons::glyph("person", dp(30.), t.on_primary);
+            canvas.draw(
+                &g,
+                g.bounds(),
+                face.x + (d - g.w) / 2,
+                face.y + (d - g.h) / 2,
+                1.,
+            );
+            for (y, size, word, ink, weight) in [
+                (39., 20., name.as_str(), t.text, Weight::Strong),
+                (
+                    60.,
+                    13.5,
+                    "Account · Users and lock screen",
+                    t.text_dim,
+                    Weight::Regular,
+                ),
+            ] {
+                let room = r.w - d - dp(72.);
+                label(
+                    canvas,
+                    r.x + d + dp(32.),
+                    r.y + dp(y),
+                    room,
+                    size,
+                    word,
+                    ink,
+                    weight,
+                );
+            }
+            let g = icons::glyph("chevron_right", dp(20.), t.text_dim);
+            canvas.draw(
+                &g,
+                g.bounds(),
+                r.x + r.w - dp(16.) - g.w,
+                r.y + (r.h - g.h) / 2,
+                1.,
+            );
+            let there = Rect::new(viewport.x + card.x, viewport.y, card.w, card.h);
+            hits.push((there, Page("Users")));
+        }
         if rows.is_empty() {
             label(
                 canvas,

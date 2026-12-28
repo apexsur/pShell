@@ -583,6 +583,29 @@ impl Server {
     }
 }
 
+/// Whether another app may not fit: less than an eighth of the memory is left, or 220 MB where there is much.
+fn is_short(meminfo: &str) -> bool {
+    let kb = |name: &str| {
+        let l = meminfo.lines().find_map(|l| l.strip_prefix(name))?;
+        l.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    kb("MemAvailable:")
+        .zip(kb("MemTotal:"))
+        .is_some_and(|(free, all)| free < (all / 8).min(220_000))
+}
+
+#[cfg(test)]
+#[test]
+fn apps_stay_while_there_is_memory() {
+    let m = |all: u32, free: u32| {
+        format!("MemTotal: {all} kB\nMemFree: 9 kB\nMemAvailable: {free} kB\n")
+    };
+    // A phone with 1 GB, then a computer with 8.
+    assert!(!is_short(&m(1_003_332, 200_000)) && is_short(&m(1_003_332, 110_000)));
+    assert!(!is_short(&m(8_000_000, 230_000)) && is_short(&m(8_000_000, 210_000)));
+    assert!(!is_short(""));
+}
+
 impl State {
     pub fn news(&mut self) -> Vec<News> {
         // Apps that ended without ever showing a window, or after their last one.
@@ -622,19 +645,8 @@ impl State {
 
     /// Before another app starts: when memory is short, the one that was away longest is asked to close.
     fn make_room(&mut self) {
-        let free = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|m| {
-                m.lines().find_map(|l| {
-                    l.strip_prefix("MemAvailable:")?
-                        .split_whitespace()
-                        .next()?
-                        .parse::<u64>()
-                        .ok()
-                })
-            })
-            .unwrap_or(u64::MAX);
-        if free > 220_000 {
+        let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m));
+        if !short {
             return;
         }
         if let Some(id) = self

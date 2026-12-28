@@ -329,7 +329,11 @@ impl Launcher {
 
     /// Takes one of our apps out of memory, unless it is doing something.
     pub(super) fn host_end(&mut self, id: &str) {
-        self.hosts.all.retain(|h| h.id != id || h.busy > 0);
+        // The pages of Settings go with its list.
+        let page = if id == settings::PANEL { "@prefs" } else { id };
+        self.hosts
+            .all
+            .retain(|h| h.id != id && h.id != page || h.busy > 0);
     }
 
     fn host_unfocus(&mut self, at: usize) {
