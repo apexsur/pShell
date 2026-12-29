@@ -231,8 +231,8 @@ pub fn user() -> Option<String> {
 			libc::EINTR => {}
 			libc::ERANGE if room.len() < 1 << 20 => room.resize(room.len() * 2, 0),
 			0 if !found.is_null() => {
-				// SAFETY: it was found, so the entry is filled in, and its name is a text in the room.
-				let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+				// SAFETY: something was found, so the entry is filled in, and its name is a text in the room.
+				let name = unsafe { std::ffi::CStr::from_ptr(entry.assume_init().pw_name) };
 				return name.to_str().ok().map(String::from);
 			}
 			_ => return None,
