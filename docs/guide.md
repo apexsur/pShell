@@ -73,7 +73,9 @@ that off.
 
 Apps that are installed or removed appear and disappear by themselves, within a few seconds. Hold one in the app drawer to
 hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and shows hidden apps again.
-Removing a package asks for your password, and needs `sudo`.
+Removing a package asks for your password, and needs `sudo` or `doas`.
+
+Hold an icon and drag it to put it elsewhere, also into the dock, out of it and within it. The dock holds five.
 
 ## Bluetooth
 
@@ -152,6 +154,8 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Contacts:** the same people Phone and Messages know, with an email address and a note. It reads and writes vCards
   (`.vcf`).
 - **Editor:** for text files up to 256 KB. Files opens them in it.
+- **Clock:** alarms, a timer and a stopwatch. An alarm rings over the lock screen, also with Do not disturb, and
+  snoozes for ten minutes. It wakes a sleeping device if its hardware clock can and your account is in the `video` group.
 - **Converter:** length, weight, temperature, volume, area, speed, time, data, energy and pressure.
 - **Mines:** the game, in three sizes. Hold a place to put a flag.
 
@@ -170,6 +174,8 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
   you choose or the wallpaper's. Choosing a colour while Harpia is on changes the style to *Tonal*.
 - **Wallpaper and colour > Text on the wallpaper:** *Automatic* writes dark on bright pictures and white on others.
 - **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
+- **Storage:** how full each drive is, what your folders take up, and buttons to empty the trash and to remove songs
+  kept from the web.
 - **Home:** the dock as a plate, or edge to edge as on phones with a home button.
 - **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
   **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.

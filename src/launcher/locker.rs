@@ -254,13 +254,16 @@ impl Launcher {
             .collect()
     }
 
-    /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
+    /// A call or an alarm is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
         !self.lock.leaves && self.lock_shows()
     }
+    fn over_lock(&self) -> bool {
+        matches!(self.front(), Some("@call" | "@ring"))
+    }
     /// Also while it leaves.
     fn lock_shows(&self) -> bool {
-        self.lock.on && !(self.front() == Some("@call") && self.settled())
+        self.lock.on && !(self.over_lock() && self.settled())
     }
     /// At the start of the session.
     pub fn lock_at_start(&mut self) {
@@ -317,7 +320,7 @@ impl Launcher {
         // While it leaves, something may have been opened below it already.
         if !self.lock.on || self.lock.leaves {
             self.shade.open.jump(0.0);
-            if self.front() != Some("@call") {
+            if !self.over_lock() {
                 self.hide_keys(true);
             }
             self.close_over();
@@ -1233,6 +1236,11 @@ impl Launcher {
                 self.stretch(None, rows);
             }
         }
+    }
+    /// Something rings: the screen comes on, and stays on.
+    pub(super) fn stay_lit(&mut self) {
+        self.set_screen(true);
+        self.lock.seen = self.clock;
     }
     pub fn is_dark(&self) -> bool {
         self.lock.dark

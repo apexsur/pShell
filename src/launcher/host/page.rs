@@ -562,6 +562,7 @@ impl Launcher {
                     started: 0,
                 },
                 line: &mut self.line,
+                alarms: &mut self.alarms,
                 sys: &self.system,
                 apps: &self.apps,
                 signs: &self.signs,

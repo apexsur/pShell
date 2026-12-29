@@ -161,6 +161,8 @@ pub enum Action {
     /// An event that has a sound, and whether it may be heard.
     Sound(&'static str, bool),
     Quiet(&'static str),
+    /// The device should be awake then, seconds since 1970, even if it sleeps before.
+    Wake(Option<i64>),
     /// To the player: PlayPause, Next or Previous.
     Play(&'static str),
     /// A key of a real keyboard, for the app in front.
@@ -414,6 +416,8 @@ pub struct Launcher {
     window: Option<window::Window>,
     hosts: host::Hosts,
     pub line: Line,
+    pub(crate) alarms: crate::services::alarms::Alarms,
+    bell: timepiece::Bell,
     lock: locker::Locker,
     pop: pop::Pop,
     recents: recents::Recents,
@@ -555,6 +559,7 @@ impl Launcher {
     fn blank(w: i32, h: i32, k: f32, cfg: Config, apps: Vec<App>) -> Launcher {
         let theme = Theme::new(cfg.seed(), cfg.on("dark"), cfg.str("style"));
         let line = Line::load(cfg.dir());
+        let alarms = crate::services::alarms::Alarms::load(cfg.dir());
         let lock = locker::Locker::new(crate::users::lock::Vault::load(cfg.dir()));
         let mut l = Launcher {
             w,
@@ -645,6 +650,8 @@ impl Launcher {
             window: None,
             hosts: Default::default(),
             line,
+            alarms,
+            bell: Default::default(),
             lock,
             pop: Default::default(),
             recents: Default::default(),
@@ -3304,6 +3311,7 @@ impl Launcher {
         }
         let windows = self.desk.on && self.desk_tick(t, dt);
         self.timepiece_tick(t);
+        self.alarm_tick(crate::services::line::now());
         self.widget_turn_page(t);
         if self.grip == Grip::Pressed && t - self.since > HOLD {
             self.held();

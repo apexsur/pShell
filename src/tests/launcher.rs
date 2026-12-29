@@ -5443,3 +5443,75 @@ fn changing_an_icon_from_its_menu() {
         assert!(host.view.back);
     }
 }
+
+/// Set in the clock, it rings over the lock screen, and stops, snoozes or gives up.
+#[test]
+fn an_alarm_rings() {
+    use crate::services::{alarms::Alarm, sounds::ALARM};
+    let host = |a: &Hand| a.l.front().map(str::to_owned);
+    for (w, h) in [(412, 869), (320, 568)] {
+        let (mut a, d) = pinned(&format!("alarm{w}"), w, h);
+        // Its page is behind the tab.
+        a.l.launch("clock");
+        a.wait(1.0);
+        a.press(w as f32 * 0.38, h as f32 - 72.0);
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@alarms"), "{w}");
+        a.l.go(nav::Go::Home);
+        a.wait(1.0);
+        a.l.lock_now();
+        a.l.set_screen(false);
+        a.l.actions();
+        use chrono::Timelike;
+        let now = crate::services::line::now();
+        let alarm = |t: i64| {
+            let t = chrono::DateTime::from_timestamp(t, 0).unwrap();
+            let t = t.with_timezone(&chrono::Local);
+            Alarm {
+                hour: t.hour(),
+                minute: t.minute(),
+                days: 127,
+                ..Default::default()
+            }
+        };
+        a.l.alarms.keep(alarm(now + 3600), now);
+        a.l.alarms_look(now);
+        let at = a.l.alarms.soonest().unwrap();
+        assert!(a.l.actions().contains(&Action::Wake(Some(at))));
+        assert!(a.l.is_dark());
+        a.l.alarms.drop_one(1);
+        // This minute, set a while ago.
+        a.l.alarms.keep(alarm(now), now - 120);
+        a.l.alarms_look(now);
+        assert!(!a.l.is_dark());
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@ring"));
+        assert!(!a.l.locked(), "it shows over the lock screen");
+        assert!(a.l.actions().contains(&Action::Sound(ALARM, true)));
+        // Away from it: the lock screen is still there, and it rings again later.
+        a.l.go(nav::Go::Home);
+        a.wait(1.0);
+        let rings = a.l.alarms.rings().is_some();
+        assert_eq!((a.l.locked(), rings, host(&a)), (true, false, None));
+        a.l.alarms_look(now + 2);
+        assert!(a.l.actions().contains(&Action::Quiet(ALARM)));
+        assert!(a.l.alarms.all[0].next().is_some());
+        // Again, and now somebody stops it.
+        a.l.alarms.keep(alarm(now), now - 120);
+        a.l.alarms_look(now);
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@ring"));
+        let at = a.l.host_at().unwrap();
+        let (r, down) = a.l.hosts.all[at].tap_at((3, 1)).unwrap();
+        let v = a.l.app_area();
+        assert!(
+            down == 0.0 && r.y + r.h <= v.y + v.h,
+            "{w}x{h}: Stop is cut off: {r:?} {v:?}"
+        );
+        a.press((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        a.wait(1.0);
+        assert!(a.l.alarms.rings().is_none(), "stopped");
+        assert!(a.l.locked() && host(&a).is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

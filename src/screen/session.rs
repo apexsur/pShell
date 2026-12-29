@@ -891,6 +891,9 @@ impl<'a> Session<'a> {
             Action::Run(a) => system::start(&a),
             Action::Sound(e, loud) => drop(self.device.sounds.send(Ask::Play(e, loud))),
             Action::Quiet(e) => drop(self.device.sounds.send(Ask::Stop(e))),
+            Action::Wake(at) => drop(std::thread::spawn(move || {
+                crate::services::alarms::wake(at)
+            })),
             Action::Play(what) => self.play(what),
             Action::Scan(on) => self.device.scan(on),
             Action::Screen(on) => self.screen.light(on),

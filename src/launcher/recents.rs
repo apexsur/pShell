@@ -47,7 +47,8 @@ impl Launcher {
             return;
         };
         let id = match w.id.as_str() {
-            "@call" | "@setup" => return,
+            "@call" | "@ring" | "@setup" => return,
+            "@alarms" => timepiece::ID.to_owned(),
             "@prefs" => settings::PANEL.to_owned(),
             id => id.to_owned(),
         };
@@ -134,7 +135,7 @@ impl Launcher {
             self.uncut();
             self.remember();
             self.cut();
-            if ready && !matches!(self.front(), Some("@call" | "@setup")) {
+            if ready && !matches!(self.front(), Some("@call" | "@ring" | "@setup")) {
                 fly = Some(from);
             }
             self.host_left();

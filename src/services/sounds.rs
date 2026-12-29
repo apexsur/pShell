@@ -12,6 +12,55 @@ pub enum Ask {
     Stop(&'static str),
 }
 
+/// An alarm: it goes on until it is stopped, and there is always a sound for it.
+pub const ALARM: &str = "alarm-rings";
+const RINGS: u32 = 600;
+
+/// Four short beeps and a pause, for where no sound theme is installed.
+fn beeps() -> Vec<u8> {
+    const RATE: u32 = 22050;
+    let samples: Vec<i16> = (0..RATE)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let (n, part) = ((t / 0.17) as u32, t % 0.17);
+            if n > 3 || part > 0.1 {
+                return 0;
+            }
+            // Soft at both ends, so that it doesn't click.
+            let soft = (part.min(0.1 - part) / 0.008).min(1.0);
+            ((t * 1480.0 * std::f32::consts::TAU).sin() * soft * 20000.0) as i16
+        })
+        .collect();
+    let size = samples.len() as u32 * 2;
+    let mut b = b"RIFF".to_vec();
+    b.extend((size + 36).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    for n in [1u16, 1] {
+        b.extend(n.to_le_bytes());
+    }
+    b.extend(RATE.to_le_bytes());
+    b.extend((RATE * 2).to_le_bytes());
+    for n in [2u16, 16] {
+        b.extend(n.to_le_bytes());
+    }
+    b.extend(b"data");
+    b.extend(size.to_le_bytes());
+    b.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    b
+}
+fn own_alarm() -> Option<PathBuf> {
+    use crate::native::storage::{own, xdg};
+    let dir = own(xdg("XDG_CACHE_HOME", ".cache"));
+    let f = dir.join("alarm.wav");
+    let b = beeps();
+    if !f.metadata().is_ok_and(|m| m.len() == b.len() as u64) {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::write(&f, b).ok()?;
+    }
+    Some(f)
+}
+
 /// KDE's Ocean comes first, then whatever else is there.
 fn find(event: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     let mut themes: Vec<PathBuf> = folders
@@ -57,7 +106,11 @@ fn folders() -> Vec<PathBuf> {
         .collect()
 }
 fn play(event: &str) -> Option<Child> {
-    let f = find(event, &folders())?;
+    let f = if event == ALARM {
+        find("alarm-clock-elapsed", &folders()).or_else(own_alarm)?
+    } else {
+        find(event, &folders())?
+    };
     ["pw-play", "paplay"].iter().find_map(|p| {
         Command::new(p)
             .arg(&f)
@@ -105,12 +158,17 @@ fn run(asks: Receiver<Ask>) {
                 #[cfg(target_os = "linux")]
                 if let Some(f) = feedback() {
                     let hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
-                    let time = if event == "phone-incoming-call" {
+                    let time = if matches!(event, "phone-incoming-call" | ALARM) {
                         0
                     } else {
                         -1i32
                     };
-                    if let Ok(id) = f.call("TriggerFeedback", &("pshell", event, hints, time)) {
+                    let known = if event == ALARM {
+                        "alarm-clock-elapsed"
+                    } else {
+                        event
+                    };
+                    if let Ok(id) = f.call("TriggerFeedback", &("pshell", known, hints, time)) {
                         ids.insert(event, id);
                     }
                     continue;
@@ -122,10 +180,10 @@ fn run(asks: Receiver<Ask>) {
                             event,
                             (
                                 c,
-                                if event == "phone-incoming-call" {
-                                    40
-                                } else {
-                                    0
+                                match event {
+                                    "phone-incoming-call" => 40,
+                                    ALARM => RINGS,
+                                    _ => 0,
                                 },
                             ),
                         )
@@ -184,4 +242,21 @@ fn sounds_fall_back() {
         )
     );
     std::fs::remove_dir_all(d).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn the_alarm_has_a_sound_of_its_own() {
+    let f = std::fs::File::open(own_alarm().unwrap()).unwrap();
+    let mss = symphonia::core::io::MediaSourceStream::new(Box::new(f), Default::default());
+    let p = symphonia::default::get_probe()
+        .format(
+            &Default::default(),
+            mss,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+    let c = &p.format.default_track().unwrap().codec_params;
+    assert_eq!((c.sample_rate, c.n_frames), (Some(22050), Some(22050)));
 }

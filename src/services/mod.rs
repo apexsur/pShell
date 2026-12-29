@@ -2,6 +2,7 @@
 //! What the device and its system services offer.
 
 pub mod about;
+pub mod alarms;
 pub mod blue;
 pub mod camera;
 pub mod finger;

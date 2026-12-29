@@ -190,6 +190,8 @@ impl Launcher {
         };
         let made = || match id {
             "call" => part("Call", "call"),
+            "ring" => part("Alarm", "schedule"),
+            "alarms" => part("Alarms", "schedule"),
             "prefs" => part("Settings", "settings"),
             "setup" => part("Welcome", "smartphone"),
             ASKED => part(QUESTION, "folder"),
@@ -452,7 +454,7 @@ impl Launcher {
     pub fn ask(&mut self) {
         let front = self.window.as_ref().filter(|w| !w.leaving);
         let front = front.map(|w| w.id.clone());
-        let busy = matches!(front.as_deref(), Some("@call" | "@setup" | ASKED));
+        let busy = matches!(front.as_deref(), Some("@call" | "@ring" | "@setup" | ASKED));
         if busy || self.lock.on || !self.untouched() {
             return;
         }

@@ -1643,7 +1643,11 @@ impl Prefs {
             body.push(Item::Hero {
                 top: format!("{} of {} used", bytes(used), bytes(d.all)),
                 name: format!("{} free", bytes(d.free)),
-                sub: d.path.to_string_lossy().into_owned(),
+                sub: if i > 0 {
+                    d.path.to_string_lossy().into_owned()
+                } else {
+                    d.name.clone()
+                },
             });
             body.push(Item::Meter(used as f32 / d.all.max(1) as f32));
         }
