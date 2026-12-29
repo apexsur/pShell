@@ -313,6 +313,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn the_first_is_never_a_mine() {
 		for seed in 1..200 {
 			for (size, kind) in SIZES.iter().enumerate() {

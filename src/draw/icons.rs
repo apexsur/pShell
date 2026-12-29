@@ -266,6 +266,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_glyph_we_use_exists() {
 		for g in [
 			"search",
@@ -302,6 +303,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn apps_wear_what_was_chosen() {
 		let mut c = crate::config::Config::load(Path::new("/nonexistent"));
 		let th = Theme::new(c.seed(), false, "tonal");

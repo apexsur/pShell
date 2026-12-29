@@ -360,7 +360,7 @@ fn broken_requests() {
 	assert_eq!(h.ask(0xFFFF, &[]).1, say::UNKNOWN);
 	// Noise of every length: it goes on.
 	let mut x = 1u32;
-	for n in 0..1500 {
+	for n in 0..if cfg!(miri) { 60 } else { 1500 } {
 		let noise: Vec<u8> = (0..n)
 			.map(|_| {
 				x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -369,7 +369,11 @@ fn broken_requests() {
 			.collect();
 		h.raw(noise);
 	}
-	assert_eq!(h.handles(0).len(), 4);
+	assert_eq!(h.ask(0xFFFF, &[]).1, say::UNKNOWN);
+	// Miri can't read folders this way.
+	if !cfg!(miri) {
+		assert_eq!(h.handles(0).len(), 4);
+	}
 }
 
 #[test]

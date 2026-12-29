@@ -479,6 +479,7 @@ mod tests {
 		);
 	}
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_picture_there_is_can_be_drawn() {
 		let all = KNOWN.iter().map(|k| k.0).chain(ALIKE.iter().map(|a| a.0));
 		for p in all {

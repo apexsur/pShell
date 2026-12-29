@@ -396,6 +396,7 @@ mod tests {
 
 	/// Settings are looked up by name, so a misspelt one would quietly be "off" for ever.
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_setting_that_is_read_exists() {
 		fn files(d: &Path, out: &mut Vec<std::path::PathBuf>) {
 			for e in std::fs::read_dir(d).into_iter().flatten().flatten() {

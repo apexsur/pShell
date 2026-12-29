@@ -824,6 +824,7 @@ mod tests {
 		assert_eq!(weekday("2026-12-28"), "Monday");
 	}
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_sky_has_a_picture() {
 		for code in [0, 1, 3, 45, 61, 71, 95] {
 			for day in [true, false] {

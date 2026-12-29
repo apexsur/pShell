@@ -525,6 +525,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn words_that_start_like_it() {
 		let (w, mut l) = (Words::load(""), Learned::default());
 		let like = |l: &Learned, t| like(&w, l, t, 3);
@@ -565,6 +566,7 @@ mod tests {
 
 	/// Drawn by a hand that isn't exact, most words are the first choice, and nearly all among three.
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn words_are_drawn() {
 		let (w, l) = (Words::load(""), Learned::default());
 		let mut seed = 7u32;

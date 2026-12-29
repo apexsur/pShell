@@ -771,6 +771,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn comes_and_goes_without_a_trace() {
 		let d = std::env::temp_dir().join(format!("pshell-theming-{}", std::process::id()));
 		let (c, data) = (d.join("config"), d.join("data"));

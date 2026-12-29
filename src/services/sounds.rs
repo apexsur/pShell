@@ -425,6 +425,7 @@ fn sounds_fall_back() {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
 fn our_own_sounds_can_be_played() {
 	let events = EVENTS.iter().map(|e| e.0).chain([
 		"power-plug",

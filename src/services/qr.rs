@@ -316,6 +316,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn as_large_as_it_must_be() {
 		let size = |n: usize| encode(&vec![b'a'; n]).map(|c| c.size);
 		// What fits is written in the standard: 14 bytes in the smallest, 213 in version 10.

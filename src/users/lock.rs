@@ -300,6 +300,7 @@ mod tests {
 
 	/// An account without a password, or nothing to check it with: the lock stays as it was.
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn an_account_that_cannot_be_checked() {
 		let f = std::env::temp_dir().join(format!("pshell-able-{}/lock.json", std::process::id()));
 		let load = |able| Vault::with(f.clone(), || 1.0, |p| p == "secret", able);
@@ -331,6 +332,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn pins_and_penalties() {
 		let f = std::env::temp_dir().join(format!("pshell-lock-{}/lock.json", std::process::id()));
 		let load = || {
