@@ -298,6 +298,18 @@ mod tests {
 
 	static NOW: AtomicI64 = AtomicI64::new(1_000_000);
 
+	/// The lock screen, what checks a password, and Wi-Fi each have a thread, and all of them ask.
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't ask for accounts")]
+	fn everybody_gets_the_whole_name() {
+		let (name, all) = (user(), std::sync::Barrier::new(8));
+		let ask = || {
+			all.wait();
+			(0..30_000).for_each(|_| assert_eq!(user(), name));
+		};
+		std::thread::scope(|s| (0..8).for_each(|_| drop(s.spawn(ask))));
+	}
+
 	/// An account without a password, or nothing to check it with: the lock stays as it was.
 	#[test]
 	#[cfg_attr(miri, ignore = "Too slow in Miri")]
