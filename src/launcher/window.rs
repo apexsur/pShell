@@ -23,6 +23,9 @@ pub struct Window {
     back: Option<String>,
 }
 
+/// How far in from the edge a swipe goes back.
+pub(super) const BACK: f32 = 40.0;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
     Nothing,
@@ -571,6 +574,9 @@ impl Launcher {
             self.page_there();
             self.dialog_there();
         }
+        if matches!(what, Touch::Up | Touch::Cancel) {
+            self.back_lets_go();
+        }
         if what == Touch::Down && y >= h - nav - 4.0 * self.k {
             self.stamp_list();
             self.stamp_host();
@@ -597,6 +603,10 @@ impl Launcher {
                 self.speed.add(t, x, y);
                 self.last = (x, y);
                 let (dx, up) = (x - self.down.0, self.down.1 - y);
+                if win.zone == Zone::Edge {
+                    let right = self.down.0 > w / 2.0;
+                    return self.back_shows(right, y, if right { -dx } else { dx });
+                }
                 if swipes && win.zone == Zone::Bottom && (up.max(dx.abs()) > slop || win.z.x < 1.0)
                 {
                     let up = (up - slop).max(0.0);
@@ -660,7 +670,7 @@ impl Launcher {
                     {
                         self.teach()
                     }
-                    Zone::Edge if dx.abs() > 40.0 * self.k => {
+                    Zone::Edge if what == Touch::Up && dx.abs() > BACK * self.k => {
                         let id = win.id.clone();
                         self.app_back(&id);
                     }

@@ -586,6 +586,7 @@ impl Launcher {
                     _ => None,
                 };
                 self.draw_key(i, true);
+                self.click();
                 if again < f64::MAX {
                     self.typed(Key::Back);
                 }

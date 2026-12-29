@@ -219,7 +219,7 @@ impl Launcher {
                         Change::Volume(v) => y.volume = Some(v),
                         Change::Torch(v) => y.torch = Some(v),
                         Change::Keep(_) => y.display.left = None,
-                        Change::Mode(_) | Change::Refresh => {}
+                        Change::Mode(_) | Change::Refresh | Change::Hear(_) => {}
                     }
                     self.actions.push(Action::Change(*c));
                 }

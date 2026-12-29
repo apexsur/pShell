@@ -36,6 +36,8 @@ pub(super) enum Side {
 /// Something to change about the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// Plays an event's sound once, as it was chosen.
+    Hear(&'static str),
     Refresh,
     /// Another mode for the display, or its own; then whether to keep it.
     Mode(Option<display::Mode>),
@@ -125,6 +127,8 @@ pub(super) enum Hold {
     Away(u32),
 }
 
+/// How far a finger pulls the arrow until it is all there.
+const BACK_FAR: f32 = 60.0;
 pub(super) const SCREENSHOT_NOTE: u32 = u32::MAX - 1;
 
 pub struct Shade {
@@ -139,6 +143,8 @@ pub struct Shade {
     /// What a slider had when the finger came down on it.
     slid: f32,
     since: f64,
+    /// When volume down went down, and how loud it was until then.
+    pub(super) quieter: Option<(f64, Option<f32>)>,
     /// A screenshot is wanted once it is closed.
     pub(super) shoot: bool,
     /// The wallpaper, blurred and dark, for what lies on it.
@@ -153,7 +159,7 @@ pub struct Shade {
     pub(super) came: HashMap<u32, String>,
     /// The volume is shown until then, after a button was pressed.
     pub level_until: f64,
-    held: i32,
+    pub(super) held: i32,
     again: f64,
     /// The card of a tile that was held.
     pub(super) quick: Option<radio::Quick>,
@@ -172,6 +178,7 @@ impl Shade {
             side: Side::Both,
             notes: vec![],
             screenshot: None,
+            quieter: None,
             hits: vec![],
             card: Rect::default(),
             hold: Hold::Nothing,
@@ -1323,9 +1330,75 @@ impl Launcher {
     pub fn volume_button(&mut self, by: i32, t: f64) {
         self.clock = t;
         self.shade.held = by;
+        if by == -1 {
+            let power = self
+                .lock
+                .held
+                .is_some_and(|h| t - h < super::locker::TOGETHER);
+            self.shade.quieter = Some((t, self.system.volume.filter(|_| !power)));
+            if power {
+                return self.shot_by_buttons();
+            }
+        }
         if by != 0 {
             self.louder(by);
             self.shade.again = t + 0.45;
+        }
+    }
+
+    /// As it was, and its bar is gone at once: it must not be in the picture.
+    pub(super) fn volume_was(&mut self, v: f32) {
+        self.system.volume = Some(v);
+        self.settings_slider(settings::Control::Volume);
+        self.actions.push(Action::Change(Change::Volume(v)));
+        self.shade.level_until = 0.0;
+        self.moves.peek.jump(0.0);
+        self.shade_changed();
+    }
+
+    /// The arrow that follows a finger from the edge. Lit, it goes back.
+    pub(super) fn back_shows(&mut self, right: bool, y: f32, pulled: f32) {
+        let busy = self.moves.peek.x > 0.0 && self.moves.what != Peek::Back;
+        if busy || pulled <= 0.0 && self.moves.edge.is_none() {
+            return;
+        }
+        let ready = pulled > super::window::BACK * self.k;
+        if self
+            .moves
+            .edge
+            .is_none_or(|e| !e.held || (e.right, e.ready) != (right, ready))
+        {
+            let (d, m) = (self.px(44.0), self.px(8.0));
+            let mut s = Surface::new(d + 2 * m, d + 2 * m);
+            let r = Rect::new(m, m, d, d);
+            let round = d as f32 / 2.0;
+            s.soft_shadow(r, round, 7.0 * self.k, self.px(2.0), 0.3);
+            let ink = if ready {
+                steel::raised(&mut s, r, round, &self.theme, self.k);
+                self.theme.on_primary
+            } else {
+                steel::groove(&mut s, r, round, &self.theme, self.k);
+                self.theme.text
+            };
+            let g = icons::glyph("arrow_back", self.px(24.0), ink);
+            s.draw(&g, g.bounds(), m + (d - g.w) / 2, m + (d - g.h) / 2, 1.0);
+            self.layers[Id::Level as usize].set(s);
+        }
+        self.moves.edge = Some(moves::Edge {
+            right,
+            y,
+            ready,
+            held: true,
+        });
+        (self.moves.what, self.moves.push) = (Peek::Back, (0.0, 0.0));
+        // Slower and slower, like something that is stretched.
+        let far = (pulled / (BACK_FAR * self.k)).max(0.0);
+        self.moves.peek.jump((1.0 - (-1.6 * far).exp()).max(0.001));
+        self.shade_changed();
+    }
+    pub(super) fn back_lets_go(&mut self) {
+        if let Some(e) = &mut self.moves.edge {
+            e.held = false;
         }
     }
 
@@ -1399,6 +1472,7 @@ impl Launcher {
             0.0
         };
         (self.moves.what, self.moves.push) = (what, (0.0, 0.0));
+        self.moves.edge = None;
         self.moves.peek = Spring::new(from, 18.0, 0.004).bouncy(0.78);
         self.moves.peek.go(1.0, 0.0);
     }
@@ -1412,6 +1486,7 @@ impl Launcher {
             Peek::Note => self.pop.until > self.clock,
             Peek::Level => self.shade.level_until > self.clock,
             Peek::Charge => self.charge_tick(),
+            Peek::Back => self.moves.edge.is_some_and(|e| e.held),
         };
         if !there && self.moves.peek.to > 0.0 {
             // Away as fast as it came, without swinging.
@@ -1428,6 +1503,17 @@ impl Launcher {
             return None;
         }
         let all = Rect::new(0, 0, self.w, self.h);
+        if self.moves.what == Peek::Back {
+            let e = self.moves.edge?;
+            let out = (b.w as f32 + 8.0 * k) * p;
+            let x = if e.right {
+                self.w as f32 - out
+            } else {
+                out - b.w as f32
+            };
+            let y = (e.y as i32 - b.h / 2).clamp(0, (self.h - b.h).max(0));
+            return moves::seen(Id::Level, b, x.round() as i32, y, all);
+        }
         if self.moves.what != Peek::Level {
             // From above, and wherever a finger pushes it.
             let to = (self.d.status as f32 + (4.0 - pop::RIM) * k) * p - b.h as f32 * (1.0 - p);

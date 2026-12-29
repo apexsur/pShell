@@ -49,6 +49,43 @@ fn read(passwd: &str, me: &str) -> Vec<Person> {
     all
 }
 
+/// Somebody's picture: the usual file at home, or what the system keeps for its login screens.
+pub fn face(p: &Person) -> Option<PathBuf> {
+    let own = p.me.then(|| crate::native::storage::home().join(".face"));
+    own.into_iter()
+        .chain([Path::new("/var/lib/AccountsService/icons").join(&p.name)])
+        .find(|f| std::fs::File::open(f).is_ok() && f.is_file())
+}
+/// Another picture for oneself, or none. The system gets it too, where it keeps them.
+pub fn set_face(from: Option<&Path>) -> Result<(), String> {
+    let file = crate::native::storage::home().join(".face");
+    match from {
+        Some(p) => crate::native::pictures::portrait(p, &file)?,
+        None => match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err("The picture can't be removed".into());
+            }
+            _ => {}
+        },
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    if let Ok(b) = zbus::blocking::Connection::system() {
+        // SAFETY: getuid takes nothing and can't fail.
+        let me = format!("/org/freedesktop/Accounts/User{}", unsafe {
+            libc::getuid()
+        });
+        let file = from.map(|_| file.to_string_lossy().into_owned());
+        let _ = b.call_method(
+            Some("org.freedesktop.Accounts"),
+            me.as_str(),
+            Some("org.freedesktop.Accounts.User"),
+            "SetIconFile",
+            &(file.unwrap_or_default(),),
+        );
+    }
+    Ok(())
+}
+
 /// A program by its name, also where only root's own are.
 fn program(name: &str) -> Option<PathBuf> {
     let path = std::env::var("PATH").unwrap_or_default();

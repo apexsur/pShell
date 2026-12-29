@@ -234,7 +234,10 @@ impl Device {
                             }
                         }
                         // Not from here.
-                        Change::Brightness(_) | Change::Mode(_) | Change::Keep(_) => continue,
+                        Change::Brightness(_)
+                        | Change::Mode(_)
+                        | Change::Keep(_)
+                        | Change::Hear(_) => continue,
                         Change::Refresh => {}
                     }
                     ask = true;
@@ -666,7 +669,10 @@ mod tests {
             "right finger"
         );
         d.sounds
-            .send(crate::services::sounds::Ask::Play("power-plug", true))
+            .send(crate::services::sounds::Ask::Play(
+                "power-plug",
+                Default::default(),
+            ))
             .unwrap();
         assert!(out.any(|l| l.contains("power-plug")), "feedback");
         fakes.kill().unwrap();

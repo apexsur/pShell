@@ -882,14 +882,21 @@ impl<'a> Session<'a> {
     }
 
     fn do_it(&mut self, a: Action) {
-        use crate::services::sounds::Ask;
+        use crate::services::sounds::{Ask, Voice};
         match a {
             Action::Change(Change::Mode(m)) => self.try_mode(m),
             Action::Change(Change::Keep(yes)) => self.end_trial(yes),
+            Action::Change(Change::Hear(e)) => {
+                let voice = Voice::of(&self.l.cfg, e, true);
+                let _ = self.device.sounds.send(Ask::Try(e, voice));
+            }
             Action::Change(c) => self.device.change(c),
             Action::Open(p) => system::open_file(&p),
             Action::Run(a) => system::start(&a),
-            Action::Sound(e, loud) => drop(self.device.sounds.send(Ask::Play(e, loud))),
+            Action::Sound(e, loud) => {
+                let voice = Voice::of(&self.l.cfg, e, loud);
+                let _ = self.device.sounds.send(Ask::Play(e, voice));
+            }
             Action::Quiet(e) => drop(self.device.sounds.send(Ask::Stop(e))),
             Action::Wake(at) => drop(std::thread::spawn(move || {
                 crate::services::alarms::wake(at)

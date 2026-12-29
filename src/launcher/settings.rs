@@ -395,6 +395,7 @@ impl Launcher {
         };
         if home {
             let me = crate::users::people::everyone().into_iter().find(|p| p.me);
+            let picture = me.as_ref().and_then(crate::users::people::face);
             let name = me
                 .map(|p| if p.full.is_empty() { p.name } else { p.full })
                 .or_else(|| std::env::var("USER").ok())
@@ -404,7 +405,12 @@ impl Launcher {
             let d = dp(54.);
             let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
             steel::raised(canvas, face, d as f32 / 2., t, k);
-            let g = icons::glyph("person", dp(30.), t.on_primary);
+            let picture = picture.and_then(|p| crate::native::pictures::round(&p, d));
+            if let Some(p) = &picture {
+                canvas.draw(p, p.bounds(), face.x, face.y, 1.);
+            }
+            let ink = if picture.is_some() { 0 } else { t.on_primary };
+            let g = icons::glyph("person", dp(30.), ink);
             canvas.draw(
                 &g,
                 g.bounds(),

@@ -12,6 +12,7 @@ use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
 use crate::services::blue::{self, Gadget};
 use crate::services::mixer;
+use crate::services::sounds;
 use crate::services::wifi::{self, Kind, Net};
 use crate::users::lock::{Method, Vault};
 use crate::users::people::{self, Person};
@@ -36,6 +37,7 @@ enum P {
     Sizes,
     Modes,
     Volume,
+    Sounds,
     Seeds,
     Wallpapers,
     Cutouts,
@@ -164,12 +166,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Sleep with the power button",
                     "Otherwise it only turns the screen off",
                 ),
-                Switch(
-                    "tapToWake",
-                    "smartphone",
-                    "Touch to wake",
-                    "If the screen still feels touch while it is dark",
+                Pick(
+                    "wakeTaps",
+                    "Wake by touch",
+                    &[("0", "Off"), ("1", "One tap"), ("2", "Two taps")],
                 ),
+                Say("Only where the screen still feels touch while it is dark."),
                 Switch(
                     "autoRotate",
                     "screen_rotation",
@@ -223,6 +225,13 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Play sounds",
                     "Notifications, timers, calls and the charger. Quiet while Do not disturb is on.",
                 ),
+                Switch(
+                    "clicks",
+                    "keyboard",
+                    "Sound when typing",
+                    "On the keyboard and the PIN pad",
+                ),
+                Sounds,
                 Head("Notifications"),
                 Switch("headsUp", "notifications", "Pop up on screen", ""),
                 Switch(
@@ -572,6 +581,13 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                         ("none", "Hidden"),
                     ],
                 ),
+                Head("PIN pad"),
+                Switch(
+                    "scramblePin",
+                    "lock",
+                    "Shuffle the digits",
+                    "Elsewhere each time, so that nobody learns the PIN from your hand",
+                ),
                 Head("Shortcuts"),
                 Say("Hold a shortcut to use it, without unlocking."),
                 Pick(
@@ -681,6 +697,11 @@ const KEEP: u16 = 36; // whether the new mode stays
 const SHELF: u16 = 37; // a folder, to look into
 const EMPTY: u16 = 38; // the trash
 const CACHED: u16 = 39; // songs from the web
+const THEME: u16 = 40; // of sounds; -1 is automatic, -2 ours
+const SOUND: u16 = 41; // a file for this event
+const HEAR: u16 = 42;
+const UNSOUND: u16 = 43;
+const FACE: u16 = 44; // 0 chooses a picture, 1 removes it
 const FIND: u16 = 9;
 const SETUP: u16 = 60;
 
@@ -711,6 +732,9 @@ struct Langs(Vec<(String, String)>);
 struct Droid(&'static str, String);
 struct Facts(Vec<Group>, about::Overview);
 struct Papers(Vec<PathBuf>);
+struct Themes(Vec<String>);
+struct Face(Option<Pic>);
+struct Faced(Result<(), String>);
 struct Room(disk::Usage);
 struct Term(crate::apps::terminal::State);
 
@@ -739,6 +763,10 @@ pub struct Prefs {
     room: Option<disk::Usage>,
     open: HashSet<&'static str>,
     papers: Vec<PathBuf>,
+    /// The sound themes there are.
+    themes: Vec<String>,
+    /// My own picture.
+    face: Option<Pic>,
     small: pictures::Small,
     sure: bool,
     app: String,
@@ -845,8 +873,17 @@ impl Prefs {
             "Notifications" => {
                 self.streams = None;
                 cx.work(|| Streams(mixer::streams()));
+                cx.work(|| Themes(sounds::themes()));
             }
-            "Users" => self.people = people::everyone(),
+            "Users" => {
+                self.people = people::everyone();
+                let me = self.people.iter().find(|p| p.me).cloned();
+                cx.work(move || {
+                    let file = me.as_ref().and_then(people::face);
+                    let s = file.and_then(|f| pictures::square(&f, 144));
+                    Face(s.map(|s| Pic(s.into())))
+                });
+            }
             "Language" => cx.work(|| Langs(languages(&about::run(&["locale", "-a"])))),
             "Android" => self.droid_look(cx),
             "About" => cx.work(|| Facts(about::all(), about::overview())),
@@ -956,6 +993,20 @@ impl Prefs {
         if crate::config::Config::shows(key) {
             cx.out.push(Out::Reload);
         }
+    }
+    /// A file for an event, or what the theme has.
+    fn sound(&mut self, event: &str, file: Option<&std::path::Path>, cx: &mut Cx) {
+        let mut all = cx.cfg.all["soundFiles"].clone();
+        if !all.is_object() {
+            all = serde_json::json!({});
+        }
+        if let Some(m) = all.as_object_mut() {
+            match file {
+                Some(f) => drop(m.insert(event.into(), f.to_string_lossy().into())),
+                None => drop(m.remove(event)),
+            }
+        }
+        self.set("soundFiles", all, cx);
     }
     fn hide(&mut self, id: &str, on: bool, cx: &mut Cx) {
         crate::config::hide(cx.cfg, id, on);
@@ -1075,6 +1126,42 @@ impl Prefs {
                     },
                     None => Item::text("No sound output was found."),
                 },
+                Sounds => {
+                    let now = c.str("soundTheme");
+                    let mut list = vec![
+                        ("Automatic".into(), now.is_empty(), (THEME, -1)),
+                        ("pShell".into(), now == sounds::OWN, (THEME, -2)),
+                    ];
+                    list.extend(self.themes.iter().enumerate().map(|(n, t)| {
+                        let mut name = t.clone();
+                        name[..1].make_ascii_uppercase();
+                        (name, now == t, (THEME, n as i64))
+                    }));
+                    body.push(Item::Chips {
+                        title: "Which sounds".into(),
+                        list,
+                    });
+                    for (n, (event, name, glyph)) in sounds::EVENTS.into_iter().enumerate() {
+                        let n = n as i64;
+                        let file = sounds::Voice::of(c, event, true).file;
+                        let own = std::path::Path::new(&file).file_name();
+                        let mut end = vec![("play_arrow", (HEAR, n))];
+                        if own.is_some() {
+                            end.push(("close", (UNSOUND, n)));
+                        }
+                        body.push(Item::Row(Row {
+                            glyph,
+                            title: name.into(),
+                            sub: own.map_or("From the choice above".into(), |f| {
+                                f.to_string_lossy().into_owned()
+                            }),
+                            msg: Some((SOUND, n)),
+                            end: End::Buttons(end),
+                            ..Default::default()
+                        }));
+                    }
+                    Item::text("Tap one to choose a file: Ogg, FLAC, WAV or MP3.")
+                }
                 Seeds => {
                     let now = (c.str("style") != "harpia").then(|| c.seed());
                     let one = |(n, (name, s)): (usize, &(&str, u32))| {
@@ -1113,6 +1200,12 @@ impl Prefs {
                         glyph: "add",
                         label: "From Gallery".into(),
                         msg: Some((PAPER, -2)),
+                        ..Default::default()
+                    });
+                    list.push(Cell {
+                        glyph: "folder",
+                        label: "From Files".into(),
+                        msg: Some((PAPER, -4)),
                         ..Default::default()
                     });
                     list.extend(self.papers.iter().enumerate().map(|(n, p)| Cell {
@@ -2000,6 +2093,35 @@ impl App for Prefs {
         if name == "Network" {
             self.wants = about.into();
         }
+        // Files was asked to choose one, and this is it.
+        let file = PathBuf::from(about.split_once('=').map_or(about, |a| a.1));
+        if !file.is_absolute() {
+            return;
+        }
+        match name {
+            "Notifications" => {
+                let event = about.split('=').next().unwrap_or_default();
+                if let Some(e) = sounds::EVENTS.iter().find(|e| e.0 == event) {
+                    self.sound(e.0, Some(&file), cx);
+                    cx.change(Change::Hear(e.0));
+                }
+            }
+            "Colour" => {
+                if let Some(c) = crate::draw::theme::seed_of(about.as_ref()) {
+                    cx.set("seed", format!("#{c:06x}"));
+                    let today = agenda::now().date().to_string();
+                    cx.set("wallpaperDay", today);
+                    self.set("wallpaper", paper(about.as_ref()), cx);
+                } else {
+                    self.note = "This picture can't be opened".into();
+                }
+            }
+            "Users" => {
+                let file = PathBuf::from(about);
+                cx.work(move || Faced(people::set_face(Some(&file))));
+            }
+            _ => {}
+        }
     }
 
     fn view(&mut self, cx: &Cx) -> View {
@@ -2026,15 +2148,23 @@ impl App for Prefs {
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
-                    let end = if p.me {
+                    let end = if p.me && self.face.is_some() {
+                        End::Buttons(vec![("close", (FACE, 1))])
+                    } else if p.me {
                         End::None
                     } else {
                         End::Buttons(vec![("delete", (USER, i as i64))])
                     };
                     Item::Row(Row {
                         glyph: "person",
+                        pic: self.face.clone().filter(|_| p.me),
                         title: p.full.clone(),
-                        sub: if p.me { "You".into() } else { p.name.clone() },
+                        sub: if p.me {
+                            "You · Tap to choose a picture".into()
+                        } else {
+                            p.name.clone()
+                        },
+                        msg: p.me.then_some((FACE, 0)),
                         end,
                         ..Default::default()
                     })
@@ -2243,6 +2373,27 @@ impl App for Prefs {
                 }
                 self.set("seed", format!("#{:06x}", SEEDS[at].1), cx);
             }
+            PAPER if n == -4 => cx
+                .out
+                .push(Out::Go("files", "choose:picture:Colour".into())),
+            THEME => {
+                let t = match n {
+                    -1 => String::new(),
+                    -2 => sounds::OWN.into(),
+                    _ => self.themes.get(at).cloned().unwrap_or_default(),
+                };
+                self.set("soundTheme", t, cx);
+                cx.change(Change::Hear(sounds::EVENTS[0].0));
+            }
+            SOUND => {
+                let event = sounds::EVENTS[at].0;
+                let what = format!("choose:sound:Notifications:{event}");
+                cx.out.push(Out::Go("files", what));
+            }
+            HEAR => cx.change(Change::Hear(sounds::EVENTS[at].0)),
+            UNSOUND => self.sound(sounds::EVENTS[at].0, None, cx),
+            FACE if n == 0 => cx.out.push(Out::Go("files", "choose:picture:Users".into())),
+            FACE => cx.work(|| Faced(people::set_face(None))),
             PAPER if n == -2 => cx.out.push(Out::Go("gallery", String::new())),
             PAPER => {
                 let v = if n < 0 {
@@ -2615,6 +2766,17 @@ impl App for Prefs {
         };
         if let Some(Streams(l)) = r.downcast_ref() {
             self.streams = Some(l.clone());
+        } else if let Some(Themes(l)) = r.downcast_ref() {
+            self.themes = l.clone();
+        } else if let Some(Face(p)) = r.downcast_ref() {
+            self.face = p.clone();
+        } else if let Some(Faced(r)) = r.downcast_ref() {
+            if let Err(e) = r {
+                self.note = e.clone();
+            }
+            if self.page == "Users" {
+                self.look(cx);
+            }
         } else if let Some(Blues(l)) = r.downcast_ref() {
             self.blues = Some(l.clone().unwrap_or_default());
         } else if let Some(Blued(r)) = r.downcast_ref() {

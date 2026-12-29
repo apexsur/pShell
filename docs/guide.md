@@ -24,13 +24,13 @@ The keys a device has always work, whichever is chosen.
 | Swipe up from the bottom and pause | Recent apps; swipe a card up to close it |
 | Swipe along the bottom bar | The app before this one |
 | Pull down from the top | Quick settings and notifications |
-| Swipe in from a side, or Esc | Back |
+| Swipe in from a side, or Esc | Back. The arrow lights up where letting go is enough |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
 | Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
 | Hold an icon on home, then move | Move it; drop it on another for a folder |
 | Press the power button | Screen off |
 | Hold the power button | Screenshot, lock, sleep, switch user, restart, power off |
-| Press Print Screen | Take a screenshot |
+| Press Print Screen, or power and volume down together | Take a screenshot |
 
 Screenshots go to **Pictures/Screenshots** (using your configured Pictures folder). Tap the saved
 notification to open that image in Gallery. Capture is available in an unlocked session after leaving setup.
@@ -76,6 +76,24 @@ hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has
 Removing a package asks for your password, and needs `sudo` or `doas`.
 
 Hold an icon and drag it to put it elsewhere, also into the dock, out of it and within it. The dock holds five.
+
+## Sounds
+
+**Settings > Sound and notifications** chooses between the sound themes that are installed and pShell's own sounds,
+which are also there where no theme is. Notifications, messages, calls and alarms can each have a file instead: Ogg,
+FLAC, WAV or MP3. The keyboard and the PIN pad can click. Where `feedbackd` runs, it still vibrates.
+
+## Lock screen
+
+**Settings > Lock screen** can shuffle the digits of the PIN pad. **Settings > Display > Wake by touch** turns the
+screen on with one or two taps, on devices whose screen feels touch while it is dark.
+
+**Settings > Users** has a picture for you. It is kept as `~/.face`, and AccountsService gets it too where it is there.
+
+## Files
+
+Files shows your folders, drives and cards wherever they are mounted, and the whole system. **Go to a folder** takes a
+path. It changes only what your account may change.
 
 ## Bluetooth
 

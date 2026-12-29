@@ -96,7 +96,10 @@ pub fn listing(folder: &Path, order: Order, hidden: bool, words: &str) -> io::Re
                     name,
                 });
             }
-            if !words.is_empty() && e.file_type().is_ok_and(|t| t.is_dir()) {
+            // Searching everything: what the kernel makes up has no end.
+            let made_up = folder == Path::new("/")
+                && ["/proc", "/sys", "/dev", "/run"].contains(&path.to_str().unwrap_or(""));
+            if !words.is_empty() && !made_up && e.file_type().is_ok_and(|t| t.is_dir()) {
                 waiting.push(path);
             }
         }
@@ -209,7 +212,69 @@ pub fn shelves(home: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
     .collect()
 }
 
-/// Memory cards and USB drives.
+/// Where other drives are, from the kernel's list of mounts. Those of the system itself are left out.
+fn mounts(info: &str) -> Vec<PathBuf> {
+    const REAL: [&str; 6] = ["cifs", "smb3", "nfs", "nfs4", "fuse.sshfs", "fuse.rclone"];
+    const OURS: [&str; 14] = [
+        "/boot", "/efi", "/usr", "/var", "/etc", "/nix", "/gnu", "/snap", "/sys", "/proc", "/dev",
+        "/tmp", "/opt", "/root",
+    ];
+    let mut out: Vec<PathBuf> = info
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let mut right = right.split(' ');
+            let (kind, from) = (right.next()?, right.next()?);
+            // A space is written as \040.
+            let at = left
+                .split(' ')
+                .nth(4)?
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\134", "\\");
+            let system = at == "/"
+                || at == "/home"
+                || OURS.iter().any(|o| {
+                    at.strip_prefix(o)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                });
+            let real = from.starts_with("/dev/") && !from.starts_with("/dev/loop");
+            ((real || REAL.contains(&kind)) && !system).then(|| at.into())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+#[cfg(test)]
+#[test]
+fn drives_are_found_where_they_are_mounted() {
+    let info = "\
+22 1 179:2 / / rw,relatime shared:1 - ext4 /dev/mmcblk0p2 rw
+30 22 179:1 / /boot rw shared:2 - vfat /dev/mmcblk0p1 rw
+31 22 179:3 / /home rw shared:3 - ext4 /dev/mmcblk0p3 rw
+33 22 0:21 / /run rw shared:5 - tmpfs tmpfs rw
+40 22 8:1 / /mnt/My\\040disk rw shared:9 - ext4 /dev/sda1 rw
+41 22 8:2 / /run/media/me/STICK rw shared:9 - vfat /dev/sdb1 rw
+42 22 7:1 / /snap/core/1 ro shared:9 - squashfs /dev/loop1 ro
+43 22 0:50 / /srv/nas rw shared:9 - nfs4 nas:/all rw
+44 22 8:3 / /usrlocal rw shared:9 - ext4 /dev/sda3 rw";
+    let found: Vec<_> = mounts(info)
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "/mnt/My disk",
+            "/run/media/me/STICK",
+            "/srv/nas",
+            "/usrlocal"
+        ]
+    );
+}
+
+/// Memory cards, USB drives and whatever else is mounted.
 pub fn cards(user: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = ["/media", "/run/media"]
         .iter()
@@ -222,7 +287,11 @@ pub fn cards(user: &str) -> Vec<PathBuf> {
         })
         .filter(|p| device(p).is_ok() && device(p).ok() != p.parent().and_then(|d| device(d).ok()))
         .collect();
+    out.extend(mounts(
+        &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
+    ));
     out.sort();
+    out.dedup();
     out
 }
 fn device(p: &Path) -> io::Result<u64> {

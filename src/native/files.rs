@@ -27,12 +27,15 @@ const HERE: i64 = 8;
 const CANCEL: i64 = 9;
 const OK: i64 = 10;
 const HIDDEN: i64 = 11;
+const PATH: i64 = 12;
 const SMALL: u32 = 200;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ask {
     Make,
     Rename,
+    /// Where to go, typed.
+    Path,
     Sort,
     Delete,
 }
@@ -43,7 +46,46 @@ struct Place {
     space: Option<(u64, u64)>,
 }
 
+/// Files open to choose one for somebody else.
+struct Want {
+    what: &'static str,
+    kinds: &'static [&'static str],
+    /// Which page of Settings asked, and for what.
+    page: String,
+    about: String,
+}
+impl Want {
+    /// "sound:Notifications:message-new-sms", for example.
+    fn read(t: &str) -> Option<Want> {
+        let mut t = t.strip_prefix("choose:")?.splitn(3, ':');
+        let (what, kinds): (_, &[&str]) = match t.next()? {
+            "sound" => ("Pick a sound", &["ogg", "oga", "wav", "flac", "mp3"]),
+            _ => ("Pick a picture", &["jpg", "jpeg", "png", "webp"]),
+        };
+        Some(Want {
+            what,
+            kinds,
+            page: t.next()?.into(),
+            about: t.next().unwrap_or_default().into(),
+        })
+    }
+    fn fits(&self, e: &Entry) -> bool {
+        let end = e.name.rsplit_once('.').map(|e| e.1.to_lowercase());
+        e.kind == Kind::Folder || end.is_some_and(|e| self.kinds.contains(&e.as_str()))
+    }
+    fn start(&self) -> Option<PathBuf> {
+        let name = if self.kinds.contains(&"png") {
+            "Pictures"
+        } else {
+            "Music"
+        };
+        let all = disk::shelves(&disk::home());
+        all.into_iter().find(|s| s.0 == name).map(|s| s.2)
+    }
+}
+
 pub struct Files {
+    want: Option<Want>,
     folder: Option<PathBuf>,
     trail: Vec<(Option<PathBuf>, ())>,
     places: Vec<Place>,
@@ -67,6 +109,7 @@ pub struct Files {
 impl Default for Files {
     fn default() -> Self {
         Files {
+            want: None,
             folder: None,
             trail: vec![],
             places: vec![],
@@ -130,18 +173,22 @@ impl Files {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            for (name, glyph, path) in [("This device".to_owned(), "smartphone", home)]
-                .into_iter()
-                .chain(disk::cards(&user).into_iter().map(|c| {
-                    (
-                        c.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                        "sd_card",
-                        c,
-                    )
-                }))
+            let mine = [
+                ("Home folder".to_owned(), "home", home),
+                ("Whole system".into(), "smartphone", "/".into()),
+            ];
+            for (name, glyph, path) in
+                mine.into_iter()
+                    .chain(disk::cards(&user).into_iter().map(|c| {
+                        (
+                            c.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            "sd_card",
+                            c,
+                        )
+                    }))
             {
                 let space = disk::space(&path);
                 self.places.push(Place {
@@ -272,6 +319,24 @@ impl Files {
                     body,
                 }
             }
+            Ask::Path => {
+                let mut body = vec![Item::Field {
+                    id: NAME,
+                    hint: "/mnt/disk".into(),
+                    text: self.reply.clone(),
+                    secret: false,
+                    lines: 1,
+                    digits: false,
+                }];
+                if !self.wrong.is_empty() {
+                    body.push(Item::text(self.wrong.clone()));
+                }
+                body.push(buttons("Open", Look::Filled));
+                Dialog {
+                    title: "Go to a folder".into(),
+                    body,
+                }
+            }
             Ask::Delete => Dialog {
                 title: if n == 1 {
                     format!("Move {} to the trash?", self.name(self.picked.first()?))
@@ -309,6 +374,19 @@ impl Files {
         })
     }
     fn answer(&mut self, cx: &mut Cx) {
+        if self.ask == Some(Ask::Path) {
+            let t = self.reply.trim();
+            let p = match t.strip_prefix('~') {
+                Some(rest) => disk::home().join(rest.trim_start_matches('/')),
+                None => Path::new("/").join(t),
+            };
+            if !p.is_dir() {
+                self.wrong = "There is no such folder".into();
+                return;
+            }
+            self.ask = None;
+            return self.enter(p, cx);
+        }
         let ok = match self.ask {
             Some(Ask::Make) => self
                 .folder
@@ -360,6 +438,15 @@ impl App for Files {
                 on("hidden"),
             );
         }
+        let before = self.want.take().is_some();
+        self.want = Want::read(what);
+        if let Some(w) = &self.want {
+            self.trail = vec![(None, ())];
+            self.folder = w.start();
+            (self.ask, self.carried, self.words) = (None, None, None);
+        } else if before {
+            (self.folder, self.trail) = (None, vec![]);
+        }
         if Path::new(what).is_dir() {
             self.folder = Some(what.into());
         }
@@ -373,7 +460,8 @@ impl App for Files {
             ..Default::default()
         };
         let Some(folder) = &self.folder else {
-            v.title = "Files".into();
+            v.title = self.want.as_ref().map_or("Files", |w| w.what).into();
+            v.back = self.want.is_some();
             let cols = if cx.wide { 3 } else { 2 };
             let shelf: Vec<(usize, &Place)> = self
                 .places
@@ -406,16 +494,33 @@ impl App for Files {
                     v.body.push(Item::Meter(1.0 - free as f32 / all as f32));
                 }
             }
+            v.body
+                .push(Item::row("search", "Go to a folder…", "", (DO, PATH)));
             return v;
         };
         v.back = true;
         v.full = self.look.1;
         v.title = if n > 0 {
             format!("{n} selected")
+        } else if self.want.is_some() && !cx.wide {
+            // Two buttons are beside it.
+            "Pick one".into()
         } else {
             self.name(folder)
         };
-        if n > 0 {
+        if self.want.is_some() {
+            v.actions = vec![(
+                if self.words.is_some() {
+                    "close"
+                } else {
+                    "search"
+                },
+                (DO, SEARCH),
+            )];
+            if self.words.is_none() {
+                v.actions.push(("sort", (DO, SORT)));
+            }
+        } else if n > 0 {
             v.actions = vec![
                 ("content_copy", (DO, COPY)),
                 ("drive_file_move", (DO, MOVE)),
@@ -490,7 +595,12 @@ impl App for Files {
             } else if self.words.as_ref().is_some_and(|w| !w.is_empty()) {
                 "No files match".into()
             } else {
-                "This folder is empty".into()
+                if self.want.is_some() {
+                    "Nothing to choose in this folder"
+                } else {
+                    "This folder is empty"
+                }
+                .into()
             };
             if self.words.is_some() {
                 v.body.push(Item::Text {
@@ -536,6 +646,15 @@ impl App for Files {
                     self.hold(m, cx);
                 } else if e.kind == Kind::Folder {
                     self.enter(e.path, cx);
+                } else if let Some(w) = self.want.take() {
+                    let p = e.path.to_string_lossy();
+                    let about = if w.about.is_empty() {
+                        format!("{}:{p}", w.page)
+                    } else {
+                        format!("{}:{}={p}", w.page, w.about)
+                    };
+                    (self.folder, self.trail) = (None, vec![]);
+                    cx.out.push(Out::Go("prefs", about));
                 } else if e.kind == Kind::Picture {
                     cx.out
                         .push(Out::Go("gallery", e.path.to_string_lossy().into_owned()));
@@ -587,6 +706,11 @@ impl App for Files {
                 });
                 cx.focus(Some(NAME));
             }
+            (DO, PATH) => {
+                (self.reply, self.ask) = ("/".into(), Some(Ask::Path));
+                self.wrong.clear();
+                cx.focus(Some(NAME));
+            }
             (DO, SORT) => self.ask = Some(Ask::Sort),
             (DO, DELETE) => self.ask = Some(Ask::Delete),
             (DO, GRID) => {
@@ -625,6 +749,9 @@ impl App for Files {
     }
     fn hold(&mut self, m: Msg, _: &mut Cx) -> bool {
         let (ENTRY, i) = m else { return false };
+        if self.want.is_some() {
+            return false;
+        }
         let Some(e) = self.entries.get(i as usize) else {
             return false;
         };
@@ -662,6 +789,8 @@ impl App for Files {
             self.entries.clear();
             cx.out.push(Out::Top);
             self.load(cx);
+        } else if let Some(w) = self.want.take() {
+            cx.out.push(Out::Go("prefs", w.page));
         } else {
             return false;
         }
@@ -674,7 +803,12 @@ impl App for Files {
                 if l.0 == self.turn {
                     self.loading = false;
                     match l.1 {
-                        Ok(e) => self.entries = e,
+                        Ok(mut e) => {
+                            if let Some(w) = &self.want {
+                                e.retain(|e| w.fits(e));
+                            }
+                            self.entries = e
+                        }
                         Err(e) => (self.entries, self.said) = (vec![], e),
                     }
                     self.show_small(cx);

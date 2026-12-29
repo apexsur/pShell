@@ -3341,7 +3341,7 @@ fn switches_slide() {
         .view
         .body
         .iter()
-        .position(|i| matches!(i, crate::native::Item::Row(r) if r.title == "Touch to wake"))
+        .position(|i| matches!(i, crate::native::Item::Row(r) if r.title == "Auto-rotate"))
         .unwrap();
     let (r, v) = (a.l.hosts.all[at].place(i), a.l.hosts.all[at].viewport);
     let (x, y) = ((v.x + r.x + r.w / 2) as f32, (v.y + r.y + r.h / 2) as f32);
@@ -5514,4 +5514,196 @@ fn an_alarm_rings() {
         assert!(a.l.locked() && host(&a).is_none());
         std::fs::remove_dir_all(d).unwrap();
     }
+}
+
+/// Both buttons take a picture, whichever is first, and do nothing else.
+#[test]
+fn power_and_volume_down_take_a_picture() {
+    use super::shade::Change;
+    for power_first in [true, false] {
+        let mut a = launcher(412, 840, 0, &[]);
+        a.wait(1.0);
+        a.l.system.volume = Some(0.4);
+        a.l.actions();
+        if power_first {
+            a.l.power_button(true, a.t);
+            a.l.volume_button(-1, a.t + 0.2);
+        } else {
+            a.l.volume_button(-1, a.t);
+            a.l.power_button(true, a.t + 0.2);
+        }
+        assert_eq!(a.l.system.volume, Some(0.4), "{power_first}");
+        assert!(a.l.level_put().is_none(), "no bar in the picture");
+        // Held on: no menu, and the volume stays.
+        a.wait(1.5);
+        assert!(!a.l.lock.menu);
+        a.l.volume_button(0, a.t);
+        a.l.power_button(false, a.t);
+        assert!(!a.l.is_dark());
+        let acts = a.l.actions();
+        let shots = acts.iter().filter(|x| **x == Action::Screenshot).count();
+        assert_eq!(shots, 1);
+        let last = acts.iter().rev().find_map(|x| match x {
+            Action::Change(Change::Volume(v)) => Some(*v),
+            _ => None,
+        });
+        assert!(last.is_none_or(|v| v == 0.4));
+        // One after the other is each of them.
+        a.l.volume_button(-1, a.t);
+        a.l.volume_button(0, a.t + 0.1);
+        a.l.power_button(true, a.t + 1.0);
+        a.l.power_button(false, a.t + 1.1);
+        assert!(a.l.is_dark() && !a.l.actions().contains(&Action::Screenshot));
+    }
+}
+
+#[test]
+fn a_shuffled_pad_types_what_it_shows() {
+    let (mut a, d) = pinned("shuffle", 412, 840);
+    a.l.cfg.all.insert("scramblePin".into(), true.into());
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..6 {
+        a.l.lock_now();
+        a.l.lock_home();
+        a.wait(0.5);
+        let all: String = a.l.lock.order.iter().collect();
+        let mut sorted: Vec<char> = all.chars().collect();
+        sorted.sort();
+        assert_eq!(sorted, ('0'..='9').collect::<Vec<_>>());
+        seen.insert(all);
+        a.l.lock_back_out();
+        a.wait(1.0);
+    }
+    assert!(seen.len() > 3);
+    a.l.lock_home();
+    a.wait(1.0);
+    for c in "1234".chars() {
+        let hit = a.l.lock.hits.iter();
+        let r = hit
+            .clone()
+            .find(|h| h.1 == super::locker::Press::Digit(c))
+            .unwrap()
+            .0;
+        let (x, y) = r.middle();
+        a.press(x, y);
+    }
+    assert_eq!(a.l.lock.typed, "1234");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn it_wakes_by_as_many_taps_as_chosen() {
+    let taps = |n: i32, times: &[f64]| {
+        let mut a = launcher(412, 840, 0, &[("wakeTaps", n.into())]);
+        a.wait(1.0);
+        a.l.set_screen(false);
+        a.wait(1.0);
+        let t = a.t;
+        for at in times {
+            a.l.finger(Touch::Down, 0, 200.0, 400.0, t + at);
+            a.l.finger(Touch::Up, 0, 200.0, 400.0, t + at + 0.05);
+        }
+        !a.l.is_dark()
+    };
+    assert!(!taps(0, &[0.0, 0.2]));
+    assert!(taps(1, &[0.0]));
+    assert!(!taps(2, &[0.0]) && !taps(2, &[0.0, 0.8]));
+    assert!(taps(2, &[0.0, 0.25]) && taps(2, &[0.0, 0.8, 1.0]));
+}
+
+/// The arrow comes with the finger, lights up where letting go goes back, and leaves again.
+#[test]
+fn an_arrow_shows_the_way_back() {
+    let mut a = launcher(412, 840, 0, &[]);
+    a.l.launch("clock");
+    a.wait(1.5);
+    for (from, to) in [(2.0, 1.0), (410.0, -1.0)] {
+        let put = |a: &Hand| a.l.level_put();
+        a.l.finger(Touch::Down, 0, from, 400.0, a.t);
+        assert!(put(&a).is_none());
+        a.l.finger(Touch::Move, 0, from + to * 20.0, 410.0, a.t + 0.05);
+        let little = put(&a).unwrap();
+        assert!(!a.l.moves.edge.unwrap().ready);
+        a.l.finger(Touch::Move, 0, from + to * 90.0, 420.0, a.t + 0.1);
+        let much = put(&a).unwrap();
+        assert!(a.l.moves.edge.unwrap().ready && much.to.w > little.to.w);
+        assert_eq!(much.to.x == 0 || much.to.x < 100, to > 0.0);
+        assert!(a.l.scene().iter().any(|p| p.id == Id::Level));
+        // Back to the edge: it stays in the app.
+        a.l.finger(Touch::Move, 0, from + to * 10.0, 420.0, a.t + 0.2);
+        a.l.finger(Touch::Up, 0, from + to * 10.0, 420.0, a.t + 0.25);
+        a.wait(1.0);
+        assert!(put(&a).is_none());
+        assert_eq!(a.l.front(), Some("@clock"));
+    }
+}
+
+/// Settings asks for a file, Files offers what fits, and the choice arrives.
+#[test]
+fn a_sound_and_a_picture_are_chosen_in_files() {
+    use crate::native::storage::home;
+    let d = home().join("Music");
+    std::fs::create_dir_all(&d).unwrap();
+    for f in ["ding.ogg", "notes.txt"] {
+        std::fs::write(d.join(f), "x").unwrap();
+    }
+    let red = image::RgbImage::from_pixel(300, 200, image::Rgb([200, 30, 30]));
+    red.save(d.join("red.png")).unwrap();
+    let mut a = launcher(412, 840, 0, &[]);
+    let settle = |a: &mut Hand| {
+        a.wait(1.0);
+        while a.l.hosts.all[a.l.host_at().unwrap()].waits() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.wait(0.1);
+        }
+    };
+    let rows = |a: &Hand| -> Vec<(String, Option<crate::native::Msg>)> {
+        let v = &a.l.hosts.all[a.l.host_at().unwrap()].view;
+        v.body
+            .iter()
+            .filter_map(|i| match i {
+                crate::native::Item::Row(r) => Some((r.title.clone(), r.msg)),
+                _ => None,
+            })
+            .collect()
+    };
+    let pick = |a: &mut Hand, name: &str| {
+        let m = rows(a)
+            .into_iter()
+            .find(|r| r.0 == name)
+            .unwrap()
+            .1
+            .unwrap();
+        let at = a.l.host_at().unwrap();
+        let r = a.l.hosts.all[at].tap_at(m).unwrap();
+        let (x, y) = r.0.middle();
+        a.press(x, y);
+        settle(a);
+    };
+    a.l.show("files", "choose:sound:Notifications:message-new-sms");
+    settle(&mut a);
+    let has = |a: &Hand, n: &str| rows(a).iter().any(|r| r.0 == n);
+    assert!(has(&a, "ding.ogg") && !has(&a, "notes.txt") && !has(&a, "red.png"));
+    pick(&mut a, "ding.ogg");
+    assert_eq!(a.l.front(), Some("@prefs"));
+    let voice = |a: &Hand| crate::services::sounds::Voice::of(&a.l.cfg, "message-new-sms", true);
+    assert_eq!(voice(&a).file, d.join("ding.ogg").to_string_lossy());
+    // The wallpaper brings its colour along.
+    a.l.show("files", "choose:picture:Colour");
+    settle(&mut a);
+    a.l.show("prefs", &format!("Colour:{}", d.join("red.png").display()));
+    settle(&mut a);
+    assert!(a.l.cfg.str("wallpaper").ends_with("Music/red.png"));
+    // A face is a small square.
+    a.l.show("prefs", &format!("Users:{}", d.join("red.png").display()));
+    settle(&mut a);
+    let face = image::ImageReader::open(home().join(".face"))
+        .unwrap()
+        .with_guessed_format()
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!((face.width(), face.height()), (256, 256));
+    std::fs::remove_file(home().join(".face")).unwrap();
+    std::fs::remove_dir_all(d).unwrap();
 }

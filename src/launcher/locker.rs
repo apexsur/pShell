@@ -55,6 +55,20 @@ fn uptime() -> Option<f64> {
 /// Seconds from turning the screen off by the button to sleeping.
 const NAP: f64 = 6.0;
 
+/// How close together two buttons go down to mean both, in seconds.
+pub(super) const TOGETHER: f64 = 0.4;
+
+/// Another order, which can't be guessed.
+fn shuffle(d: &mut [char]) {
+    use std::hash::{BuildHasher, Hasher};
+    for i in (1..d.len()).rev() {
+        // The standard library seeds each of these from the system.
+        let n = std::hash::RandomState::new().build_hasher().finish();
+        d.swap(i, (n % (i as u64 + 1)) as usize);
+    }
+}
+const DIGITS: [char; 10] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+
 pub(super) struct Locker {
     pub(super) on: bool,
     pub(super) vault: Vault,
@@ -67,6 +81,8 @@ pub(super) struct Locker {
     wrong: bool,
     /// Where the dots for them are, a picture of that, and for how long it has been shaking.
     dots: Rect,
+    /// The digits as they are on the pad.
+    pub(super) order: [char; 10],
     shake: Option<(Surface, f32)>,
     pub(super) hint: String,
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
@@ -101,7 +117,9 @@ pub(super) struct Locker {
     seen: f64,
     since: f64,
     nap: Option<f64>,
-    held: Option<f64>,
+    pub(super) held: Option<f64>,
+    /// When a finger last touched it in the dark.
+    tapped: f64,
     was_on: bool,
     woke: f64,
     /// When the device was last back from sleeping.
@@ -142,6 +160,7 @@ impl Locker {
             count: 0,
             wrong: false,
             dots: Rect::default(),
+            order: DIGITS,
             shake: None,
             hint: String::new(),
             busy: None,
@@ -165,6 +184,7 @@ impl Locker {
             since: 0.0,
             nap: None,
             held: None,
+            tapped: -9.0,
             was_on: true,
             woke: -9.0,
             back: -9.0,
@@ -687,6 +707,10 @@ impl Launcher {
             self.fade_begin();
         }
         self.lock.asking = true;
+        self.lock.order = DIGITS;
+        if self.cfg.on("scramblePin") {
+            shuffle(&mut self.lock.order);
+        }
         if self.lock.account {
             self.show_keys(Typing::Lock);
         }
@@ -807,7 +831,10 @@ impl Launcher {
             let size = ((a.y + a.h - foot - y - 3 * gap) / 4)
                 .min((a.w - px(48.0) - 2 * gap) / 3)
                 .min(px(76.0));
-            let keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '<', '0', '>'];
+            let d = self.lock.order;
+            let keys = [
+                d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], '<', d[9], '>',
+            ];
             for (i, c) in keys.into_iter().enumerate() {
                 let r = Rect::new(
                     mid - (3 * size + 2 * gap) / 2 + i as i32 % 3 * (size + gap),
@@ -1097,6 +1124,7 @@ impl Launcher {
             }
             _ if self.lock.busy.is_some() || self.lock.vault.wait() > 0 => {}
             Press::Digit(c) if self.lock.typed.len() < 32 => {
+                self.click();
                 self.lock.hint.clear();
                 self.lock.typed.push(c);
             }
@@ -1214,9 +1242,15 @@ impl Launcher {
         true
     }
     pub(super) fn wakes(&mut self, what: Touch) -> bool {
-        if self.lock.dark && what == Touch::Down && self.cfg.on("tapToWake") {
-            self.set_screen(true);
-            return true; // that touch must not press anything
+        if self.lock.dark && what == Touch::Down {
+            let twice = self.clock - self.lock.tapped < 0.45;
+            self.lock.tapped = self.clock;
+            let taps = self.cfg.num("wakeTaps");
+            if taps == 1.0 || taps > 1.0 && twice {
+                self.lock.tapped = -9.0;
+                self.set_screen(true);
+                return true; // that touch must not press anything
+            }
         }
         !self.touched()
     }
@@ -1245,6 +1279,15 @@ impl Launcher {
     pub fn is_dark(&self) -> bool {
         self.lock.dark
     }
+    /// Power and volume down at once: a picture, and nothing of what either does alone.
+    pub(super) fn shot_by_buttons(&mut self) {
+        self.lock.held = None;
+        self.shade.held = 0;
+        if let Some((_, Some(v))) = self.shade.quieter.take() {
+            self.volume_was(v);
+        }
+        self.request_screenshot();
+    }
     pub fn power_button(&mut self, down: bool, t: f64) {
         self.clock = t;
         if down {
@@ -1255,6 +1298,9 @@ impl Launcher {
             self.lock.woke = -9.0;
             self.set_screen(true);
             self.lock.held = Some(t);
+            if self.shade.quieter.is_some_and(|q| t - q.0 < TOGETHER) {
+                self.shot_by_buttons();
+            }
         } else if self.lock.held.take().is_some() && self.lock.was_on {
             self.set_screen(false);
             if self.system.can_sleep && self.cfg.on("powerSleeps") {

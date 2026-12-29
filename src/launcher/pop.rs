@@ -42,6 +42,13 @@ impl Launcher {
         self.actions.push(Action::Sound(event, loud));
     }
 
+    /// Something was pressed.
+    pub(super) fn click(&mut self) {
+        if self.cfg.on("clicks") {
+            self.sound("button-pressed");
+        }
+    }
+
     /// A new notification: it makes a sound and pops up, if it may.
     pub(super) fn announce(&mut self, n: &Note) {
         let screenshot = n.id == super::shade::SCREENSHOT_NOTE;
