@@ -2125,9 +2125,11 @@ fn hidden_notifications_stay_hidden_within_the_delay() {
 }
 
 impl Hand {
-	/// Waits for what is done on threads.
+	/// Waits for what is done on threads. The limit is only so that a mistake doesn't hang forever: checking a PIN is
+	/// slow on purpose, and takes a sanitizer on a busy computer half a minute.
 	fn until(&mut self, what: &str, f: impl Fn(&Hand) -> bool) {
-		for _ in 0..500 {
+		let since = std::time::Instant::now();
+		while since.elapsed().as_secs() < 180 {
 			if f(self) {
 				return;
 			}
