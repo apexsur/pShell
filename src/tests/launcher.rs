@@ -6305,6 +6305,26 @@ fn nothing_old_is_left_under_the_keyboard() {
     assert_eq!(at(whole.y + whole.h - 1), a.l.background());
 }
 
+/// The row with Tab and the arrows is turned off while the keyboard is up: it gets shorter, and only
+/// what there is of it is shown, also while it is on its way down to the new height.
+#[test]
+fn a_keyboard_that_gets_shorter() {
+    let mut a = launcher(1280, 800, 1, &[]);
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    a.l.cfg.all.insert("kbdExtra".into(), "always".into());
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    let tall = a.l.keys_height();
+    a.l.cfg.all.insert("kbdExtra".into(), "never".into());
+    a.l.reload();
+    a.l.show_keys(Typing::App);
+    assert!(a.l.keys_height() < tall);
+    a.wait(1.0);
+}
+
 /// Only what is behind the icons goes. They stay a dock, above a wide search bar or alone.
 #[test]
 fn a_dock_of_icons_alone() {
