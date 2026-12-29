@@ -1,0 +1,39 @@
+name: Something doesn't work
+description: A crash, something that looks wrong, or something that does nothing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what came instead. A picture helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of pShell
+      description: Settings > About
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and system
+      placeholder: PinePhone, postmarketOS edge
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often?
+      options: [Always, Sometimes, Once]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        If it crashed: `journalctl -b -u greetd`. Look through it first. It can hold names of networks, contacts and files.
+      render: text

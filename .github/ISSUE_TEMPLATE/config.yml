@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A security hole
+    url: https://github.com/apexsur/pShell/security/advisories/new
+    about: Report it privately, not as an issue
+  - name: A question
+    url: https://fluxer.gg/WEYbeUX0
+    about: Ask in the Fluxer community

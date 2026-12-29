@@ -1,0 +1,23 @@
+name: An idea
+description: Something pShell should do, or do in another way
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Is it in [TODO.md](https://github.com/apexsur/pShell/blob/main/TODO.md) already? Then it is planned.
+  - type: textarea
+    id: why
+    attributes:
+      label: What do you want to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: What you would see and touch. Do others do it well?
+  - type: input
+    id: device
+    attributes:
+      label: On which device?
+      placeholder: Phone, tablet, laptop
