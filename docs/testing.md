@@ -45,6 +45,10 @@ whether a test is worth anything: ask yourself which mistake would make it fail.
 | `doesn't compile` | Add what the test calls, empty, to the red commit |
 | `there is no test of that name` | Give the whole name, as `tools/dev test words` prints it when it fails |
 
+When two threads get in each other's way, a test may fail only sometimes. So the replay tries one that passes ten times,
+and failing once is enough. Repeat the work in the test until it fails nearly always, also on two processors:
+`taskset -c 0,1`.
+
 Some things no test can show. Then a commit says why: `No-test: needs a real modem`. Moving code, documents and
 packaging need neither.
 
