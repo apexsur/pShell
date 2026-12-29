@@ -1,0 +1,16 @@
+{
+	"permissions": {
+		"enabled": true,
+		"allowed_actions": "selected",
+		"sha_pinning_required": true
+	},
+	"selected-actions": {
+		"github_owned_allowed": true,
+		"verified_allowed": false,
+		"patterns_allowed": ["Swatinem/rust-cache@*", "cachix/install-nix-action@*", "taiki-e/install-action@*"]
+	},
+	"workflow": {
+		"default_workflow_permissions": "read",
+		"can_approve_pull_request_reviews": false
+	}
+}

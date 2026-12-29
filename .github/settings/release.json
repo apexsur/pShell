@@ -1,0 +1,5 @@
+{
+	"reviewers": ["vx9k", "vgs499p"],
+	"prevent_self_review": false,
+	"branches": ["main"]
+}

@@ -1,179 +1,138 @@
 name: Packages
 
+# Builds every package on the system it is for, and draws a few screens with it. The other workflows call this. By hand
+# it makes the packages of a branch. packaging/in.sh runs the same on your own computer, with Docker.
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the version in Cargo.toml as a new release
+  workflow_call:
+    inputs: &inputs
+      quick:
+        description: Hardly optimise, only to see whether they build and start
         type: boolean
         default: false
+      newest:
+        description: On the newest release of each system, not on the versions in packaging/Dockerfile
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs: *inputs
 
 permissions:
   contents: read
 
 env:
-  SMOKE: packaging/smoke.sh
-  CARGO_TERM_COLOR: never
+  QUICK: ${{ inputs.quick && '1' || '' }}
+  NEWEST: ${{ inputs.newest && '1' || '' }}
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 jobs:
-  tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-inter python3-dbus python3-gi dbus shellcheck
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-      - run: cargo test --locked --config profile.test.opt-level=1
-      # The tests against pretend system services: a modem, a fingerprint reader, a music player.
-      - run: dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS FAKES=$PWD/tests/fakes.py cargo test --locked --config profile.test.opt-level=1 with_ -- --ignored --test-threads=1'
-      - run: tools/licences.py --check
-      - run: shellcheck packaging/*.sh session/pshell-session vm/start vm/ssh vm/build.sh vm/sync
-
-  # For the packages that don't build their own. On an old Debian, so that newer systems can run them too. The one for
-  # 32-bit ARM is a static file, which can't load Mesa and so never draws on the graphics chip.
-  program:
+  # The packages for Debian and Fedora share a program that was built on an old Debian, so that newer systems can run it.
+  # The one for 32-bit ARM is a static file, which can't load Mesa and so never draws on the graphics chip.
+  linux:
+    name: Debian and Fedora, ${{ matrix.arch }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, arch: arm64 }
-          - { runner: ubuntu-latest, arch: armhf }
+          - { arch: amd64, rpm: x86_64, runner: ubuntu-latest }
+          - { arch: arm64, rpm: aarch64, runner: ubuntu-24.04-arm }
+          - { arch: armhf, rpm: "", runner: ubuntu-latest }
     runs-on: ${{ matrix.runner }}
-    container: rust:1-bookworm
+    timeout-minutes: 40
+    env:
+      ARCH: ${{ matrix.arch }}
+      RPM: ${{ matrix.rpm }}
     steps:
-      - uses: actions/checkout@v7
-      - run: |
-          if [ ${{ matrix.arch }} = armhf ]; then rustup target add armv7-unknown-linux-musleabihf; fi
-          bin=$(packaging/build.sh ${{ matrix.arch }})
-          cp "$bin" pshell-${{ matrix.arch }}
-          cp "$(dirname "$bin")/pshell-usb" pshell-usb-${{ matrix.arch }}
-      - uses: actions/upload-artifact@v7
-        with: { name: 'program-${{ matrix.arch }}', path: 'pshell-*' }
-
-  deb:
-    needs: program
-    strategy:
-      matrix:
-        include:
-          - { runner: ubuntu-latest, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, arch: arm64 }
-          - { runner: ubuntu-latest, arch: armhf }
-    runs-on: ${{ matrix.runner }}
-    container: debian:trixie
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: 'program-${{ matrix.arch }}' }
-      - run: BIN=pshell-${{ matrix.arch }} HELPER=pshell-usb-${{ matrix.arch }} packaging/build-deb.sh ${{ matrix.arch }}
-      - if: matrix.arch != 'armhf'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Releases are built from nothing. Main starts again whenever something here changes, so that no rubbish piles up.
+      - &restore
+        id: cache
+        if: inputs.quick
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/packages
+          key: packages-${{ github.job }}-${{ matrix.arch }}-${{ inputs.newest }}-${{ hashFiles('Cargo.lock', 'packaging/Dockerfile', 'packaging/alpine/arara/APKBUILD', 'packaging/build-*.sh') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('packages-{0}-{1}-{2}-', github.job, matrix.arch, inputs.newest) || '' }}
+      - name: Build the program
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ./dist/*.deb
-          $SMOKE
-      - if: matrix.arch == 'armhf'
+          if [ "$ARCH" = armhf ]; then add='rustup target add armv7-unknown-linux-musleabihf &&'; fi
+          bin=$(packaging/in.sh program sh -c "${add:-} packaging/build.sh $ARCH")
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+          echo "HELPER=$(dirname "$bin")/pshell-usb" >> "$GITHUB_ENV"
+      - name: Make and try the packages
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends qemu-user fonts-inter
-          root=$(mktemp -d)
-          dpkg-deb -x ./dist/*_armhf.deb "$root"
-          PATH="$root/usr/bin:$PATH" PSHELL_SMOKE_RUNNER=qemu-arm "$SMOKE"
-      - uses: actions/upload-artifact@v7
-        with: { name: 'deb-${{ matrix.arch }}', path: dist/*.deb }
-
-  rpm:
-    needs: program
-    strategy:
-      matrix:
-        include:
-          - { runner: ubuntu-latest, arch: x86_64, program: amd64 }
-          - { runner: ubuntu-24.04-arm, arch: aarch64, program: arm64 }
-    runs-on: ${{ matrix.runner }}
-    container: fedora:latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: 'program-${{ matrix.program }}' }
-      - run: |
-          dnf install -y rpm-build
-          BIN=pshell-${{ matrix.program }} HELPER=pshell-usb-${{ matrix.program }} packaging/build-rpm.sh ${{ matrix.arch }}
-          dnf install -y --setopt=install_weak_deps=False dist/*.rpm
-          $SMOKE
-      - uses: actions/upload-artifact@v7
-        with: { name: 'rpm-${{ matrix.arch }}', path: dist/*.rpm }
+          packaging/in.sh debian sh -c "packaging/build-deb.sh $ARCH && packaging/try.sh $ARCH" >deb.txt 2>&1 &
+          if [ "$RPM" ]; then
+            packaging/in.sh fedora sh -c "dnf install -y -q rpm-build && packaging/build-rpm.sh $RPM && packaging/try.sh" || bad=1
+          fi
+          wait $! || bad=1
+          cat deb.txt
+          exit "${bad:-0}"
+      - &save
+        if: inputs.quick && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/packages
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: &upload
+          name: packages${{ inputs.quick && '-quick' || '' }}${{ inputs.newest && '-newest' || '' }}-${{ github.job }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ inputs.quick && 3 || 14 }}
 
   arch:
-    runs-on: ubuntu-latest
-    container: archlinux:latest
-    steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git rustup ncurses libxkbcommon inter-font
-      - uses: actions/checkout@v7
-      - run: |
-          useradd -m builder
-          # Its terminal, from the version packaging/alpine/arara names, with its own PKGBUILD.
-          v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
-          mkdir /home/builder/arara
-          curl -fsSL "https://raw.githubusercontent.com/apexsur/arara/v$v/packaging/arch/PKGBUILD" | sed "s/^pkgver=.*/pkgver=$v/" > /home/builder/arara/PKGBUILD
-          chown -R builder /home/builder && su builder -c 'rustup -q default stable && cd ~/arara && makepkg -d'
-          packaging/source.sh /home/builder
-          cp packaging/arch/PKGBUILD /home/builder/ && chown -R builder /home/builder
-          su builder -c 'cd && makepkg -d'
-          mkdir -p dist && cp /home/builder/*.pkg.tar.* /home/builder/arara/arara-[0-9]*.pkg.tar.* dist/
-          pacman -U --noconfirm dist/*.pkg.tar.*
-          $SMOKE
-      - uses: actions/upload-artifact@v7
-        with: { name: arch, path: dist/*.pkg.tar.* }
-
-  alpine:
+    name: Arch Linux
     strategy:
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+        arch: [amd64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - *restore
+      - run: packaging/in.sh arch packaging/build-arch.sh
+      - *save
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *upload
+
+  alpine:
+    name: Alpine, ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - *restore
       - run: |
-          docker run --rm -v "$PWD:/w" -w /w alpine:edge sh packaging/build-apk.sh
-          cd dist && for f in *.apk; do sudo mv "$f" "${f%.apk}.$(uname -m).apk"; done
-      - uses: actions/upload-artifact@v7
-        with: { name: 'alpine-${{ matrix.runner }}', path: dist/*.apk }
+          packaging/in.sh alpine packaging/build-apk.sh
+          cd dist && for f in *.apk; do mv "$f" "${f%.apk}.$(uname -m).apk"; done
+      - *save
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *upload
 
   nix:
+    name: Nix
     runs-on: ubuntu-latest
-    container: nixos/nix:latest
-    env:
-      # Nix asks GitHub for nixpkgs. Without a token, everyone on the same address shares 60 requests an hour.
-      NIX_CONFIG: 'access-tokens = github.com=${{ github.token }}'
+    timeout-minutes: 40
     steps:
-      - run: git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY" /src && cd /src && git fetch --depth 1 origin "$GITHUB_SHA" && git checkout -q "$GITHUB_SHA"
-      - run: |
-          cd /src && nix --extra-experimental-features 'nix-command flakes' build -L
-          nix --extra-experimental-features 'nix-command flakes' shell .#default -c sh $SMOKE
-
-  release:
-    # For a version tag, or for "Run workflow" on main with the box ticked, which makes the tag.
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.publish)
-    needs: [tests, deb, rpm, arch, alpine, nix]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { path: dist, merge-multiple: true }
-      - run: |
-          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          # Without a tag yet, the release makes it, on the commit that was built.
-          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$tag" = "$GITHUB_REF_NAME"; else set -- --target "$GITHUB_SHA"; fi
-          rm -f dist/pshell-amd64 dist/pshell-arm64 dist/pshell-armhf dist/pshell-usb-* # only the bare programs
-          # The terminal's own Debian and Fedora packages, of the version that comes with this release.
-          v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
-          gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
-          (cd dist && sha256sum -- * > SHA256SUMS)
-          gh release create "$tag" dist/* "$@" --title "pShell ${tag#v}" --generate-notes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Without a token, everyone on the same address shares 60 requests an hour to GitHub.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with: { github_access_token: "${{ github.token }}" }
+      - if: inputs.newest
+        run: nix flake update
+      - run: nix build -L "$WHAT"
         env:
-          GH_TOKEN: ${{ github.token }}
+          WHAT: ${{ inputs.quick && '.#checks.x86_64-linux.default' || '.#default' }}
+      - run: PATH="$PWD/result/bin:$PATH" packaging/smoke.sh

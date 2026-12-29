@@ -1,0 +1,61 @@
+name: Release
+
+# Builds the version in Cargo.toml, on main, and publishes it once an admin has approved that. packaging/bump.sh sets the
+# version. The release makes the tag, on the commit that was built.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  new:
+    name: Is it new?
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "::error::$tag is out already. Set the next version with packaging/bump.sh, in a pull request."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  packages:
+    needs: new
+    uses: ./.github/workflows/packages.yml
+
+  release:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, pattern: packages-*, merge-multiple: true }
+      # Proof that these files were built here, from this commit: gh attestation verify FILE --repo apexsur/pShell
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: dist/* }
+      - run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          tools/dev notes > notes.md
+          echo "Check a file that was built here with \`gh attestation verify FILE --repo $GITHUB_REPOSITORY\`." >> notes.md
+          # The terminal's own Debian and Fedora packages, of the version that comes with this release.
+          v=$(sed -n 's/^pkgver=//p' packaging/alpine/arara/APKBUILD)
+          gh release download "v$v" --repo apexsur/arara --dir dist --pattern 'arara_*.deb' --pattern 'arara-*.rpm'
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "pShell ${tag#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

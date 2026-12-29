@@ -1,0 +1,27 @@
+name: Prepare
+description: Gets Rust and what the system lacks, and the dependencies as main has built them
+inputs:
+  cache:
+    description: What the cache is called. Jobs that build the same way share one
+    required: true
+  packages:
+    description: Debian packages
+    default: ""
+runs:
+  using: composite
+  steps:
+    - if: inputs.packages != ''
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        sudo apt-get -o Acquire::Retries=5 update -q
+        sudo apt-get -o Acquire::Retries=5 install -y -q --no-install-recommends $PACKAGES
+    # The version in rust-toolchain.toml.
+    - shell: bash
+      run: rustup toolchain install
+    # Only main writes caches: what a pull request writes, no other one could read.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

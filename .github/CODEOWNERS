@@ -1,0 +1,15 @@
+# What an admin who didn't write it has to approve. Everything else only has to pass the checks.
+/.github/                       @vx9k @vgs499p
+/.claude/settings.json          @vx9k @vgs499p
+/tools/dev                      @vx9k @vgs499p
+/tools/github.py                @vx9k @vgs499p
+/tools/hooks/                   @vx9k @vgs499p
+/packaging/                     @vx9k @vgs499p
+/session/                       @vx9k @vgs499p
+/flake.nix                      @vx9k @vgs499p
+/flake.lock                     @vx9k @vgs499p
+/deny.toml                      @vx9k @vgs499p
+# Login, lock screen and the helper that runs as root.
+/src/users/                     @vx9k @vgs499p
+/src/launcher/locker.rs         @vx9k @vgs499p
+/src/bin/                       @vx9k @vgs499p
