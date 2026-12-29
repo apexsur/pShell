@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 pub enum Report {
     System(System),
@@ -54,16 +55,33 @@ pub struct Device {
 }
 
 fn run(argv: &[&str]) -> String {
-    let o = Command::new(argv[0])
+    run_for(argv, Duration::from_secs(4)).unwrap_or_default()
+}
+/// What a program says, if it is done in time. One that waits for a service that isn't there, as bluetoothctl does,
+/// would keep everything else from being known.
+fn run_for(argv: &[&str], long: Duration) -> Option<String> {
+    let mut c = Command::new(argv[0])
         .args(&argv[1..])
         .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output();
-    o.ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
+        .spawn()
+        .ok()?;
+    let mut out = c.stdout.take()?;
+    let (send, said) = channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut out, &mut all);
+        let _ = send.send(all);
+    });
+    let said = said.recv_timeout(long).ok();
+    if said.is_none() {
+        let _ = c.kill();
+    }
+    let done = c.wait().ok()?;
+    said.filter(|_| done.success())
+        .map(|s| String::from_utf8_lossy(&s).into_owned())
 }
 fn read(p: &Path) -> String {
     std::fs::read_to_string(p)
@@ -137,7 +155,12 @@ fn look() -> System {
         .then(|| run(&["nmcli", "-t", "-f", "WIFI", "radio"]))
         .filter(|s| !s.is_empty())
         .map(|s| s.trim() == "enabled");
-    let bt = run(&["bluetoothctl", "show"]);
+    let has_blue = std::fs::read_dir("/sys/class/bluetooth").is_ok_and(|mut d| d.next().is_some());
+    let bt = if has_blue {
+        run(&["bluetoothctl", "show"])
+    } else {
+        String::new()
+    };
     let blocked = run(&["rfkill", "-rn", "-o", "SOFT"]);
     System {
         wifi,
@@ -370,7 +393,7 @@ impl Device {
                         if w == Which::Bluetooth {
                             out.send(Report::Radio(News::Code(blue::question())));
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        std::thread::sleep(Duration::from_millis(400));
                     }
                     if w == Which::Bluetooth {
                         blue::rest();
@@ -627,6 +650,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_program_that_never_ends() {
+        let since = std::time::Instant::now();
+        let short = Duration::from_millis(300);
+        assert_eq!(run_for(&["sleep", "20"], short), None);
+        assert!(since.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            run_for(&["echo", "all"], Duration::from_secs(20)).unwrap(),
+            "all\n"
+        );
+        assert_eq!(run_for(&["false"], Duration::from_secs(20)), None);
+        assert_eq!(run_for(&["/nonexistent/tool"], short), None);
+    }
+    #[test]
     fn reading_what_tools_say() {
         assert_eq!(
             (
@@ -659,7 +695,7 @@ mod tests {
         assert!(out.any(|l| l.contains("ready")));
         let mut d = Device::new().unwrap();
         let wait = |d: &Device, what: &dyn Fn(&Report) -> bool| {
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            let end = std::time::Instant::now() + Duration::from_secs(6);
             while let Ok(r) = d
                 .reports
                 .recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
@@ -687,16 +723,16 @@ mod tests {
         );
         assert!(crate::services::finger::count().is_some());
         d.scan(true);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
         writeln!(say, "no-match").unwrap();
         assert!(
             wait(&d, &|r| matches!(r, Report::Finger(Verdict::No))),
             "wrong finger"
         );
         d.scan(false);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
         d.scan(true);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
         writeln!(say, "match").unwrap();
         assert!(
             wait(&d, &|r| matches!(r, Report::Finger(Verdict::Match))),
