@@ -6,7 +6,11 @@ cache=${CACHE:-/var/cache}
 mkdir -p "$cache/pacman" "$cache/arara"
 if [ -z "${NEWEST:-}" ]; then
 	# The packages of the day the image was made, so that nothing changes until the image does.
-	day=$(sed -n 's/^IMAGE_VERSION=\(....\)\(..\)\(..\).*/\1\/\2\/\3/p' /etc/os-release)
+	day=$(sed -n 's/^VERSION_ID=\(20..\)\(..\)\(..\)\..*/\1\/\2\/\3/p' /etc/os-release)
+	[ "$day" ] || {
+		echo "This image doesn't say of which day it is" >&2
+		exit 1
+	}
 	echo "Server = https://archive.archlinux.org/repos/$day/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
 fi
 pacman -Syu --noconfirm --needed --cachedir "$cache/pacman" git rustup ncurses libxkbcommon inter-font >/dev/null
