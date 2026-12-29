@@ -6280,6 +6280,31 @@ fn a_home_screen_without_a_dock() {
     }
 }
 
+/// What an app had drawn where the keyboard now is would show below its new picture among the recent apps.
+#[test]
+fn nothing_old_is_left_under_the_keyboard() {
+    let mut a = launcher(412, 869, 1, &[]);
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    let paint = |a: &mut Hand, color| {
+        let area = a.l.app_area();
+        a.l.repaint_app(area, |s| s.clear(area, color));
+        area
+    };
+    let whole = paint(&mut a, 0xffff_0000);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    let above = paint(&mut a, 0xff00_ff00);
+    assert!(above.h < whole.h);
+    let s = &a.l.layers[Id::App as usize].s;
+    let at = |y: i32| s.px[(y * s.w + s.w / 2) as usize];
+    assert_eq!(at(above.y + above.h - 1), 0xff00_ff00);
+    assert_eq!(at(above.y + above.h), a.l.background());
+    assert_eq!(at(whole.y + whole.h - 1), a.l.background());
+}
+
 /// Only what is behind the icons goes. They stay a dock, above a wide search bar or alone.
 #[test]
 fn a_dock_of_icons_alone() {

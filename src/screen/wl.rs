@@ -41,7 +41,7 @@ use wayland_server::protocol::{
     wl_keyboard::{self, WlKeyboard},
     wl_output::{self, WlOutput},
     wl_pointer::{self, WlPointer},
-    wl_region::WlRegion,
+    wl_region::{self, WlRegion},
     wl_seat::{self, WlSeat},
     wl_shm::{self, WlShm},
     wl_shm_pool::{self, WlShmPool},
@@ -180,6 +180,17 @@ struct Pending {
     from: Option<Option<[f64; 4]>>,
     size: Option<Option<(i32, i32)>>,
     geometry: Option<Rect>,
+    takes: Option<Option<Region>>,
+}
+
+/// What an app put together from rectangles: each was added, or taken away again.
+#[derive(Clone, Default)]
+struct Region(Vec<(Rect, bool)>);
+impl Region {
+    fn has(&self, x: f32, y: f32) -> bool {
+        let last = self.0.iter().rev().find(|(r, _)| r.has(x, y));
+        last.is_some_and(|(_, added)| *added)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -217,6 +228,9 @@ struct Surf {
     told: bool,
     /// The part that counts as the window. The rest is shadow.
     geometry: Option<Rect>,
+    /// Where it takes fingers and the mouse, if not everywhere. Firefox draws on a part that takes none, so that they
+    /// go to its window below.
+    takes: Option<Region>,
     parts: Vec<ObjectId>,
     task: u32,
     /// A window of the portal, such as the one for choosing a file. It gets its task when it first draws.
@@ -1058,7 +1072,8 @@ impl State {
             } else {
                 Rect::new(0, 0, w, h)
             };
-            r.has(lx, ly).then_some((id, (px as f32, py as f32)))
+            (r.has(lx, ly) && s.takes.as_ref().is_none_or(|t| t.has(lx, ly)))
+                .then_some((id, (px as f32, py as f32)))
         })
     }
 
@@ -1597,6 +1612,9 @@ impl State {
         if p.geometry.is_some() {
             s.geometry = p.geometry;
         }
+        if let Some(t) = p.takes {
+            s.takes = t;
+        }
         let had = s.buffer.is_some();
         if let Some(b) = p.buffer {
             let old = std::mem::replace(&mut s.buffer, b);
@@ -1838,7 +1856,7 @@ macro_rules! ignore {
         fn request(_: &mut State, _: &Client, _: &$i, _: <$i as Resource>::Request, _: &$d, _: &DisplayHandle, _: &mut DataInit<'_, State>) {}
     })* };
 }
-ignore!(WlRegion, (); WlCallback, (); WlOutput, ());
+ignore!(WlCallback, (); WlOutput, ());
 
 impl GlobalDispatch<WlShm, ()> for State {
     fn bind(
@@ -1917,6 +1935,7 @@ impl Dispatch<WlCompositor, ()> for State {
                         view: View::default(),
                         told: false,
                         geometry: None,
+                        takes: None,
                         parts: vec![],
                         task: 0,
                         asks: false,
@@ -1924,8 +1943,49 @@ impl Dispatch<WlCompositor, ()> for State {
                     },
                 );
             }
-            wl_compositor::Request::CreateRegion { id } => drop(init.init(id, ())),
+            wl_compositor::Request::CreateRegion { id } => {
+                init.init(id, Mutex::new(Region::default()));
+            }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlRegion, Mutex<Region>> for State {
+    fn request(
+        _: &mut State,
+        _: &Client,
+        _: &WlRegion,
+        r: wl_region::Request,
+        all: &Mutex<Region>,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, State>,
+    ) {
+        let (x, y, w, h, added) = match r {
+            wl_region::Request::Add {
+                x,
+                y,
+                width,
+                height,
+            } => (x, y, width, height, true),
+            wl_region::Request::Subtract {
+                x,
+                y,
+                width,
+                height,
+            } => (x, y, width, height, false),
+            _ => return,
+        };
+        if let Ok(mut all) = all.lock() {
+            // More than anybody needs. "Everywhere" comes as the largest numbers there are.
+            if all.0.len() < 4096 {
+                let (at, long) = (
+                    |n: i32| n.clamp(-1 << 24, 1 << 24),
+                    |n: i32| n.clamp(0, 1 << 25),
+                );
+                all.0
+                    .push((Rect::new(at(x), at(y), long(w), long(h)), added));
+            }
         }
     }
 }
@@ -1973,6 +2033,12 @@ impl Dispatch<WlSurface, ()> for State {
                 x.pending.frames.push(c);
             }
             wl_surface::Request::SetBufferScale { scale } => x.pending.scale = Some(scale),
+            wl_surface::Request::SetInputRegion { region } => {
+                x.pending.takes = Some(region.and_then(|r| {
+                    let r = r.data::<Mutex<Region>>()?.lock().ok()?;
+                    Some(r.clone())
+                }));
+            }
             _ => {}
         }
     }
@@ -2889,6 +2955,16 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
 mod tests {
     use super::*;
 
+    #[test]
+    fn where_an_app_takes_fingers() {
+        let mut r = Region::default();
+        assert!(!r.has(5.0, 5.0));
+        r.0.push((Rect::new(0, 0, 100, 100), true));
+        r.0.push((Rect::new(20, 20, 40, 40), false));
+        r.0.push((Rect::new(30, 30, 10, 10), true));
+        let at = |x| r.has(x, x);
+        assert!(at(5.0) && !at(25.0) && at(35.0) && !at(50.0) && at(70.0) && !at(100.5));
+    }
     #[test]
     fn keys() {
         assert_eq!(

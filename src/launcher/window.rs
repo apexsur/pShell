@@ -432,9 +432,27 @@ impl Launcher {
         let card = self.card.mend(app);
         paint(&mut app.s);
         app.touch(area);
+        self.under_keys(area);
         if card {
             self.cut();
         }
+    }
+    /// The app drew itself again above the keyboard. What it had where the keyboard is now would be seen when that
+    /// goes and the app is slow, or gets no more turn, as in the list of recent apps.
+    pub fn under_keys(&mut self, drawn: Rect) {
+        let (from, to) = (drawn.y + drawn.h, self.h - self.nav());
+        if self.pane
+            || self.desk.on
+            || self.native_front()
+            || drawn != self.app_area()
+            || from >= to
+        {
+            return;
+        }
+        let (r, back) = (Rect::new(0, from, self.w, to - from), self.background());
+        let app = &mut self.layers[Id::App as usize];
+        app.s.clear(r, back);
+        app.touch(r);
     }
     /// A text field lost the keyboard. Not our search field.
     pub fn hide_app_keys(&mut self) {

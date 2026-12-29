@@ -1132,8 +1132,12 @@ impl<'a> Session<'a> {
             {
                 let back = l.background();
                 let layer = &mut l.layers[Id::App as usize];
-                for r in s.s.draw(&mut layer.s, back) {
+                let drawn = s.s.draw(&mut layer.s, back);
+                for &r in &drawn {
                     layer.touch(r);
+                }
+                for r in drawn {
+                    l.under_keys(r);
                 }
                 self.copied = l.front().map(String::from);
                 idle = false;
