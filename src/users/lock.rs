@@ -215,18 +215,28 @@ impl Vault {
 	}
 }
 
+/// The name of the account that runs this. Any thread may ask at any time.
 pub fn user() -> Option<String> {
-	// SAFETY: the entry belongs to the C library and is copied before anything else can ask for one.
-	unsafe {
-		let p = libc::getpwuid(libc::getuid());
-		(!p.is_null())
-			.then(|| {
-				std::ffi::CStr::from_ptr((*p).pw_name)
-					.to_str()
-					.ok()
-					.map(String::from)
-			})
-			.flatten()
+	let mut room = vec![0; 1024];
+	loop {
+		let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+		let mut found = std::ptr::null_mut();
+		// SAFETY: it writes only into the entry and into the room, whose size it knows. All of it is this call's own,
+		// which is what getpwuid lacks.
+		let e = unsafe {
+			let (to, size) = (room.as_mut_ptr(), room.len());
+			libc::getpwuid_r(libc::getuid(), entry.as_mut_ptr(), to, size, &mut found)
+		};
+		match e {
+			libc::EINTR => {}
+			libc::ERANGE if room.len() < 1 << 20 => room.resize(room.len() * 2, 0),
+			0 if !found.is_null() => {
+				// SAFETY: it was found, so the entry is filled in, and its name is a text in the room.
+				let name = unsafe { std::ffi::CStr::from_ptr((*found).pw_name) };
+				return name.to_str().ok().map(String::from);
+			}
+			_ => return None,
+		}
 	}
 }
 
