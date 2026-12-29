@@ -1496,7 +1496,10 @@ impl Launcher {
     pub fn set_can_sleep(&mut self, can: bool) {
         self.system.can_sleep = can;
     }
+    /// An app shows a film, or something else that nobody touches. On the lock screen that counts for nothing.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn keep_awake(&mut self, on: bool) {
+        let on = on && !self.lock.on;
         if self.lock.awake != on {
             (self.lock.awake, self.lock.seen) = (on, self.clock);
         }

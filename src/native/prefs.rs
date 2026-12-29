@@ -13,6 +13,7 @@ use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
 use crate::services::blue::{self, Gadget};
+use crate::services::boards;
 use crate::services::fonts::{self, Family};
 use crate::services::mixer;
 use crate::services::sounds;
@@ -36,8 +37,9 @@ enum P {
     /// Setting, title, smallest, largest, step, unit.
     Range(&'static str, &'static str, f32, f32, f32, Unit),
     Light,
-    /// The way to the page with the fonts.
+    /// The way to the page with the fonts, and to the one with the layouts of real keyboards.
     Fonts,
+    Boards,
     /// How large everything is drawn, and the modes of the display.
     Sizes,
     Modes,
@@ -474,6 +476,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                         ("never", "Never"),
                     ],
                 ),
+                Boards,
                 Head("Words"),
                 Switch(
                     "kbdWords",
@@ -693,6 +696,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Hidden" => ("Hidden apps", &[]),
         "Folder" => ("Folder", &[]),
         "Widgets" => ("Widgets", &[]),
+        "Layout" => ("Real keyboard", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -748,6 +752,8 @@ const NAMED: u16 = 96; // the name is typed
 const MEMBER: u16 = 97; // an app, in the folder or not
 const UNGROUP: u16 = 98;
 const WIDGET: u16 = 99;
+const BOARDS: u16 = 100;
+const BOARD: u16 = 101; // -1 is what the system says, -2 the American one
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -882,7 +888,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 26] = [
+pub const PAGES: [&str; 27] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -909,6 +915,7 @@ pub const PAGES: [&str; 26] = [
     "Hidden",
     "Folder",
     "Widgets",
+    "Layout",
 ];
 
 fn press(title: &str, look: Look, m: Msg) -> (String, Look, Msg) {
@@ -973,6 +980,8 @@ impl Prefs {
                 "Display"
             } else if page == "Hidden" {
                 "Apps"
+            } else if page == "Layout" {
+                "Keyboard"
             } else if page == "IconPicker" {
                 "Icons"
             } else if page == "Icon" {
@@ -1219,6 +1228,20 @@ impl Prefs {
                     },
                     None => Item::text("This screen's brightness can't be changed."),
                 },
+                Boards => {
+                    let set = c.str("hardLayout");
+                    let name = |id| boards::find(id).map_or("American", |l| l.name);
+                    Item::row(
+                        "keyboard",
+                        "Real keyboard",
+                        if set.is_empty() {
+                            format!("Automatic: {}", name(boards::system()))
+                        } else {
+                            name(set).into()
+                        },
+                        (BOARDS, 0),
+                    )
+                }
                 Fonts => Item::row(
                     "draft",
                     "Font",
@@ -2505,6 +2528,27 @@ impl App for Prefs {
             "About" => self.about(&mut body, cx),
             "Storage" => self.storage(&mut body),
             "Font" => self.font_page(&mut body, cx),
+            "Layout" => {
+                let now = cx.cfg.str("hardLayout");
+                let row = |id: &str, name: &str, sub: &str, n: i64| {
+                    Item::Row(Row {
+                        glyph: if now == id { "check" } else { "keyboard" },
+                        title: name.into(),
+                        sub: sub.into(),
+                        on: now == id,
+                        msg: Some((BOARD, n)),
+                        ..Default::default()
+                    })
+                };
+                let found = boards::find(boards::system()).map_or("American", |l| l.name);
+                body.push(row("", "Automatic", &format!("The system's: {found}"), -1));
+                body.push(row(boards::US, "American", "", -2));
+                let all = boards::all().iter().enumerate();
+                body.extend(all.map(|(i, l)| row(l.id, l.name, "", i as i64)));
+                body.push(Item::text(
+                    "For keyboards with a cable or over Bluetooth. The key with the logo and the space bar change to the American layout and back.",
+                ));
+            }
             "Hidden" => self.hidden_page(&mut body, cx),
             "Folder" => self.folder_page(&mut body, cx),
             "Widgets" => {
@@ -2927,6 +2971,15 @@ impl App for Prefs {
                     config::regroup(cx.cfg, &a, (!out).then_some(self.app.as_str()));
                     self.regrouped(last, cx);
                 }
+            }
+            BOARDS => self.go("Layout", cx),
+            BOARD => {
+                let id = match n {
+                    -1 => "",
+                    -2 => boards::US,
+                    _ => boards::all().get(at).map_or("", |l| l.id),
+                };
+                self.set("hardLayout", id, cx);
             }
             FONTS => self.go("Font", cx),
             FONT => {

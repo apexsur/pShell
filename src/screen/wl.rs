@@ -8,6 +8,7 @@ use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
 use crate::launcher::typing::Sort;
 use crate::launcher::{ASKED, Key, Touch, key_for};
+use crate::services::boards;
 use crate::services::portal;
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
@@ -343,6 +344,9 @@ pub struct State {
     clipboard: Option<Copied>,
     fingers: HashMap<i32, (ObjectId, (f32, f32))>,
     keymap: Option<(OwnedFd, u32)>,
+    /// The layout beside the American one, and which of the two real keyboards write with: 0 is the American one.
+    layout: Option<&'static str>,
+    group: u32,
     /// Keys like Shift that are down on a real keyboard, and Caps Lock.
     mods: (u32, u32),
     /// Several windows at once, each with its own place, instead of one app on the whole screen.
@@ -373,8 +377,6 @@ impl ClientData for Visitor {
     fn disconnected(&self, _: ClientId, _: wayland_server::backend::DisconnectReason) {}
 }
 
-/// The whole US layout, put together by the app's own keyboard library from the files every system has.
-const KEYMAP: &str = "xkb_keymap {\n xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n xkb_types { include \"complete\" };\n xkb_compat { include \"complete\" };\n xkb_symbols { include \"pc+us+inet(evdev)\" };\n};\n";
 const KEY_BACK: u32 = 158;
 const SHIFT: u32 = 42;
 const CTRL: u32 = 29;
@@ -392,7 +394,7 @@ fn sort(hint: u32, purpose: u32, terminal: u32) -> Sort {
     }
 }
 
-fn keymap() -> Option<(OwnedFd, u32)> {
+fn keymap(layout: Option<&str>) -> Option<(OwnedFd, u32)> {
     use std::io::Write;
     use std::os::fd::FromRawFd;
     // SAFETY: the name is a C string, and the result is checked before it is used.
@@ -402,9 +404,10 @@ fn keymap() -> Option<(OwnedFd, u32)> {
     }
     // SAFETY: a new descriptor that nothing else owns.
     let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
-    f.write_all(KEYMAP.as_bytes()).ok()?;
+    let text = boards::keymap(layout.and_then(boards::find));
+    f.write_all(text.as_bytes()).ok()?;
     f.write_all(&[0]).ok()?;
-    Some((f.into(), KEYMAP.len() as u32 + 1))
+    Some((f.into(), text.len() as u32 + 1))
 }
 
 /// The key that makes this character on a US keyboard, and whether with shift.
@@ -485,7 +488,9 @@ impl Server {
             devices: vec![],
             clipboard: None,
             fingers: HashMap::new(),
-            keymap: keymap(),
+            keymap: keymap(None),
+            layout: None,
+            group: 0,
             mods: (0, 0),
             desktop: false,
             bar: 0,
@@ -833,7 +838,7 @@ impl State {
                 .filter(|k| k.id().same_client_as(&s.res.id()))
             {
                 k.enter(serial, &s.res, vec![]);
-                k.modifiers(serial, mods.0, 0, mods.1, 0);
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
             for t in self
                 .texts
@@ -1307,6 +1312,10 @@ impl State {
         for (what, down) in [(0, true), (1, true), (1, false), (0, false)] {
             let serial = self.serial();
             for k in self.keyboards.iter().filter(|k| k.id().same_client_as(&f)) {
+                // These are the keys of the American layout, whatever a real keyboard has.
+                if (what, down) == (0, true) && self.group != 0 {
+                    k.modifiers(serial, 0, 0, 0, 0);
+                }
                 let state = if down {
                     wl_keyboard::KeyState::Pressed
                 } else {
@@ -1320,6 +1329,32 @@ impl State {
                     }
                     k.modifiers(serial, if down { mods } else { 0 }, 0, 0, 0);
                 }
+                if (what, down) == (0, false) && self.group != 0 {
+                    k.modifiers(serial, self.mods.0, 0, self.mods.1, self.group);
+                }
+            }
+        }
+    }
+
+    /// Another layout for real keyboards. Apps hear of it at once.
+    pub fn set_board(&mut self, layout: Option<&'static str>, on: bool) {
+        if layout != self.layout {
+            self.layout = layout;
+            self.keymap = keymap(layout);
+            if let Some((fd, size)) = &self.keymap {
+                for k in &self.keyboards {
+                    k.keymap(wl_keyboard::KeymapFormat::XkbV1, fd.as_fd(), *size);
+                }
+            }
+        }
+        self.group = (layout.is_some() && on) as u32;
+        let (serial, mods) = (self.serial(), self.mods);
+        let front = (self.focus.as_ref())
+            .and_then(|o| self.surfs.get(o))
+            .map(|s| s.res.id());
+        for k in &self.keyboards {
+            if front.as_ref().is_some_and(|f| k.id().same_client_as(f)) {
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
         }
     }
@@ -1374,7 +1409,7 @@ impl State {
                 },
             );
             if bit != 0 || code == 58 {
-                k.modifiers(serial, mods.0, 0, mods.1, 0);
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
         }
     }
@@ -2134,7 +2169,7 @@ impl Dispatch<WlSeat, ()> for State {
                     .filter(|s| s.res.id().same_client_as(&k.id()))
                 {
                     k.enter(st.serial, &s.res, vec![]);
-                    k.modifiers(st.serial, st.mods.0, 0, st.mods.1, 0);
+                    k.modifiers(st.serial, st.mods.0, 0, st.mods.1, st.group);
                 }
                 st.keyboards.push(k);
             }

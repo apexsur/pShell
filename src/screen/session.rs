@@ -239,6 +239,9 @@ impl<'a> Session<'a> {
         };
         if let Some(a) = &mut apps {
             a.s.set_scale(l.scale(), size != 1.0);
+            if let Action::Board(layout, on) = l.board_told() {
+                a.s.set_board(layout, on);
+            }
         }
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
@@ -901,6 +904,7 @@ impl<'a> Session<'a> {
             Action::Finger(what, id, x, y) => s.s.finger(what, id, x, y),
             Action::Type(k) => s.s.typed(k),
             Action::Key(code, v) => s.s.hard_key(code, v),
+            Action::Board(layout, on) => s.s.set_board(layout, on),
             Action::Back => s.s.back(),
             Action::Home => s.s.go_home(),
             Action::Close(id) => s.s.close_app(&id),
@@ -1050,6 +1054,7 @@ impl<'a> Session<'a> {
             l.ask();
         }
         s.s.set_area(area_of(l));
+        l.keep_awake(s.s.keeps_awake());
         s.s.sweep();
         let live = self.show_live();
         let l = &mut self.l;

@@ -2,6 +2,7 @@
 //! The on-screen keyboard.
 
 use super::*;
+use crate::services::boards::Board;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
@@ -92,6 +93,11 @@ pub struct Keys {
     page: usize,
     /// Shift and Caps Lock of a real keyboard.
     pub(super) hard: (bool, bool),
+    /// Its layout, and what the key that just went down wrote.
+    pub board: Board,
+    /// The key with the logo is down, and nothing was pressed with it.
+    logo: (bool, bool),
+    wrote: Option<char>,
     down: Vec<(i32, usize, f64)>, // finger, key, when it does its thing again
     /// A number pad instead of letters, for a PIN.
     pub digits: bool,
@@ -117,6 +123,9 @@ impl Keys {
             shift_at: -1.0,
             page: 0,
             hard: (false, false),
+            board: Board::default(),
+            logo: (false, false),
+            wrote: None,
             down: vec![],
             digits: false,
             kind: 0,
@@ -850,7 +859,33 @@ impl Launcher {
         }
     }
 
+    /// Another layout may have been chosen.
+    pub(super) fn board_again(&mut self) {
+        let new = Board::new(self.cfg.str("hardLayout"));
+        if self.keys.board.layout.map(|l| l.id) != new.layout.map(|l| l.id) {
+            self.keys.board = new;
+            self.actions.push(self.board_told());
+        }
+    }
+    /// What the server has to know of the keyboard.
+    pub fn board_told(&self) -> Action {
+        Action::Board(
+            self.keys.board.layout.map(|l| l.id),
+            self.keys.board.now().is_some(),
+        )
+    }
+    /// To the American layout and back.
+    pub(super) fn board_other(&mut self) {
+        if self.keys.board.layout.is_some() {
+            self.keys.board.plain ^= true;
+            self.actions.push(self.board_told());
+        }
+    }
+
     pub(super) fn written(&self, code: u16) -> Option<char> {
+        if self.keys.board.now().is_some() {
+            return self.keys.wrote;
+        }
         let (shift, caps) = self.keys.hard;
         let c = char_for(code, shift)?;
         Some(if caps && c.is_ascii_alphabetic() {
@@ -859,7 +894,7 @@ impl Launcher {
             c
         })
     }
-    /// A key of a real keyboard, which is taken for an American one.
+    /// A key of a real keyboard.
     pub fn hard_key(&mut self, code: u16, v: i32) {
         // Linux sends either KEY_SYSRQ or KEY_PRINT for Print Screen.
         if matches!(code, 99 | 210) {
@@ -876,6 +911,12 @@ impl Launcher {
             58 if v == 1 => self.keys.hard.1 ^= true,
             _ => {}
         }
+        self.keys.board.hold(code, down);
+        if down {
+            // Once for each key, or a dead one would meet itself.
+            let (shift, caps) = self.keys.hard;
+            self.keys.wrote = self.keys.board.write(code, shift, caps, v > 1);
+        }
         if v == 1 {
             self.set_screen(true);
         }
@@ -888,12 +929,29 @@ impl Launcher {
         if self.desk.on && self.window.is_none() && !self.locked() {
             return self.desk_key(code, v);
         }
-        if code == META && v == 1 && !self.locked() {
-            return if self.window.is_some() {
-                self.leave_window()
-            } else {
-                self.home()
-            };
+        if code == META {
+            if v == 1 {
+                self.keys.logo = (true, true);
+            }
+            if v == 0 {
+                let alone = std::mem::take(&mut self.keys.logo) == (true, true);
+                if alone && !self.locked() {
+                    if self.window.is_some() {
+                        self.leave_window()
+                    } else {
+                        self.home()
+                    }
+                }
+            }
+            return;
+        }
+        if self.keys.logo.0 && down {
+            // On the lock screen too: a password may need the other layout.
+            self.keys.logo.1 = false;
+            if code == 57 && v == 1 {
+                self.board_other();
+            }
+            return;
         }
         let app = self.window.as_ref().is_some_and(|w| !w.id.starts_with('@'))
             && !self.locked()

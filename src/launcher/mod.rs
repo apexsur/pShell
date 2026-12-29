@@ -150,6 +150,8 @@ pub enum Touch {
 pub enum Action {
     Launch(App),
     Save(Vec<&'static str>),
+    /// The layout of real keyboards beside the American one, and whether it is the one in use.
+    Board(Option<&'static str>, bool),
     /// For the app in front.
     Finger(Touch, i32, f32, f32),
     Type(Key),
@@ -687,6 +689,7 @@ impl Launcher {
         for id in [Id::Base, Id::App, Id::Keys, Id::List] {
             l.layers[id as usize].opaque = true;
         }
+        l.keys.board = crate::services::boards::Board::new(l.cfg.str("hardLayout"));
         l
     }
 
@@ -704,6 +707,9 @@ impl Launcher {
                     Err(e) => eprintln!("the font stays: {e}"),
                 }
             }
+        }
+        if !self.pane {
+            self.board_again();
         }
         self.measure();
         self.loads = self.loads.wrapping_add(1);

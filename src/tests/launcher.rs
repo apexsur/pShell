@@ -2225,11 +2225,13 @@ fn music_over_usb_is_offered() {
     a.wait(1.0);
     assert!(!a.rows().iter().any(|r| r == TITLE));
     for able in [Able::NoHelper, Able::Yes] {
-        a.l.hosts.send.send(("@music", Box::new(able))).unwrap();
-        a.until("the switch", |a| a.rows().iter().any(|r| r == TITLE));
-        a.wait(0.5);
-        let there = a.l.hosts.all.iter().any(|h| h.tap_at((8, 0)).is_some());
-        assert_eq!(there, able == Able::Yes);
+        // Again and again, as the app's own look at this Mac or PC may answer in between.
+        a.until("the switch", |a| {
+            let there = a.l.hosts.all.iter().any(|h| h.tap_at((8, 0)).is_some());
+            let shows = a.rows().iter().any(|r| r == TITLE);
+            a.l.hosts.send.send(("@music", Box::new(able))).unwrap();
+            shows && there == (able == Able::Yes)
+        });
         assert!(state().0 == Now::Off, "off by default");
     }
 }
@@ -6276,4 +6278,61 @@ fn a_home_screen_without_a_dock() {
         a.wait(0.5);
         assert_eq!(a.l.dock(), had);
     }
+}
+
+#[test]
+fn a_real_keyboard_with_another_layout() {
+    let mut a = launcher(412, 892, 0, &[("hardLayout", "de".into())]);
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.);
+    let mut press = |keys: &[u16]| {
+        for k in keys {
+            a.l.hard_key(*k, 1);
+        }
+        for k in keys.iter().rev() {
+            a.l.hard_key(*k, 0);
+        }
+        a.l.query.clone()
+    };
+    assert_eq!(press(&[21]), "z");
+    // The acute, and what follows it.
+    assert_eq!(press(&[13]), "z");
+    assert_eq!(press(&[18]), "zé");
+    assert_eq!(press(&[42, 12]), "zé?");
+    assert_eq!(press(&[100, 16]), "zé?@");
+    // The logo and the space bar: American, and back.
+    assert_eq!(press(&[125, 57]), "zé?@");
+    assert_eq!(press(&[21]), "zé?@y");
+    press(&[125, 57]);
+    assert_eq!(press(&[21]), "zé?@yz");
+    let told: Vec<_> = (a.l.actions().into_iter())
+        .filter(|a| matches!(a, Action::Board(..)))
+        .collect();
+    let de = Some("de");
+    assert_eq!(told, [Action::Board(de, false), Action::Board(de, true)]);
+    // Chosen in Settings, the server hears of it.
+    a.l.cfg.all.insert("hardLayout".into(), "fr".into());
+    a.l.reload();
+    assert!(a.l.actions().contains(&Action::Board(Some("fr"), true)));
+    assert_eq!(a.l.keys.board.now().unwrap().name, "French");
+}
+
+#[test]
+fn a_film_keeps_the_screen_on() {
+    let mut a = launcher(412, 892, 0, &[("screenTimeout", 30.into())]);
+    a.l.keep_awake(true);
+    a.wait(60.);
+    assert!(!a.l.lock.dark);
+    // Over: the whole time again, from now.
+    a.l.keep_awake(false);
+    a.wait(20.);
+    assert!(!a.l.lock.dark);
+    a.wait(15.);
+    assert!(a.l.lock.dark);
+    // Behind the lock screen nobody sees it.
+    a.l.set_screen(true);
+    a.l.keep_awake(true);
+    assert!(a.l.locked());
+    a.wait(35.);
+    assert!(a.l.lock.dark);
 }

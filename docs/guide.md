@@ -260,6 +260,9 @@ it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device,
   Noto Sans or DejaVu Sans.
 - **Home screen > Dock:** *None* puts a wide search bar at the bottom, as on a Pixel. The apps of the dock come back
   with it.
+- **Keyboard > Real keyboard:** the layout of a keyboard with a cable or over Bluetooth, with its dead keys and AltGr.
+  *Automatic* takes the one the system was set up with. Super and the space bar change to the American
+  layout and back.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
   Words to choose from are above the letters, and a word can be drawn from letter to letter without lifting the finger.
   Neither works for passwords or in terminals, and what is learned stays in `~/.local/share/pshell/words.json`.

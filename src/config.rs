@@ -42,7 +42,7 @@ fn defaults() -> Map<String, Value> {
         "screenTimeout": 60, "awake": false, "sleepAfter": 0, "powerSleeps": false, "wakeTaps": 0, "scramblePin": false, "lockOnStart": true, "lockDelay": 0, "lockNotes": true,
         "displaySize": 1.0, "modes": {}, "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "soundFiles": {}, "clicks": false, "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
-        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "deskSpaces": 4, "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdShow": "always", "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
+        "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "deskSpaces": 4, "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdShow": "always", "kbdHeight": 1.0, "kbdLayout": "qwerty", "hardLayout": "", "kbdBorders": true,
         "kbdExtra": "terminal", "kbdWords": true, "kbdSwipe": true, "kbdLearn": true, "termSize": 13.0, "termColors": true, "termAuto": false,
         "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock","desktop"]
     });

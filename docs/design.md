@@ -95,7 +95,8 @@ of the screen to itself.
 `Launcher` of their own (`src/launcher/pane.rs`) that draws into the window.
 
 The server (`src/screen/wl/`) gives apps frames from the shell, unless they draw their own title bar. It supports
-fractional scaling, cursor shapes, dragging between apps, the middle button's clipboard, modal dialogs and activation.
+fractional scaling, cursor shapes, dragging between apps, the middle button's clipboard, modal dialogs, activation and
+keeping the screen on during a film.
 A phone always has a whole scale, so apps draw exactly its pixels.
 
 To see how an app looks and behaves on Linux, without a display:
