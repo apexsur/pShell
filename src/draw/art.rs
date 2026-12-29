@@ -222,12 +222,19 @@ type Parts = std::sync::Arc<Vec<[u8; 6]>>;
 fn parts(form: &str, id: &str, px: i32) -> Option<Parts> {
 	type Made = (&'static str, &'static str, i32, Parts);
 	static MADE: Mutex<Vec<Made>> = Mutex::new(vec![]);
+	// Home and the settings each have their size, and there is one of each style to choose from. The tests have
+	// many screens at once.
+	const KEPT: usize = if cfg!(test) { 1000 } else { 48 };
 	let (form, all) = FORMS.iter().find(|f| f.0 == form)?;
 	let (id, art) = all.iter().find(|a| a.0 == id)?;
-	let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-	if let Some(m) = made.iter().find(|m| (m.0, m.1, m.2) == (*form, *id, px)) {
-		return Some(m.3.clone());
+	let kept = |made: &[Made]| {
+		let m = made.iter().find(|m| (m.0, m.1, m.2) == (*form, *id, px));
+		m.map(|m| m.3.clone())
+	};
+	if let Some(p) = kept(&MADE.lock().unwrap_or_else(|e| e.into_inner())) {
+		return Some(p);
 	}
+	// Nobody waits while this one is unpacked.
 	let i = image::load_from_memory_with_format(art[(px > 128) as usize], image::ImageFormat::WebP)
 		.ok()?
 		.into_luma8();
@@ -240,8 +247,11 @@ fn parts(form: &str, id: &str, px: i32) -> Option<Parts> {
 			o[k as usize] = p.0[0];
 		}
 	}
-	// Home and the settings each have their size, and there is one of each style to choose from.
-	if made.len() >= 48 {
+	let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+	if let Some(p) = kept(&made) {
+		return Some(p);
+	}
+	if made.len() >= KEPT {
 		made.remove(0);
 	}
 	let out = Parts::new(out);
