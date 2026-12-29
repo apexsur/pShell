@@ -1,0 +1,19 @@
+name: I can't use something
+description: Something keeps you from using pShell, because of how you see, hear, move or understand
+labels: [accessibility]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you want to do, and what kept you from it?
+    validations:
+      required: true
+  - type: input
+    id: with
+    attributes:
+      label: What do you use to do it?
+      description: Such as a switch, a screen reader, large text, one hand or a keyboard. Leave out what you'd rather not say.
+  - type: input
+    id: device
+    attributes:
+      label: Device, and version of pShell
