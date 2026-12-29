@@ -172,6 +172,7 @@ impl<'a> Session<'a> {
         }
         let scale = scale_of(o, &screen);
         let size = display::size(cfg.num("displaySize"), scale, screen.w, screen.h);
+        crate::services::fonts::settle(cfg.str("font"));
         let mut l = Launcher::new(screen.w, screen.h, scale * size, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
         let as_desktop = o.desktop && !o.greeter;

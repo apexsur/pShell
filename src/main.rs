@@ -669,6 +669,7 @@ fn thrifty() {
 }
 
 fn main() {
+    services::fonts::begin();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     thrifty();
     // Only threads that work for an app may fail. Anything else ends the shell, so that it is started again.

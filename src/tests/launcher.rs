@@ -5955,3 +5955,34 @@ fn notifications_and_controls_apart() {
         assert!(a.l.shade.side == Side::Controls && controls(&a));
     }
 }
+
+/// Without a dock the search bar lies at the bottom and works, the pages are taller, and the dock's apps come back
+/// with it. Edge to edge and a plate stay as they were.
+#[test]
+fn a_home_screen_without_a_dock() {
+    for (w, h) in [(320, 568), (412, 869), (869, 412), (1280, 800)] {
+        let with = launcher(w, h, 0, &[]);
+        let had = with.l.dock();
+        assert!(!had.is_empty());
+        let mut a = launcher(w, h, 0, &[("dockShape", "none".into())]);
+        a.wait(0.5);
+        assert!(a.l.dock().is_empty() && a.l.dock_all().is_empty());
+        assert!(a.l.d.pages.h > with.l.d.pages.h, "{w}");
+        assert!(!a.l.dock_room("notes"));
+        let r = a.l.d.search;
+        assert!(r.y + r.h <= h && a.l.d.pages.y + a.l.d.pages.h <= a.l.d.dots);
+        if r.h > 0 {
+            let (x, y) = r.middle();
+            a.press(x, y);
+            a.wait(1.5);
+            assert!(a.l.keys.to == Typing::Search, "{w}");
+            a.l.typed(Key::Back);
+            a.wait(1.0);
+        }
+        // An app from the list can still be put on the home screen, and nothing falls into a dock.
+        a.l.cfg.all.insert("dockShape".into(), "plate".into());
+        a.l.reload();
+        a.wait(0.5);
+        assert_eq!(a.l.dock(), had);
+    }
+}

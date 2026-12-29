@@ -315,6 +315,8 @@ pub struct Launcher {
     theme: Theme,
     apps: Vec<App>,
     text: pane::Letters,
+    /// The font those letters are of, as the settings call it.
+    font: String,
     /// It is only a window of the desktop: no status bar, home screen or keyboard of its own.
     pane: bool,
     /// The apps that were used last, as the dock of a tablet shows them.
@@ -496,6 +498,11 @@ fn edge_to_edge(cfg: &crate::config::Settings) -> bool {
     cfg.str("dockShape") == "edge"
 }
 
+/// No dock at all, and the search bar at the bottom instead, as on a Pixel.
+fn dockless(cfg: &crate::config::Settings) -> bool {
+    cfg.str("dockShape") == "none"
+}
+
 /// The bar the dock is then: from side to side, and down to the edge.
 fn dock_bar(d: &Dims, w: i32, h: i32, k: f32) -> Rect {
     let top = d.dock.y - (8.0 * k).round() as i32;
@@ -571,6 +578,7 @@ impl Launcher {
             theme,
             apps,
             text: pane::Letters::default(),
+            font: cfg.str("font").into(),
             pane: false,
             passed: vec![],
             loads: 0,
@@ -681,6 +689,16 @@ impl Launcher {
         crate::draw::motion::set_scale(self.cfg.num("animScale"));
         round::set(self.cfg.num("corners"));
         self.theme = Theme::new(self.cfg.seed(), self.cfg.on("dark"), self.cfg.str("style"));
+        if self.font != self.cfg.str("font") {
+            self.font = self.cfg.str("font").into();
+            // A window only borrows the letters. Its desktop loads the new ones.
+            if !self.pane {
+                match pane::Letters::new() {
+                    Ok(l) => self.text = l,
+                    Err(e) => eprintln!("the font stays: {e}"),
+                }
+            }
+        }
         self.measure();
         self.loads = self.loads.wrapping_add(1);
         self.faces.clear();
@@ -930,6 +948,17 @@ impl Launcher {
         let sh = if searching { px(34.0) } else { 0 };
         let sw = px(if roomy { 128.0 } else { 108.0 });
         let search = Rect::new((w - sw) / 2, dock.y - px(18.0) - sh, sw, sh);
+        let (dock, search) = if dockless(cfg) {
+            let foot = h - px(strip.max(10.0) + 12.0);
+            let sh = if searching { px(52.0) } else { 0 };
+            let sw = (w - 2 * px(24.0)).min(px(560.0));
+            (
+                Rect::new(margin, foot - sh, w - 2 * margin, 0),
+                Rect::new((w - sw) / 2, foot - sh, sw, sh),
+            )
+        } else {
+            (dock, search)
+        };
         let cut = if turn % 2 == 1 {
             None
         } else {
@@ -994,6 +1023,9 @@ impl Launcher {
         self.apps.iter().find(|a| a.id == id)
     }
     fn dock(&self) -> Vec<String> {
+        if dockless(&self.cfg) {
+            return vec![];
+        }
         self.cfg
             .list("dock")
             .into_iter()
@@ -1010,7 +1042,7 @@ impl Launcher {
     /// Those apps, the last one first. A phone has no room for them.
     fn dock_more(&self) -> Vec<String> {
         let roomy = self.w.min(self.h) >= self.px(600.0) && !self.desk.on;
-        if !roomy || !self.cfg.on("dockRecent") || edge_to_edge(&self.cfg) {
+        if !roomy || !self.cfg.on("dockRecent") || edge_to_edge(&self.cfg) || dockless(&self.cfg) {
             return vec![];
         }
         let dock = self.dock();
@@ -1262,12 +1294,19 @@ impl Launcher {
         if self.d.search.h > 0 {
             let r = self.d.search;
             glass(s, r, round::end(r.h), t, self.k);
-            let g = icons::glyph("search", (16.0 * self.k) as i32, t.text);
+            // The large one at the bottom starts at the left, as a field does.
+            let large = dockless(&self.cfg);
+            let (glyph, size) = if large { (22.0, 16.0) } else { (16.0, 13.5) };
+            let g = icons::glyph("search", (glyph * self.k) as i32, t.text);
             let hint = self
                 .text
-                .line("Search", 13.5 * self.k, Weight::Medium, r.w as f32);
-            let gap = (6.0 * self.k) as i32;
-            let x = r.x + (r.w - g.w - gap - hint.width as i32) / 2;
+                .line("Search", size * self.k, Weight::Medium, r.w as f32);
+            let gap = (if large { 12.0 } else { 6.0 } * self.k) as i32;
+            let x = if large {
+                r.x + (18.0 * self.k) as i32
+            } else {
+                r.x + (r.w - g.w - gap - hint.width as i32) / 2
+            };
             s.draw(&g, g.bounds(), x, r.y + (r.h - g.h) / 2, 1.0);
             self.text.draw(
                 s,
@@ -2410,7 +2449,7 @@ impl Launcher {
     /// Whether another app fits in the dock.
     fn dock_room(&self, id: &str) -> bool {
         let d = self.dock();
-        d.len() < 5 && !d.iter().any(|a| a == id)
+        !dockless(&self.cfg) && d.len() < 5 && !d.iter().any(|a| a == id)
     }
 
     /// This icon is not at its place: a finger carries it, or it flies there.

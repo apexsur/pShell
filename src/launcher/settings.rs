@@ -105,7 +105,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Colour" => "accent material theme background corners round radius",
         "Home" => "labels apps rows columns date glance",
         "Display" => {
-            "font scale zoom display size resolution refresh rate hz mode monitor dark theme sleep timeout animations motion"
+            "font family letters scale zoom display size resolution refresh rate hz mode monitor dark theme sleep timeout animations motion"
         }
         "Notifications" => "volume mute dnd",
         "Network" => "wifi cellular internet airplane",

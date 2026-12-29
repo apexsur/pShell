@@ -1,0 +1,85 @@
+/* The rest of plain GTK 4 apps, on top of GTK's own style. Only in the theme's folder, which libadwaita never reads:
+   its apps have shapes of their own. gtk4.css follows and has the last word. */
+* { outline-color: alpha(@m3_primary, 0.6); }
+window { color: @m3_onSurface; }
+.dim-label, .subtitle, placeholder { color: @m3_onSurfaceVariant; opacity: 1; }
+*:disabled { color: alpha(@m3_onSurface, 0.38); }
+
+headerbar, actionbar > revealer > box, searchbar > revealer > box, toolbar, .toolbar {
+  background: @m3_surface; color: @m3_onSurface; border: none; }
+button { background: @m3_secondaryContainer; color: @m3_onSecondaryContainer; border: none; box-shadow: none;
+  text-shadow: none; }
+button:hover { background: mix(@m3_secondaryContainer, @m3_onSecondaryContainer, 0.08); }
+button:active { background: mix(@m3_secondaryContainer, @m3_onSecondaryContainer, 0.14); }
+button:checked { background: @m3_primary; color: @m3_onPrimary; }
+button:disabled { background: alpha(@m3_onSurface, 0.1); }
+button.flat, windowcontrols > button, headerbar button.image-button, menubutton.flat > button {
+  background: transparent; color: @m3_onSurfaceVariant; }
+button.flat:hover, windowcontrols > button:hover, headerbar button.image-button:hover {
+  background: alpha(@m3_onSurfaceVariant, 0.1); }
+button.flat:checked, headerbar button.image-button:checked {
+  background: @m3_secondaryContainer; color: @m3_onSecondaryContainer; }
+button.link, link { background: transparent; color: @m3_primary; }
+.linked:not(.vertical) > button:not(:first-child):not(:last-child) { border-radius: 0; }
+.linked:not(.vertical) > button:first-child:not(:last-child) { border-radius: 9999px 0 0 9999px; }
+.linked:not(.vertical) > button:last-child:not(:first-child) { border-radius: 0 9999px 9999px 0; }
+
+entry, spinbutton, dropdown > button, combobox > box > button {
+  background: @m3_surfaceContainerHighest; color: @m3_onSurface; border: none; box-shadow: none; }
+entry > text, spinbutton > text { caret-color: @m3_primary; }
+entry image, spinbutton > button { color: @m3_onSurfaceVariant; background: transparent; }
+textview, textview > text, iconview, gridview, .view { background-color: @m3_surface; color: @m3_onSurface; }
+selection, text > selection, textview text selection, label > selection {
+  background-color: @m3_primary; color: @m3_onPrimary; }
+
+list, listview, columnview, treeview.view { background: @m3_surface; color: @m3_onSurface; }
+row, listview > row, gridview > child, flowboxchild { border-radius: 12px; }
+row.activatable:hover, listview > row.activatable:hover, columnview > listview > row.activatable:hover {
+  background: alpha(@m3_onSurface, 0.06); }
+row:selected, listview > row:selected, gridview > child:selected, flowboxchild:selected, iconview:selected,
+columnview > listview > row:selected, treeview.view:selected {
+  background-color: @m3_secondaryContainer; color: @m3_onSecondaryContainer; }
+columnview > header, treeview.view > header { background: @m3_surface; }
+columnview > header > button, treeview.view > header > button {
+  background: @m3_surface; color: @m3_onSurfaceVariant; border-radius: 0; }
+.sidebar, stacksidebar list, .navigation-sidebar { background: @m3_surfaceContainerLow; color: @m3_onSurface; }
+
+popover > contents, popover.menu > contents { background: @m3_surfaceContainer; color: @m3_onSurface; border: none; }
+popover > arrow { background: @m3_surfaceContainer; border: none; }
+popover modelbutton, popover.menu modelbutton { border-radius: 10px; min-height: 32px; }
+popover modelbutton:hover, popover.menu modelbutton:selected, menubar > item:selected {
+  background: @m3_secondaryContainer; color: @m3_onSecondaryContainer; }
+menubar { background: @m3_surface; color: @m3_onSurface; box-shadow: none; }
+tooltip { background: @m3_inverseSurface; color: @m3_inverseOnSurface; border: none; border-radius: 8px; }
+tooltip > box { color: @m3_inverseOnSurface; }
+
+switch { border: none; border-radius: 9999px; }
+switch:checked { background: @m3_primary; }
+check, radio { background: transparent; border: 2px solid @m3_onSurfaceVariant; box-shadow: none; color: transparent; }
+check { border-radius: 4px; }
+check:checked, check:indeterminate, radio:checked, radio:indeterminate {
+  background: @m3_primary; border-color: @m3_primary; color: @m3_onPrimary; }
+popover check, popover radio { color: transparent; }
+popover check:checked, popover radio:checked { color: @m3_onPrimary; }
+
+scale > trough, progressbar > trough, levelbar > trough { background: @m3_secondaryContainer; border: none; }
+scale > trough > highlight, progressbar > trough > progress, levelbar > trough > block.filled {
+  background: @m3_primary; border: none; }
+scale > trough > slider { background: @m3_primary; border: none; box-shadow: none; }
+levelbar > trough > block.empty { background: @m3_surfaceContainerHighest; border: none; }
+spinner { color: @m3_primary; }
+
+notebook, notebook > stack { background: @m3_surface; }
+notebook > header { background: @m3_surface; border-color: @m3_outlineVariant; }
+notebook > header > tabs > tab { color: @m3_onSurfaceVariant; background: none; }
+notebook > header.top > tabs > tab:checked { color: @m3_primary; box-shadow: inset 0 -3px @m3_primary; }
+frame, scrolledwindow.frame { border-color: @m3_outlineVariant; border-radius: 12px; }
+separator, paned > separator { background: @m3_outlineVariant; }
+expander { color: @m3_onSurfaceVariant; }
+infobar > revealer > box { background: @m3_secondaryContainer; color: @m3_onSecondaryContainer; border: none; }
+infobar.warning > revealer > box { background: @m3_tertiaryContainer; color: @m3_onTertiaryContainer; }
+infobar.error > revealer > box { background: @m3_errorContainer; color: @m3_onErrorContainer; }
+calendar { background: @m3_surface; color: @m3_onSurface; border: none; }
+calendar > grid > label.day-number:selected { background: @m3_primary; color: @m3_onPrimary; border-radius: 9999px; }
+scrollbar { background: transparent; border: none; }
+scrollbar > range > trough > slider { background: alpha(@m3_onSurfaceVariant, 0.5); border-radius: 9999px; }

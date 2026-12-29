@@ -12,6 +12,7 @@ use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
 use crate::services::blue::{self, Gadget};
+use crate::services::fonts::{self, Family};
 use crate::services::mixer;
 use crate::services::sounds;
 use crate::services::wifi::{self, Kind, Net};
@@ -34,6 +35,8 @@ enum P {
     /// Setting, title, smallest, largest, step, unit.
     Range(&'static str, &'static str, f32, f32, f32, Unit),
     Light,
+    /// The way to the page with the fonts.
+    Fonts,
     /// How large everything is drawn, and the modes of the display.
     Sizes,
     Modes,
@@ -208,6 +211,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Range("nightWarmth", "How warm", 0.1, 1.0, 0.05, Percent),
                 Head("Text and motion"),
                 Range("fontScale", "Text size", 0.8, 1.5, 0.05, Percent),
+                Fonts,
                 Pick(
                     "animScale",
                     "Animations",
@@ -318,7 +322,14 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Pick(
                     "dockShape",
                     "Dock",
-                    &[("plate", "A plate"), ("edge", "Edge to edge")],
+                    &[
+                        ("plate", "A plate"),
+                        ("edge", "Edge to edge"),
+                        ("none", "None"),
+                    ],
+                ),
+                Say(
+                    "Without a dock the search bar is at the bottom, and the pages have more room.",
                 ),
                 Switch("showGlance", "event", "Time and date", ""),
                 Switch("showSearch", "search", "Search bar", ""),
@@ -677,6 +688,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         ),
         "Android" => ("Android apps", &[]),
         "Storage" => ("Storage", &[]),
+        "Font" => ("Font", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -723,6 +735,8 @@ const RADIO: u16 = 8;
 const NET: u16 = 9;
 const FORGET: u16 = 10;
 const SHARE: u16 = 90;
+const FONTS: u16 = 91;
+const FONT: u16 = 92;
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -793,6 +807,9 @@ struct Droid(&'static str, String);
 struct Facts(Vec<Group>, about::Overview);
 struct Papers(Vec<PathBuf>);
 struct Themes(Vec<String>);
+struct Families(Vec<Family>);
+/// The font that lies ready now, or why it doesn't.
+struct Lettered(Result<String, String>);
 struct Face(Option<Pic>);
 struct Faced(Result<(), String>);
 struct Room(disk::Usage);
@@ -825,6 +842,8 @@ pub struct Prefs {
     papers: Vec<PathBuf>,
     /// The sound themes there are.
     themes: Vec<String>,
+    /// The fonts there are, once that is known.
+    fonts: Option<Vec<Family>>,
     /// My own picture.
     face: Option<Pic>,
     small: pictures::Small,
@@ -847,7 +866,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 22] = [
+pub const PAGES: [&str; 23] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -870,6 +889,7 @@ pub const PAGES: [&str; 22] = [
     "About",
     "IconPicker",
     "Icon",
+    "Font",
 ];
 
 fn press(title: &str, look: Look, m: Msg) -> (String, Look, Msg) {
@@ -918,7 +938,9 @@ impl Prefs {
     fn go(&mut self, page: &'static str, cx: &mut Cx) {
         self.blue_rests(page);
         *self = Prefs {
-            from: if page == "IconPicker" {
+            from: if page == "Font" {
+                "Display"
+            } else if page == "IconPicker" {
                 "Icons"
             } else if page == "Icon" {
                 "IconPicker"
@@ -968,6 +990,7 @@ impl Prefs {
             "Android" => self.droid_look(cx),
             "About" => cx.work(|| Facts(about::all(), about::overview())),
             "Storage" => cx.work(|| Room(disk::usage())),
+            "Font" => cx.work(|| Families(fonts::installed())),
             "Colour" => cx.work(|| Papers(crate::launcher::wallpapers())),
             "Terminal" => cx.work(|| Term(crate::apps::terminal::state())),
             "Security" => {
@@ -1163,6 +1186,15 @@ impl Prefs {
                     },
                     None => Item::text("This screen's brightness can't be changed."),
                 },
+                Fonts => Item::row(
+                    "draft",
+                    "Font",
+                    match c.str("font") {
+                        "" => "Automatic",
+                        f => f,
+                    },
+                    (FONTS, 0),
+                ),
                 Sizes => {
                     let d = &cx.sys.display;
                     if d.sizes.len() < 2 {
@@ -1440,6 +1472,37 @@ impl Prefs {
             "Tap one of yours to connect or disconnect it. To pair something new, set it to pairing \
              mode, then tap it here.",
         ));
+    }
+
+    fn font_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let now = cx.cfg.str("font");
+        let row = |name: &str, sub: &str, on: bool, n: i64| {
+            Item::Row(Row {
+                glyph: if on { "check" } else { "draft" },
+                title: name.into(),
+                sub: sub.into(),
+                on,
+                msg: Some((FONT, n)),
+                ..Default::default()
+            })
+        };
+        let auto = "Inter, Noto Sans or DejaVu Sans, whichever is there first";
+        body.push(row("Automatic", auto, now.is_empty(), -1));
+        body.push(Item::Head("Installed".into()));
+        match &self.fonts {
+            None => body.push(Item::text("Looking for fonts…")),
+            Some(l) if l.is_empty() => body.push(Item::text(
+                "None were found. This needs fontconfig, and fonts in ~/.local/share/fonts or from a package.",
+            )),
+            Some(l) => {
+                body.extend((l.iter().enumerate()).map(|(i, f)| {
+                    row(&f.name, "", f.name == now, i as i64)
+                }));
+                body.push(Item::text(
+                    "Programs made with GTK and Qt use it too, from their next start, if they follow the shell's colours.",
+                ));
+            }
+        }
     }
 
     fn network(&self, body: &mut Vec<Item>, cx: &Cx) {
@@ -2273,6 +2336,7 @@ impl App for Prefs {
             "Android" => self.android(&mut body),
             "About" => self.about(&mut body, cx),
             "Storage" => self.storage(&mut body),
+            "Font" => self.font_page(&mut body, cx),
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
@@ -2620,6 +2684,15 @@ impl App for Prefs {
                 self.code = None;
                 blue::answer(n == 1);
             }
+            FONTS => self.go("Font", cx),
+            FONT => {
+                let f = (self.fonts.iter().flatten()).nth(n.max(0) as usize);
+                let f = f.filter(|_| n >= 0).cloned();
+                cx.work(move || {
+                    let name = f.as_ref().map_or(String::new(), |f| f.name.clone());
+                    Lettered(fonts::choose(f.as_ref()).map(|()| name))
+                });
+            }
             SHARE => {
                 if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned()
                     && !self.busy
@@ -2919,6 +2992,13 @@ impl App for Prefs {
         };
         if let Some(Streams(l)) = r.downcast_ref() {
             self.streams = Some(l.clone());
+        } else if let Some(Families(l)) = r.downcast_ref() {
+            self.fonts = Some(l.clone());
+        } else if let Some(Lettered(r)) = r.downcast_ref() {
+            match r {
+                Ok(name) => self.set("font", name.clone(), cx),
+                Err(e) => self.note = e.clone(),
+            }
         } else if let Some(Themes(l)) = r.downcast_ref() {
             self.themes = l.clone();
         } else if let Some(Face(p)) = r.downcast_ref() {

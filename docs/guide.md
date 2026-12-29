@@ -224,6 +224,10 @@ remembers that.
 - **Display > Resolution:** for monitors with more than one mode. A new one goes back by itself after 15 seconds unless
   you keep it. Each display remembers its own; *Automatic* is the one it prefers.
 - **Display > Blur:** off by default below 2 GB of memory.
+- **Display > Font:** any font that is installed, for the shell and for GTK and Qt apps. *Automatic* takes Inter,
+  Noto Sans or DejaVu Sans.
+- **Home screen > Dock:** *None* puts a wide search bar at the bottom, as on a Pixel. The apps of the dock come back
+  with it.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
   Words to choose from are above the letters, and a word can be drawn from letter to letter without lifting the finger.
   Neither works for passwords or in terminals, and what is learned stays in `~/.local/share/pshell/words.json`.

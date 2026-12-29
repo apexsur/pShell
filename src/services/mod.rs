@@ -6,6 +6,7 @@ pub mod alarms;
 pub mod blue;
 pub mod camera;
 pub mod finger;
+pub mod fonts;
 pub mod line;
 #[cfg(target_os = "linux")]
 pub mod media;
