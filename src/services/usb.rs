@@ -190,6 +190,8 @@ impl Usb {
 			from: e.from,
 			size: I::size,
 		};
+		// Before the computer hears anything: what changes from now on is news for it.
+		let locked = self.shared.locked.load(SeqCst);
 		let talk = {
 			let r = Responder::new(bulk, names, root, self.shared.clone());
 			let (shared, ended) = (self.shared.clone(), ended.clone());
@@ -200,7 +202,7 @@ impl Usb {
 		// With musl this is a pointer, elsewhere already the same number.
 		#[allow(clippy::unnecessary_cast)]
 		let number = talk.as_pthread_t() as libc::pthread_t;
-		let why = self.watch(line, &news, number, false);
+		let why = self.watch(line, &news, number, locked);
 		ended.store(true, SeqCst);
 		self.over(turn, &why);
 		// The helper takes the endpoints away, which wakes whoever still waits at one.
@@ -210,16 +212,16 @@ impl Usb {
 		}
 	}
 
-	/// Listens to the helper, and looks at what else ends it. Says why it ended.
+	/// Listens to the helper, and looks at what else ends it. Says why it ended. `locked` is how the screen was when
+	/// the computer got its first answer.
 	fn watch(
 		&self,
 		mut line: UnixStream,
 		news: &Sender<Vec<u8>>,
 		talk: libc::pthread_t,
-		_was_locked: bool,
+		mut locked: bool,
 	) -> String {
 		let _ = line.set_read_timeout(Some(Duration::from_millis(250)));
-		let mut locked = self.shared.locked.load(SeqCst);
 		let mut b = [0; 256];
 		loop {
 			match line.read(&mut b) {
