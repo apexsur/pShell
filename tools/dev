@@ -187,16 +187,6 @@ def test_tools():
 	run("python3", "-B", "-m", "unittest", "discover", "-s", "tools/tests", env={"PYTHONPATH": str(ROOT / "tools")})
 
 
-def in_part(command, words, which, env=None):
-	"""Runs one part of the tests with these words in their names."""
-	try:
-		names = ci.part(run(*command, "--", *words, "--list", env=env), which)
-	except ValueError as why:
-		raise Failed(why) from None
-	say(f"{len(names)} tests")
-	run(*command, "--", "--exact", *names, env=env)
-
-
 def cmd_test(args):
 	if args.names:
 		say(cargo_test("--", *args.names))
@@ -227,7 +217,7 @@ def cmd_miri(args):
 	many = os.cpu_count() or 1
 
 	def part(i):
-		names = ci.part(listing, f"{i}/{many}")
+		names = ci.part(listing, i, many)
 		return lambda: names and run(*command, "--", "--exact", *names, env=env)
 
 	steps(*((f"Miri, part {i} of {many}", part(i)) for i in range(1, many + 1)))
@@ -241,10 +231,7 @@ def cmd_sanitize(args):
 		command, env = sanitize.command(args.kind, host, sanitize.target_dir(), os.environ)
 	except ValueError as why:
 		raise Skipped(why) from None
-	if args.interface:
-		in_part(command, ci.INTERFACE, args.interface, env)
-	else:
-		run(*command, "--", *(args.names or ci.but_the_interface()), env=env)
+	run(*command, "--", *(args.names or (ci.INTERFACE if args.interface else ci.but_the_interface())), env=env)
 	say(f"The {args.kind} sanitizer found nothing.")
 
 
@@ -395,7 +382,7 @@ def main():
 	c.add_argument("names", nargs="*")
 	c = add("sanitize", cmd_sanitize, "run tests while a sanitizer looks for a kind of mistake")
 	c.add_argument("kind", choices=sanitize.KINDS, help="; ".join(f"{k}: {v[0]}" for k, v in sanitize.KINDS.items()))
-	c.add_argument("--interface", nargs="?", const="1/1", help="its tests, or a part such as 1/4. They take long")
+	c.add_argument("--interface", action="store_true", help="its tests, which take up to half an hour")
 	c.add_argument("names", nargs="*")
 	c = add("tdd", cmd_tdd, "replay the commits that say which tests fail")
 	c.add_argument("--base", default=BASE)

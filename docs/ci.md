@@ -60,7 +60,7 @@ about it in the morning.
 
 | Check | What it is for |
 | --- | --- |
-| Interface under each sanitizer | `tools/dev sanitize address --interface "1 of 3"`, and so on |
+| Interface under each sanitizer | `tools/dev sanitize address --interface`, and so on |
 | Packages as in a release | Fully optimised, and built from nothing |
 | Packages on the newest systems | Shows early what a new version of a system or of Rust breaks |
 

@@ -26,23 +26,21 @@ jobs:
 
   # Every pull request has the sanitizers for everything but the tests of the interface, which take far longer this way.
   interface:
-    name: Interface under the ${{ matrix.kind }} sanitizer, part ${{ matrix.part }}
+    name: Interface under the ${{ matrix.kind }} sanitizer
     strategy:
       fail-fast: false
       matrix:
         kind: [address, leak, memory, thread]
-        part: [1 of 3, 2 of 3, 3 of 3]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
       KIND: ${{ matrix.kind }}
-      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/prepare
         with: { cache: "${{ matrix.kind }}", nightly: "sanitizer-${{ matrix.kind }}", packages: fonts-inter llvm lld }
-      - run: tools/dev sanitize "$KIND" --interface "$PART"
+      - run: tools/dev sanitize "$KIND" --interface
 
   report:
     name: Open or close an issue

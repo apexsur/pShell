@@ -43,9 +43,6 @@ def but_the_interface():
 	return [w for name in INTERFACE for w in ("--skip", name)]
 
 
-def part(listing, which):
-	"""The names of one part of the tests, such as "2 of 3" or "2/3", from what --list prints."""
-	m = re.fullmatch(r"(\d+)(?:/| of )(\d+)", which)
-	if not m or not 1 <= int(m[1]) <= int(m[2]):
-		raise ValueError(f"{which!r} isn't a part such as 2/3")
-	return re.findall(r"^(\S+): test$", listing, re.MULTILINE)[int(m[1]) - 1 :: int(m[2])]
+def part(listing, i, many):
+	"""The names of one part of the tests, the first of 3 for example, from what --list prints."""
+	return re.findall(r"^(\S+): test$", listing, re.MULTILINE)[i - 1 :: many]

@@ -55,14 +55,8 @@ class Parts(unittest.TestCase):
 	)
 
 	def test_each_test_is_in_one_part(self):
-		parts = [ci.part(self.LIST, f"{i}/3") for i in (1, 2, 3)]
+		parts = [ci.part(self.LIST, i, 3) for i in (1, 2, 3)]
 		self.assertEqual(parts, [["a::one", "c::four"], ["a::two"], ["b::three"]])
-		self.assertEqual(ci.part(self.LIST, "2 of 3"), ["a::two"])
-
-	def test_a_part_that_isnt_there(self):
-		for bad in ("0/2", "3/2", "2", "a/b", "0 of 3"):
-			with self.assertRaises(ValueError):
-				ci.part(self.LIST, bad)
 
 
 if __name__ == "__main__":
