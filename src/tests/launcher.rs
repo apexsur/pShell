@@ -5336,3 +5336,110 @@ fn the_account_scrolls_with_the_settings() {
     a.wait(1.0);
     assert_eq!(a.l.front(), Some("@prefs"));
 }
+
+/// With the finger alone: out of the dock and back, from the home screen and from the app list.
+#[test]
+fn icons_are_dragged_into_the_dock() {
+    for (w, h) in [(412, 892), (320, 568), (1280, 800)] {
+        let set = [
+            ("dock", serde_json::json!(["phone", "messages"])),
+            ("home", serde_json::json!(["clock", "files"])),
+        ];
+        let mut a = launcher(w, h, 0, &set);
+        a.wait(1.0);
+        let drag = |a: &mut Hand, from: (f32, f32), to: (f32, f32)| {
+            a.down(from.0, from.1);
+            a.wait(0.7);
+            a.to(from, to, 0.3);
+            a.up(to.0, to.1);
+            a.wait(1.0);
+        };
+        let middle = |r: Rect| (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+        let end = |a: &Hand| (w as f32 - 4.0, middle(a.l.d.dock).1);
+        // One of the home screen.
+        let (from, to) = (a.icon("clock"), end(&a));
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), ["phone", "messages", "clock"], "{w}");
+        assert_eq!(a.l.cfg.list("home"), ["files"]);
+        assert!(a.l.over == Over::None && a.l.carried.is_none());
+        // To another place in the dock.
+        let (from, to) = (middle(a.l.dock_cell(2)), middle(a.l.dock_cell(0)));
+        drag(&mut a, from, (to.0 - 8.0, to.1));
+        assert_eq!(a.l.dock(), ["clock", "phone", "messages"], "{w}");
+        assert_eq!(a.l.cfg.list("home"), ["files"]);
+        // Out of it, onto the page, and the menu can bring it back.
+        let from = middle(a.l.dock_cell(1));
+        let to = (w as f32 / 2.0, a.l.d.pages.y as f32 + 30.0);
+        a.l.actions();
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), ["clock", "messages"], "{w}");
+        assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+        let saved = a.l.actions();
+        let dock = |x: &Action| matches!(x, Action::Save(k) if k.contains(&"dock"));
+        assert!(saved.iter().any(dock), "{saved:?}");
+        let (x, y) = a.icon("phone");
+        a.down(x, y);
+        a.wait(0.7);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu");
+        };
+        assert!(rows.iter().any(|r| r.1 == Do::ToDock("phone".into())));
+        a.up(x, y);
+        a.l.close_over();
+        a.wait(1.0);
+        // A full dock takes no more, and nothing gets lost.
+        let full = ["clock", "messages", "calculator", "notes", "gallery"];
+        a.l.cfg.all.insert("dock".into(), serde_json::json!(full));
+        a.l.redock();
+        let (from, to) = (a.icon("phone"), end(&a));
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), full);
+        assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+    }
+}
+
+/// Two taps on the empty home screen: the lock screen comes down, and it is locked from the start.
+#[test]
+fn locking_by_two_taps_moves() {
+    for glass in [true, false] {
+        let (mut a, d) = pinned(&format!("softly{glass}"), 412, 869);
+        a.l.cfg.all.insert("lockGlass".into(), glass.into());
+        a.l.cfg.all.insert("tapToLock".into(), true.into());
+        a.l.cfg.all.insert("home".into(), serde_json::json!([]));
+        a.l.reload();
+        a.wait(1.0);
+        for _ in 0..2 {
+            a.tap(206.0, 300.0);
+            a.wait(0.05);
+        }
+        assert!(a.l.locked() && !a.l.can_screenshot());
+        assert!(
+            a.l.lock.up.x > 100.0,
+            "it is still coming: {}",
+            a.l.lock.up.x
+        );
+        // A finger can't hold it open.
+        a.l.finger(Touch::Down, 0, 206.0, 300.0, a.t);
+        a.wait(0.05);
+        assert_eq!(a.l.lock.up.x, 0.0);
+        a.l.finger(Touch::Up, 0, 206.0, 300.0, a.t);
+        a.wait(1.0);
+        assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// "Change icon" shows that app's own page.
+#[test]
+fn changing_an_icon_from_its_menu() {
+    for (w, h) in [(412, 892), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        a.wait(1.0);
+        a.l.run(Do::ChangeIcon("clock".into()));
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        let host = a.l.hosts.all.last().unwrap();
+        assert_eq!(host.view.title, "Icon");
+        assert!(host.view.back);
+    }
+}

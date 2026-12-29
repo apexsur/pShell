@@ -109,9 +109,14 @@ pub fn source(a: &App) -> Result<Source, String> {
 /// Takes it away. The password is the user's own, and only for packages.
 pub fn remove(a: &App, from: &Source, password: &str) -> Result<(), String> {
     match from {
-        Source::Package(_, argv) => {
+        Source::Package(name, argv) => {
             let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-            root(password, &argv, "")
+            root(password, &argv, "")?;
+            // apk is content when something else still needs it, and leaves it there.
+            if argv[0] == "apk" && told(&["apk", "info", "-e"], name).is_some() {
+                return Err("Another package needs it, so it can only be hidden".into());
+            }
+            Ok(())
         }
         Source::Flatpak(id, mine) => {
             let whose = if *mine { "--user" } else { "--system" };

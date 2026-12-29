@@ -21,6 +21,7 @@ const SERVER: u16 = 2;
 const KINDS: [&str; 7] = ["mp3", "m4a", "aac", "flac", "ogg", "oga", "wav"];
 
 struct Scanned(Vec<Song>);
+struct Opened(Vec<Song>, usize);
 struct Found(Result<Vec<Video>, String>);
 
 #[derive(Default)]
@@ -67,11 +68,7 @@ pub fn scan(dir: &Path) -> Vec<Song> {
             }
             if p.is_dir() && depth < 4 {
                 walk(&p, depth + 1, out);
-            } else if p
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))
-            {
+            } else if plays(&p) {
                 out.push(p);
             }
         }
@@ -79,22 +76,48 @@ pub fn scan(dir: &Path) -> Vec<Song> {
     let mut files = vec![];
     walk(dir, 0, &mut files);
     files.sort();
-    files
+    files.into_iter().map(|p| tune(p, dir)).collect()
+}
+
+/// A file as a song. Right in `dir` it has no artist.
+fn tune(p: PathBuf, dir: &Path) -> Song {
+    Song {
+        title: p
+            .file_stem()
+            .map(|s| s.to_string_lossy().replace('_', " "))
+            .unwrap_or_default(),
+        artist: p
+            .parent()
+            .filter(|d| *d != dir)
+            .and_then(|d| d.file_name())
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        from: From::File(p),
+    }
+}
+
+/// Whether the player can decode it, going by its name.
+pub fn plays(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))
+}
+
+/// A file opened elsewhere, with the others in its folder, so that the next one follows.
+fn beside(file: &Path, music: &Path) -> (Vec<Song>, usize) {
+    let mut all: Vec<PathBuf> = (file.parent().and_then(|d| std::fs::read_dir(d).ok()))
         .into_iter()
-        .map(|p| Song {
-            title: p
-                .file_stem()
-                .map(|s| s.to_string_lossy().replace('_', " "))
-                .unwrap_or_default(),
-            artist: p
-                .parent()
-                .filter(|d| *d != dir)
-                .and_then(|d| d.file_name())
-                .map(|d| d.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            from: From::File(p),
-        })
-        .collect()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p == file || plays(p) && p.is_file())
+        .collect();
+    all.sort();
+    let at = all.iter().position(|p| p == file).unwrap_or_else(|| {
+        all = vec![file.to_owned()];
+        0
+    });
+    (all.into_iter().map(|p| tune(p, music)).collect(), at)
 }
 
 fn song(v: &Video) -> Song {
@@ -250,10 +273,18 @@ impl Music {
 }
 
 impl App for Music {
-    fn opened(&mut self, _: &str, cx: &mut Cx) {
+    fn opened(&mut self, what: &str, cx: &mut Cx) {
         self.server = cx.cfg.str("musicServer").to_string();
         tube::set_server(&self.server);
         cx.work(|| Scanned(scan(&folder())));
+        if !what.is_empty() {
+            let file = PathBuf::from(what);
+            self.tab = 0;
+            cx.work(move || {
+                let (all, at) = beside(&file, &folder());
+                Opened(all, at)
+            });
+        }
     }
 
     fn view(&mut self, _: &Cx) -> View {
@@ -358,6 +389,8 @@ impl App for Music {
     fn done(&mut self, r: Done, _: &mut Cx) {
         if let Some(Scanned(l)) = r.downcast_ref() {
             self.mine = Some(l.clone());
+        } else if let Some(Opened(l, at)) = r.downcast_ref() {
+            player::play(l.clone(), *at);
         } else if let Some(Found(f)) = r.downcast_ref() {
             self.searching = false;
             self.found = Some(f.clone());
@@ -395,6 +428,12 @@ mod tests {
             .map(|s| (s.title.as_str(), s.artist.as_str()))
             .collect();
         assert_eq!(names, [("One song", "Band"), ("Two", "")]);
+        // Opened from Files: its folder is the queue.
+        std::fs::write(d.join("Band/A.ogg"), b"").unwrap();
+        let (l, at) = beside(&d.join("Band/One_song.mp3"), &d);
+        assert_eq!((l.len(), at, l[at].title.as_str()), (2, 1, "One song"));
+        assert_eq!(beside(&d.join("gone/x.mp3"), &d).0.len(), 1);
+        assert!(!plays(Path::new("a.opus")) && plays(Path::new("a.MP3")));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

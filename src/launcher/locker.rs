@@ -273,6 +273,15 @@ impl Launcher {
         self.lock.off = None;
         self.lock_up();
     }
+    /// Locked by hand with the screen on: it comes down over what is there. It is locked from the start.
+    pub(super) fn lock_softly(&mut self) {
+        let open = !self.lock.on;
+        self.lock_now();
+        if open && self.lock_shows() {
+            self.lock.up.jump(self.h as f32 - 1.0);
+            self.lock.up.go(0.0, 0.0);
+        }
+    }
     /// The screen goes off, or the device sleeps. What was locked already gets no more time by that.
     fn lock_off(&mut self) {
         let open = !self.lock.on || self.lock.leaves;
@@ -908,6 +917,10 @@ impl Launcher {
             Touch::Down => {
                 self.still();
                 self.speed.start(self.clock, x, y);
+                // Still on its way down, and no finger may hold it open.
+                if !self.lock.leaves && self.lock.up.x > 0.0 && self.lock_asks() {
+                    self.lock.up.jump(0.0);
+                }
                 self.lock.from = Some((x, y));
                 self.lock.down_at = self.clock;
                 let press = self.lock.hits.iter().find(|h| h.0.has(x, y)).map(|h| h.1);

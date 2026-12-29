@@ -545,6 +545,9 @@ impl App for Files {
                 } else if e.name.to_lowercase().ends_with(".vcf") {
                     let p = e.path.to_string_lossy().into_owned();
                     cx.out.push(Out::Go("contacts", p));
+                } else if super::music::plays(&e.path) {
+                    let p = e.path.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("music", p));
                 } else {
                     cx.out.push(Out::Open(e.path));
                 }

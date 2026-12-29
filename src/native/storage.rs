@@ -474,6 +474,132 @@ pub fn trash(p: &Path) -> io::Result<()> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+/// One drive, and how much of it is free.
+#[derive(Clone, Debug)]
+pub struct Drive {
+    pub name: String,
+    pub path: PathBuf,
+    pub free: u64,
+    pub all: u64,
+}
+#[derive(Clone, Debug)]
+pub struct Shelf {
+    pub name: &'static str,
+    pub glyph: &'static str,
+    pub path: PathBuf,
+    pub size: u64,
+}
+/// What takes up space, for the settings.
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    pub drives: Vec<Drive>,
+    pub shelves: Vec<Shelf>,
+    pub trash: u64,
+    /// Songs from the web that are kept.
+    pub songs: u64,
+    /// The rest of the home folder.
+    pub rest: u64,
+}
+
+/// What a folder takes up, without those in `but`. It follows no links and stays on its drive.
+fn size(folder: &Path, but: &[PathBuf]) -> u64 {
+    let Ok(on) = device(folder) else {
+        return 0;
+    };
+    // A file with several names counts once.
+    let mut seen = std::collections::HashSet::new();
+    let mut waiting = vec![folder.to_owned()];
+    let mut sum = 0;
+    while let Some(d) = waiting.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.dev() != on || m.nlink() > 1 && !m.is_dir() && !seen.insert(m.ino()) {
+                continue;
+            }
+            // What it takes on the drive, not how long it says it is.
+            sum += m.blocks() * 512;
+            if m.is_dir() && !but.contains(&e.path()) {
+                waiting.push(e.path());
+            }
+        }
+    }
+    sum
+}
+
+fn trash_dir() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share").join("Trash")
+}
+
+/// Counts everything, which takes a while in a full home folder.
+pub fn usage() -> Usage {
+    let home = home();
+    let drive = |name: &str, path: PathBuf| {
+        let (free, all) = space(&path)?;
+        Some(Drive {
+            name: name.into(),
+            path,
+            free,
+            all,
+        })
+    };
+    let mut drives: Vec<Drive> = drive("This device", home.clone()).into_iter().collect();
+    // Where the home folder has a drive of its own, the system's fills up by itself.
+    if device(Path::new("/")).ok() != device(&home).ok() {
+        drives.extend(drive("System", "/".into()));
+    }
+    let user = home.file_name().unwrap_or_default().to_string_lossy();
+    for c in cards(&user) {
+        let name = c.file_name().unwrap_or_default().to_string_lossy();
+        drives.extend(drive(&name, c.clone()));
+    }
+    let songs = crate::services::player::cache();
+    let mut apart = vec![trash_dir(), songs.clone()];
+    let shelves: Vec<Shelf> = shelves(&home)
+        .into_iter()
+        .map(|(name, glyph, path)| Shelf {
+            name,
+            glyph,
+            size: size(&path, &[]),
+            path,
+        })
+        .collect();
+    apart.extend(shelves.iter().map(|s| s.path.clone()));
+    Usage {
+        drives,
+        trash: size(&trash_dir(), &[]),
+        songs: size(&songs, &[]),
+        rest: size(&home, &apart),
+        shelves,
+    }
+}
+
+/// Deletes what is in a folder, but not the folder. Links go, not what they lead to.
+pub fn clear(folder: &Path) {
+    // Never through a link that somebody put in its place.
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let p = e.path();
+        let r = if e.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
+        if let Err(e) = r {
+            eprintln!("{}: {e}", p.display());
+        }
+    }
+}
+
+/// Deletes for good what is in the home folder's trash.
+pub fn empty_trash() {
+    for part in ["files", "info", "expunged"] {
+        clear(&trash_dir().join(part));
+    }
+    let _ = std::fs::remove_file(trash_dir().join("directorysizes"));
+}
+
 /// Every picture in the usual places, newest first.
 pub fn pictures(home: &Path) -> Vec<Entry> {
     let user = home
@@ -630,4 +756,29 @@ mod own_tests {
         assert!(moved || used == shut.join("pshellmaterial")); // root can always
         std::fs::remove_dir_all(d).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn what_takes_up_space() {
+    let d = std::env::temp_dir().join(format!("pshell-usage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("in/deep")).unwrap();
+    std::fs::create_dir_all(d.join("away")).unwrap();
+    std::fs::write(d.join("in/deep/a"), vec![1; 100_000]).unwrap();
+    std::fs::write(d.join("away/b"), vec![1; 300_000]).unwrap();
+    std::fs::hard_link(d.join("in/deep/a"), d.join("in/twice")).unwrap();
+    std::os::unix::fs::symlink(d.join("away"), d.join("in/link")).unwrap();
+    let n = size(&d.join("in"), &[]);
+    assert!((100_000..200_000).contains(&n), "{n}");
+    let n = size(&d, &[d.join("away")]);
+    assert!((100_000..200_000).contains(&n), "{n}");
+    // Emptied, with what the link leads to still there.
+    clear(&d.join("in"));
+    assert_eq!(std::fs::read_dir(d.join("in")).unwrap().count(), 0);
+    assert!(d.join("away/b").exists());
+    std::os::unix::fs::symlink(d.join("away"), d.join("in2")).unwrap();
+    clear(&d.join("in2"));
+    assert!(d.join("away/b").exists());
+    std::fs::remove_dir_all(d).unwrap();
 }

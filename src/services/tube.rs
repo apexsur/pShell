@@ -2,8 +2,12 @@
 //! Videos from YouTube, through an Invidious or Piped server that the person chooses: no account
 //! and no key. `curl` fetches, so the shell needs no web library of its own.
 
-use std::process::{Command, Stdio};
+use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -126,7 +130,7 @@ pub fn search(q: &str) -> Result<Vec<Video>, String> {
 
 pub fn search_at(s: &str, q: &str) -> Result<Vec<Video>, String> {
     if s == DIRECT {
-        let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true)?;
+        let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true, false)?;
         return Ok(direct_list(&value));
     }
     let q = escape(q.trim());
@@ -156,15 +160,20 @@ fn provider_errors(invidious: Result<Value, String>, piped: Result<Value, String
 
 /// Where the sound of a video can be downloaded: AAC in MP4, which the player decodes.
 pub fn audio(id: &str) -> Result<String, String> {
-    details_at(&server()?, id)?
+    // A song of the queue: a search meanwhile doesn't stop the music.
+    details(&server()?, id, true)?
         .audio
         .ok_or_else(|| "This video has no sound that can be played here.".into())
 }
 
 /// A video's page: what it is, and where its picture and sound are.
 pub fn details_at(s: &str, id: &str) -> Result<Details, String> {
+    details(s, id, false)
+}
+fn details(s: &str, id: &str, patient: bool) -> Result<Details, String> {
     if s == DIRECT {
-        let value = yt_dlp(&youtube_url(id).ok_or("Invalid YouTube video ID.")?, false)?;
+        let url = youtube_url(id).ok_or("Invalid YouTube video ID.")?;
+        let value = yt_dlp(&url, false, patient)?;
         return Ok(direct_details(&value));
     }
     let invidious = get(&format!("{s}/api/v1/videos/{}?local=true", escape(id)));
@@ -207,7 +216,69 @@ pub fn youtube_url(id: &str) -> Option<String> {
     .then(|| format!("https://www.youtube.com/watch?v={id}"))
 }
 
-fn yt_dlp(input: &str, search: bool) -> Result<Value, String> {
+/// yt-dlp takes a while to start on a slow phone, but this is too long everywhere.
+const LONGEST: Duration = Duration::from_secs(90);
+
+/// Runs yt-dlp, one at a time: each takes much memory, and several at once can bring a small phone down.
+/// Who asks next ends the one before, whose answer nobody waits for any more. The `patient` wait for their
+/// turn instead, and are left to finish.
+fn alone(mut cmd: Command, patient: bool, longest: Duration) -> Result<Output, String> {
+    static TURN: Mutex<()> = Mutex::new(());
+    static NEWEST: AtomicU64 = AtomicU64::new(0);
+    let mine = (!patient).then(|| NEWEST.fetch_add(1, Ordering::SeqCst) + 1);
+    let old = || mine.is_some_and(|m| m != NEWEST.load(Ordering::SeqCst));
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    if old() {
+        return Err(LATER.into());
+    }
+    let mut c = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // It may start programs too, and they end with it.
+        .process_group(0)
+        .spawn()
+        .map_err(|_| "Install yt-dlp to use Direct YouTube.".to_string())?;
+    fn all(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(f) = from {
+                let _ = f.take(32 << 20).read_to_end(&mut b);
+            }
+            b
+        })
+    }
+    let (out, err) = (all(c.stdout.take()), all(c.stderr.take()));
+    let start = Instant::now();
+    let ended = loop {
+        match c.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) if old() => break Err(LATER.to_string()),
+            Ok(None) if start.elapsed() > longest => {
+                break Err("YouTube took too long to answer.".to_string());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    if ended.is_err() {
+        // SAFETY: the group is its own, and it wasn't waited for yet, so the number is still its.
+        unsafe { libc::kill(-(c.id() as i32), libc::SIGKILL) };
+        let _ = c.wait();
+    }
+    let (stdout, stderr) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
+    Ok(Output {
+        status: ended?,
+        stdout,
+        stderr,
+    })
+}
+const LATER: &str = "Something else was asked for meanwhile.";
+
+fn yt_dlp(input: &str, search: bool, patient: bool) -> Result<Value, String> {
     let mut cmd = Command::new("yt-dlp");
     cmd.args([
         "--ignore-config",
@@ -225,11 +296,8 @@ fn yt_dlp(input: &str, search: bool) -> Result<Value, String> {
     } else {
         "--no-playlist"
     });
-    let result = cmd
-        .args(["--", input])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| "Install yt-dlp to use Direct YouTube.".to_string())?;
+    cmd.args(["--", input]);
+    let result = alone(cmd, patient, LONGEST)?;
     if !result.status.success() {
         let err = String::from_utf8_lossy(&result.stderr);
         if err.contains("Sign in") {
@@ -547,4 +615,32 @@ mod tests {
         set_server("ftp://nope");
         assert!(search("x").is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn one_yt_dlp_at_a_time() {
+    let sh = |t: &str| {
+        let mut c = Command::new("sh");
+        c.args(["-c", t]);
+        c
+    };
+    let long = Duration::from_secs(20);
+    let start = Instant::now();
+    let first = std::thread::spawn(move || alone(sh("sleep 15 & sleep 15"), false, long));
+    std::thread::sleep(Duration::from_millis(400));
+    let o = alone(sh("echo two"), false, long).unwrap();
+    assert_eq!(o.stdout, b"two\n");
+    assert_eq!(first.join().unwrap().unwrap_err(), LATER);
+    // One that waits for its turn is left to finish.
+    let song = std::thread::spawn(move || alone(sh("sleep 1; echo song"), true, long));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(alone(sh("true"), false, long).unwrap().status.success());
+    assert_eq!(song.join().unwrap().unwrap().stdout, b"song\n");
+    let e = alone(sh("sleep 15"), false, Duration::from_millis(100)).unwrap_err();
+    assert!(e.contains("too long"));
+    assert!(
+        start.elapsed() < Duration::from_secs(12),
+        "nothing was waited for"
+    );
 }

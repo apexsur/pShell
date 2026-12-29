@@ -237,6 +237,8 @@ enum Do {
     ToDock(String),
     OutOfDock(String),
     Hide(String),
+    /// The page for this app's icon.
+    ChangeIcon(String),
     Uninstall(String),
 }
 
@@ -390,6 +392,8 @@ pub struct Launcher {
     /// When something moved last, until what that needed was given back.
     still: Option<f64>,
     carried: Option<String>,
+    /// It came out of the dock: from which place, and whether it was put on the home screen only for this.
+    lifted: Option<(usize, bool)>,
     widgets: widgets::Widgets,
     mode: Mode,
     watch: timepiece::Clock,
@@ -622,6 +626,7 @@ impl Launcher {
             clock: 0.0,
             still: Some(0.0),
             carried: None,
+            lifted: None,
             widgets: Default::default(),
             mode: Mode::Home,
             owners: vec![],
@@ -2334,6 +2339,7 @@ impl Launcher {
                 ]));
             }
             // The settings ask, and know what it came with.
+            Do::ChangeIcon(id) => self.show("prefs", &format!("Icon:{id}")),
             Do::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
             Do::AddHome(id) => {
                 self.pin_places();
@@ -2361,12 +2367,34 @@ impl Launcher {
 
     /// The dock changed: lay everything out again, since its icons share the room.
     fn docked(&mut self) {
+        self.redock();
+        self.actions.push(Action::Save(vec!["dock"]));
+    }
+    fn redock(&mut self) {
         self.arrange();
         let dock = self.dock_was();
         self.draw_base();
         self.draw_pages();
         self.dock_change(dock);
-        self.actions.push(Action::Save(vec!["dock"]));
+    }
+    /// Where in the dock's list something dropped here goes, if it is over the dock and fits.
+    fn dock_at(&self, id: &str, x: f32, y: f32) -> Option<usize> {
+        let d = self.d.dock;
+        if id.starts_with("folder-") || !self.dock_room(id) || y < d.y as f32 {
+            return None;
+        }
+        let dock = self.dock();
+        // As wide as they are with one more.
+        let n = (dock.len() + self.more.len() + 1) as i32;
+        let w = (d.w / n).min(self.px(112.0)) as f32;
+        let i = (x - (self.w as f32 - w * n as f32) / 2.0) / w;
+        let next = dock.get(i.max(0.0) as usize);
+        // The list may also hold apps that aren't installed.
+        let all = self.cfg.list("dock");
+        Some(
+            next.and_then(|n| all.iter().position(|a| a == n))
+                .unwrap_or(all.len()),
+        )
     }
 
     /// Whether another app fits in the dock.
@@ -2905,6 +2933,23 @@ impl Launcher {
                     self.sheet.go(0.0, 0.0);
                     id
                 }
+                Hit::Dock(id) => {
+                    let id = id.clone();
+                    let mut dock = self.cfg.list("dock");
+                    let Some(i) = dock.iter().position(|d| *d == id) else {
+                        return Grip::Dead;
+                    };
+                    let new = !self.cfg.list("home").contains(&id);
+                    if new {
+                        self.pin_places();
+                        self.cfg.add_home(&id);
+                    }
+                    dock.remove(i);
+                    self.cfg.all.insert("dock".into(), dock.into());
+                    self.lifted = Some((i, new));
+                    self.redock();
+                    id
+                }
                 _ => return Grip::Dead,
             };
             let f = self.face(&id);
@@ -3048,7 +3093,7 @@ impl Launcher {
                     self.clock - t < 0.4 && (x - x0).hypot(y - y0) < near
                 });
                 if twice {
-                    return self.lock_now();
+                    return self.lock_softly();
                 }
                 self.tap = Some((self.clock, x, y));
             }
@@ -3085,7 +3130,7 @@ impl Launcher {
             (Over::None, Hit::Home(id)) => {
                 let mut m = vec![];
                 if !id.starts_with("folder-") {
-                    m.push(("Change icon", "edit", Do::Settings("Icons")));
+                    m.push(("Change icon", "edit", Do::ChangeIcon(id.clone())));
                 }
                 if !id.starts_with("folder-") && self.dock_room(&id) {
                     m.push(("Add to dock", "add", Do::ToDock(id.clone())));
@@ -3096,7 +3141,7 @@ impl Launcher {
             }
             (Over::None, Hit::Drawer(id)) => {
                 let on_home = self.cfg.list("home").contains(&id);
-                let mut m = vec![("Change icon", "edit", Do::Settings("Icons"))];
+                let mut m = vec![("Change icon", "edit", Do::ChangeIcon(id.clone()))];
                 if self.dock_room(&id) {
                     m.push(("Add to dock", "add", Do::ToDock(id.clone())));
                 }
@@ -3119,12 +3164,12 @@ impl Launcher {
             (Over::None, Hit::Dock(id)) => {
                 self.menu(
                     vec![
-                        ("Change icon", "edit", Do::Settings("Icons")),
+                        ("Change icon", "edit", Do::ChangeIcon(id.clone())),
                         ("Remove from dock", "close", Do::OutOfDock(id)),
                     ],
                     r,
                 );
-                self.grip = Grip::Dead;
+                self.grip = Grip::Held;
             }
             (Over::None, Hit::Nothing) if !self.opened() => {
                 let at = Rect::new(self.down.0 as i32, self.down.1 as i32, 1, 1);
@@ -3155,6 +3200,23 @@ impl Launcher {
         };
         self.over = Over::None;
         self.zoom.jump(1.0);
+        let lifted = self.lifted.take();
+        let into = (self.dock_at(&id, x, y).filter(|_| !cancel))
+            // Nowhere to put it: back to where it was.
+            .or(lifted.filter(|_| at.is_none()).map(|l| l.0));
+        if lifted.is_some() || into.is_some() {
+            self.actions.push(Action::Save(vec!["dock"]));
+        }
+        if let Some(i) = into {
+            let mut dock = self.cfg.list("dock");
+            dock.insert(i.min(dock.len()), id.clone());
+            self.cfg.all.insert("dock".into(), dock.into());
+            if lifted.is_none_or(|l| l.1) {
+                self.cfg.remove_home(&id);
+            }
+            self.redock();
+            return self.rearranged();
+        }
         if let Some(to) = at {
             let mut places = self.placed.clone();
             let old = places.iter().find(|p| p.0 == id).map(|p| p.1);

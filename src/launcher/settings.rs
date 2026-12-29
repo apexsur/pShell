@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const PANEL: &str = "@settings";
 /// Each page: its name in prefs, symbol, title and what it holds.
-pub const PAGES: [(&str, &str, &str, &str); 19] = [
+pub const PAGES: [(&str, &str, &str, &str); 20] = [
     (
         "Network",
         "wifi",
@@ -79,6 +79,12 @@ pub const PAGES: [(&str, &str, &str, &str); 19] = [
     ),
     ("Android", "android", "Android apps", "Waydroid"),
     (
+        "Storage",
+        "storage",
+        "Storage",
+        "What takes up space, and the trash",
+    ),
+    (
         "About",
         "info",
         "About this device",
@@ -86,7 +92,7 @@ pub const PAGES: [(&str, &str, &str, &str); 19] = [
     ),
 ];
 /// Where a new card starts.
-pub const GROUPS: [&str; 6] = ["Display", "Home", "Security", "Keys", "Terminal", "About"];
+pub const GROUPS: [&str; 6] = ["Display", "Home", "Security", "Keys", "Terminal", "Storage"];
 
 /// Whether a search, in lower case, finds a page: by its name, what it holds, or words for what is on it.
 pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
@@ -107,6 +113,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Keys" => "height borders typing show hide off never physical",
         "Gestures" => "swipe pill edges navigation three buttons home button back",
         "Security" => "security unlock fingerprint password pin",
+        "Storage" => "disk space free full memory card sd usb trash delete clean cache",
         "About" => "reset serial kernel version storage memory",
         _ => "",
     };
@@ -136,6 +143,7 @@ pub fn page_colour(page: &str, dark: bool) -> u32 {
         "Language" => 0x2f8fb5,
         "Terminal" => 0x4a4f5a,
         "Android" => 0x3ddc84,
+        "Storage" => 0x5f8f9e,
         _ => 0x7a7f88,
     };
     if dark { mix(c, 0x000000, 0.12) } else { c }

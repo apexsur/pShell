@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The pages of Settings. Most of them are only a table: see [`page`].
 
-use super::storage::bytes;
+use super::storage::{self as disk, bytes};
 use super::*;
 use crate::apps::App as Program;
 use crate::apps::remove::{self, Source};
@@ -605,6 +605,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             ],
         ),
         "Android" => ("Android apps", &[]),
+        "Storage" => ("Storage", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -677,6 +678,9 @@ const SIZE: u16 = 34;
 const MODE: u16 = 35; // -1 is the display's own
 const KEEP: u16 = 36; // whether the new mode stays
 /// The search field above that list.
+const SHELF: u16 = 37; // a folder, to look into
+const EMPTY: u16 = 38; // the trash
+const CACHED: u16 = 39; // songs from the web
 const FIND: u16 = 9;
 const SETUP: u16 = 60;
 
@@ -707,6 +711,7 @@ struct Langs(Vec<(String, String)>);
 struct Droid(&'static str, String);
 struct Facts(Vec<Group>, about::Overview);
 struct Papers(Vec<PathBuf>);
+struct Room(disk::Usage);
 struct Term(crate::apps::terminal::State);
 
 #[derive(Default)]
@@ -730,6 +735,8 @@ pub struct Prefs {
     droid: (&'static str, String),
     facts: Vec<Group>,
     overview: about::Overview,
+    /// What takes up space, once that was counted.
+    room: Option<disk::Usage>,
     open: HashSet<&'static str>,
     papers: Vec<PathBuf>,
     small: pictures::Small,
@@ -752,7 +759,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 21] = [
+pub const PAGES: [&str; 22] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -771,6 +778,7 @@ pub const PAGES: [&str; 21] = [
     "Language",
     "Terminal",
     "Android",
+    "Storage",
     "About",
     "IconPicker",
     "Icon",
@@ -842,6 +850,7 @@ impl Prefs {
             "Language" => cx.work(|| Langs(languages(&about::run(&["locale", "-a"])))),
             "Android" => self.droid_look(cx),
             "About" => cx.work(|| Facts(about::all(), about::overview())),
+            "Storage" => cx.work(|| Room(disk::usage())),
             "Colour" => cx.work(|| Papers(crate::launcher::wallpapers())),
             "Terminal" => cx.work(|| Term(crate::apps::terminal::state())),
             "Security" => {
@@ -1621,6 +1630,62 @@ impl Prefs {
         ));
     }
 
+    fn storage(&self, body: &mut Vec<Item>) {
+        let Some(u) = &self.room else {
+            body.push(Item::text("Counting…"));
+            return;
+        };
+        for (i, d) in u.drives.iter().enumerate() {
+            let used = d.all.saturating_sub(d.free);
+            if i > 0 {
+                body.push(Item::Head(d.name.clone()));
+            }
+            body.push(Item::Hero {
+                top: format!("{} of {} used", bytes(used), bytes(d.all)),
+                name: format!("{} free", bytes(d.free)),
+                sub: d.path.to_string_lossy().into_owned(),
+            });
+            body.push(Item::Meter(used as f32 / d.all.max(1) as f32));
+        }
+        body.push(Item::Head("In your files".into()));
+        let row = |glyph, title: &str, size: u64, msg| {
+            Item::Row(Row {
+                glyph,
+                title: title.into(),
+                end: End::Text(bytes(size)),
+                msg,
+                ..Default::default()
+            })
+        };
+        for (i, s) in u.shelves.iter().enumerate() {
+            body.push(row(s.glyph, s.name, s.size, Some((SHELF, i as i64))));
+        }
+        body.push(row("folder", "Everything else", u.rest, None));
+        body.push(Item::Head("Free up space".into()));
+        body.push(row("delete", "Trash", u.trash, None));
+        body.push(row("music_note", "Songs from the web", u.songs, None));
+        let mut buttons = vec![];
+        if u.trash > 0 {
+            let (name, look) = if self.sure {
+                ("Delete for good", Look::Danger)
+            } else {
+                ("Empty the trash", Look::Tonal)
+            };
+            buttons.push(press(name, look, (EMPTY, 0)));
+        }
+        if u.songs > 0 {
+            buttons.push(press("Remove songs", Look::Tonal, (CACHED, 0)));
+        }
+        if self.busy {
+            body.push(Item::text("One moment…"));
+        } else if !buttons.is_empty() {
+            body.push(Item::Buttons(buttons));
+        }
+        body.push(Item::text(
+            "Songs from the web are downloaded again when they are played. Programs and the system take the rest.",
+        ));
+    }
+
     fn about(&self, body: &mut Vec<Item>, cx: &Cx) {
         if self.facts.is_empty() {
             body.push(Item::text("Looking…"));
@@ -1915,6 +1980,13 @@ impl App for Prefs {
             .filter(|n| !n.is_empty())
             .or_else(|| std::env::var("USER").ok())
             .unwrap_or_else(|| "You".into());
+        if name == "Icon" {
+            // Straight from the app's menu: going back leads to all icons, not to the list of apps.
+            self.app = about.into();
+            self.go(name, cx);
+            self.from = "Icons";
+            return;
+        }
         self.go(name, cx);
         if name == "Apps"
             && let Some(a) = cx.apps.iter().find(|a| a.id == about).cloned()
@@ -1946,6 +2018,7 @@ impl App for Prefs {
             }
             "Android" => self.android(&mut body),
             "About" => self.about(&mut body, cx),
+            "Storage" => self.storage(&mut body),
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
@@ -2329,6 +2402,28 @@ impl App for Prefs {
                 self.note = "Settings are as they were at first".into();
             }
             RESET => self.sure = true,
+            SHELF => {
+                if let Some(s) = self.room.as_ref().and_then(|u| u.shelves.get(at)) {
+                    let p = s.path.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("files", p));
+                }
+            }
+            EMPTY | CACHED if self.busy => {}
+            EMPTY if !self.sure => self.sure = true,
+            EMPTY => {
+                (self.sure, self.busy) = (false, true);
+                cx.work(|| {
+                    disk::empty_trash();
+                    Room(disk::usage())
+                });
+            }
+            CACHED => {
+                (self.sure, self.busy) = (false, true);
+                cx.work(|| {
+                    disk::clear(&crate::services::player::cache());
+                    Room(disk::usage())
+                });
+            }
             HIDE => {
                 if let Some(id) = cx.apps.get(at).map(|a| a.id.clone()) {
                     let on = !cx.cfg.list("hidden").contains(&id);
@@ -2583,6 +2678,10 @@ impl App for Prefs {
             .or_else(|r| {
                 r.downcast::<Facts>()
                     .map(|f| (self.facts, self.overview) = (f.0, f.1))
+            })
+            .or_else(|r| {
+                r.downcast::<Room>()
+                    .map(|u| (self.busy, self.room) = (false, Some(u.0)))
             })
             .or_else(|r| {
                 r.downcast::<Droid>().map(|d| {
