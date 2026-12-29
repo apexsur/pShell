@@ -140,4 +140,6 @@ def notes(commits):
 		name = {"feat": "New", "fix": "Fixed", "perf": "Faster"}.get(c.type)
 		if name:
 			groups[name].append(f"- {where}{c.text}")
-	return "\n".join(f"## {name}\n\n" + "\n".join(lines) + "\n" for name, lines in groups.items() if lines)
+	return "\n".join(
+		f"## {name}\n\n" + "\n".join(dict.fromkeys(lines)) + "\n" for name, lines in groups.items() if lines
+	)

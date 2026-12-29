@@ -68,6 +68,7 @@ class Notes(unittest.TestCase):
 				("bbb", "ci: faster"),
 				("ccc", "fix(wayland)!: no more v2 (#6)\n\nWhy.\n\nBREAKING CHANGE: old Qt apps lose the keyboard"),
 				("ddd", "An old title"),
+				("eee", "An old title"),
 			]
 		)
 		self.assertEqual(

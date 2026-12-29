@@ -26,6 +26,7 @@ SETTINGS = {
 	"home": ["calculator", "calendar", "clock", "files", "gallery", "music", "notes", "settings"],
 	"dock": ["phone", "messages"],
 }
+# Without the Monitor, which shows what the computer is doing right now.
 APPS = [
 	"settings",
 	"setup",
@@ -41,7 +42,6 @@ APPS = [
 	"flick",
 	"camera",
 	"recorder",
-	"monitor",
 	"weather",
 	"contacts",
 	"tasks",
@@ -83,7 +83,9 @@ def screens():
 
 
 def draw(shell, out, only):
-	"""Draws the screens with this program. Returns what each picture is, or why there is none."""
+	"""Draws the screens with this program. Returns what each picture is, or why there is none.
+
+	Some screens show where the home folder is, so call it with the same folder for both programs."""
 	shutil.rmtree(out, ignore_errors=True)
 	home = out / "home"
 	for d in ("Documents", "Downloads", "Music", "Pictures"):
@@ -112,9 +114,9 @@ def draw(shell, out, only):
 def work(shell, out):
 	"""How many instructions a few screens take. Unlike seconds, that is nearly the same on every machine."""
 	need("valgrind")
-	found = {}
 	env = os.environ | {"PSHELL_STILL": "1", "PSHELL_WALLPAPERS": str(Path("data/wallpapers").absolute())}
-	for name in ("home", "app-list", "app-settings"):
+
+	def one(name):
 		_, options, more = screens()[name]
 		state = out / "work" / name
 		state.mkdir(parents=True, exist_ok=True)
@@ -123,8 +125,11 @@ def work(shell, out):
 		command += [shell, "--state", state, "--size", SMALL, *options, state / "picture.png"]
 		done = subprocess.run(command, check=False, env=env, capture_output=True, text=True)
 		if m := re.search(r"I\s+refs:\s+([\d,]+)", done.stderr):
-			found[name] = int(m[1].replace(",", ""))
-	return found
+			return name, int(m[1].replace(",", ""))
+		return name, 0
+
+	with ThreadPoolExecutor(3) as pool:
+		return {name: n for name, n in pool.map(one, ("home", "app-list", "app-settings")) if n}
 
 
 def page(changed, before, after):
@@ -177,9 +182,13 @@ def main(root, args):
 	finally:
 		run("git", "worktree", "remove", "--force", str(tree))
 
-	# Both from the same folder name, so that no path differs.
-	before = draw(before_shell, out / "before" / "pictures", args.only)
-	after = draw(after_shell, out / "after" / "pictures", args.only)
+	before = draw(before_shell, out / "drawing", args.only)
+	after = draw(after_shell, out / "drawing", args.only)
+	for when, pictures in (("before", before), ("after", after)):
+		for name, picture in pictures.items():
+			if isinstance(picture, bytes):
+				(out / when / f"{name}.png").write_bytes(picture)
+	shutil.rmtree(out / "drawing")
 	broken = [n for n, p in after.items() if not isinstance(p, bytes)]
 	changed = [n for n in after if after[n] != before.get(n)]
 	(out / "look.html").write_text(page(changed, before, after))
@@ -189,7 +198,8 @@ def main(root, args):
 	costs = [("size of the quick build", *sizes, 0.02)]
 	if not args.no_cost:
 		try:
-			w0, w1 = work(before_shell, out / "before"), work(after_shell, out / "after")
+			with ThreadPoolExecutor(2) as pool:
+				w0, w1 = pool.map(work, (before_shell, after_shell), (out / "before", out / "after"))
 			costs += [(f"instructions for {n}", w0[n], w1[n], 0.05) for n in w1 if n in w0]
 		except Skipped as why:
 			lines.append(f"Instructions weren't counted: {why}")
