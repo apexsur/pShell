@@ -462,7 +462,8 @@ mod tests {
 		let pair = || UnixStream::pair().unwrap();
 		let ((helper, line), (from, i), (to, o), (news, e)) = (pair(), pair(), pair(), pair());
 		for s in [&from, &news, &helper] {
-			s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+			// Only so that a mistake doesn't hang forever. Long, because sanitizers and busy computers are slow.
+			s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
 		}
 		let (u, d) = (usb.clone(), dir.clone());
 		let run = std::thread::spawn(move || {

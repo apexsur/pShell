@@ -187,10 +187,21 @@ mod tests {
 			.unwrap();
 		let mut c = Counter::default();
 		c.look();
-		std::thread::sleep(std::time::Duration::from_millis(60));
-		let u = c.look();
+		// On a busy computer, a program that has just started may not have any memory yet.
+		let listed = |u: &Usage, id: u32| u.all.iter().find(|p| p.id == id as i32).cloned();
+		let since = std::time::Instant::now();
+		let u = loop {
+			std::thread::sleep(std::time::Duration::from_millis(60));
+			let u = c.look();
+			if listed(&u, child.id()).is_some() || since.elapsed().as_secs() > 10 {
+				break u;
+			}
+		};
 		assert!(u.memory.1 > 0 && u.cores > 0 && (0.0..=1.0).contains(&u.busy));
-		let find = |id: u32| u.all.iter().find(|p| p.id == id as i32).unwrap().clone();
+		let find = |id: u32| {
+			let now = || std::fs::read_to_string(format!("/proc/{id}/stat"));
+			listed(&u, id).unwrap_or_else(|| panic!("{id} isn't listed: {:?}", now()))
+		};
 		assert!(!end(&find(std::process::id()), false), "not itself");
 		let p = find(child.id());
 		assert!(p.mine);
