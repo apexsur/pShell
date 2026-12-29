@@ -13,4 +13,4 @@ edit "s/^version = .*/version = \"$1\"/" Cargo.toml
 edit "/^name = \"pshell\"/{n;s/.*/version = \"$1\"/;}" Cargo.lock
 edit "s/^pkgver=.*/pkgver=$1/" packaging/arch/PKGBUILD
 edit "s/^pkgver=.*/pkgver=$1/" packaging/alpine/APKBUILD
-edit "s/^  version = .*/  version = \"$1\";/" packaging/nix/package.nix
+edit "s/^\([[:space:]]*\)version = .*/\1version = \"$1\";/" packaging/nix/package.nix
