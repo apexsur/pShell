@@ -1,4 +1,4 @@
-{ lib, rustPlatform, dbus, inter, libgbm, libglvnd, noto-fonts-color-emoji, makeWrapper }:
+{ lib, rustPlatform, dbus, inter, libgbm, libglvnd, noto-fonts-color-emoji, makeWrapper, quick ? false }:
 rustPlatform.buildRustPackage {
 	pname = "pshell";
 	version = "26.12.9";
@@ -9,7 +9,13 @@ rustPlatform.buildRustPackage {
 		allowBuiltinFetchGit = true;
 	};
 	nativeBuildInputs = [ makeWrapper ];
-	doCheck = false; # run by the tests job
+	doCheck = false; # tools/dev test runs them
+	# Hardly optimised, to find out whether it builds: nix flake check
+	env = lib.optionalAttrs quick {
+		CARGO_PROFILE_RELEASE_LTO = "false";
+		CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
+		CARGO_PROFILE_RELEASE_OPT_LEVEL = "1";
+	};
 	installPhase = ''
 		runHook preInstall
 		patchShebangs packaging
