@@ -1,0 +1,100 @@
+# Testing
+
+    tools/dev test                    # all of them, in about a minute once it is built
+    tools/dev test lock pin           # those with "lock" or "pin" in their names
+    tools/dev look                    # the main screens, before and after your change
+    tools/dev miri words              # undefined behaviour, in tests with these words in their names
+    tools/dev sanitize address words  # memory errors; also leak, memory, thread
+
+## Test first
+
+A change in behaviour starts with a test that fails, so that the test is known to notice when it breaks again. Say a
+long press on the clock should open the alarms.
+
+**Red.** Write the test, and just enough for it to compile. It has to fail because of what it asks for, not because of
+a crash:
+
+```rust
+#[test]
+fn holding_the_clock_opens_the_alarms() {
+	let mut a = launcher(412, 869, 0, &[]);
+	a.hold(206, 90);
+	a.wait(0.5);
+	assert_eq!(a.l.front().map(|f| &f[1..]), Some("alarms"));
+}
+```
+
+Run it, read why it fails, and commit it. The footer names it, with its module:
+
+```
+test(launcher): holding the clock opens the alarms
+
+Failing-test: launcher::tests::holding_the_clock_opens_the_alarms
+```
+
+**Green.** Write the least that makes it pass, and commit that as `feat(launcher): ...` with the reason. Don't touch the
+test any more. If it turns out to be wrong, say so in a commit of its own.
+
+`tools/dev tdd` goes back to the red commit, in a folder of its own, and runs the tests it names. Each one has to
+compile, to be there and to fail, and at the end of the branch each one has to pass. CI does the same. It can't judge
+whether a test is worth anything: ask yourself which mistake would make it fail.
+
+| It says | Do |
+| --- | --- |
+| `already passes there` | The test can't tell the old behaviour from the new one. Ask for something the old one gets wrong |
+| `doesn't compile` | Add what the test calls, empty, to the red commit |
+| `there is no test of that name` | Give the whole name, as `tools/dev test words` prints it when it fails |
+
+Some things no test can show. Then a commit says why: `No-test: needs a real modem`. Moving code, documents and
+packaging need neither.
+
+## Where a test goes
+
+| What it is about | Where | With |
+| --- | --- | --- |
+| One function | `mod tests` at the end of its file | |
+| Home, lock screen, keyboard, apps | `src/tests/launcher.rs` | `launcher(width, height, extra apps, settings)` gives a `Hand` that touches, types and waits |
+| Desktop mode | `src/tests/desktop.rs` | the same, with a mouse |
+| How things move | `src/tests/moving.rs` | draws frame after frame |
+| A system service: modem, fingerprint reader, player | beside the service, its name beginning with `with_`, and `#[ignore]` | a pretend service from `tests/fakes.py`. `tools/dev test` starts it on a bus of its own |
+| Real hardware | beside the code, its name beginning with `on_a_`, and `#[ignore = "needs a camera"]` | run by hand: `cargo test on_a_camera -- --ignored` |
+| `tools/` | `tools/tests/` | Python's `unittest` |
+
+A `Hand` checks every frame it draws: at most three layers, and nothing outside the screen. Time only passes when a test
+says so, so tests are fast and never depend on how busy the computer is.
+
+The Wayland server has no such helper yet. What needs a real app is tried by hand for now:
+
+    cargo run -- --desktop --size 1440x900 --hand "run gtk4-widget-factory; wait 3; list" --picture window.png
+
+[TODO.md](../TODO.md) has a test client as the first step of the work on protocols.
+
+## Pictures
+
+`tools/dev look` draws 38 screens with the program before and after your change, and writes `target/look/look.html`, which
+shows those that differ side by side. If that was meant, a commit says so: `New-look: the dock is taller, so that thumbs
+reach it`. It also counts the instructions that a few screens take, and the size of the program. Growth is a warning.
+
+`PSHELL_STILL=1` keeps the clock, the weather and the free space the same in every picture. If you draw something new that
+changes by itself, hold it still there too.
+
+## Miri and the sanitizers
+
+A test can pass although the code did something forbidden. Miri and the sanitizers run the same tests and notice.
+[docs/ci.md](ci.md#sanitizers) says which finds what. They need another Rust once:
+`(cd tools/nightly && rustup toolchain install)`.
+
+Miri is an interpreter: a hundred times slower, and it knows only part of what the kernel can do. A test that it can't
+run says why, and still runs everywhere else:
+
+```rust
+#[test]
+#[cfg_attr(miri, ignore = "Miri can't start programs")]
+```
+
+Never mark one because Miri found something in it. If the mistake is in a dependency, tell the user.
+
+## What nothing tests
+
+No test sees a real display, a graphics chip, a phone call or a finger. Say in the pull request what you tried on a
+device, and which one. `vm/start` runs an Arch Linux ARM test machine on a Mac, and `vm/sync` puts your build into it.
