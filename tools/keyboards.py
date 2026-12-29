@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Writes data/keyboards.txt from the layouts of xkeyboard-config:
 
-    tools/keyboards.py /usr/share/X11/xkb/symbols /usr/include/X11/keysymdef.h
+	tools/keyboards.py /usr/share/X11/xkb/symbols /usr/include/X11/keysymdef.h
 
 For each layout a line with its id and name, then four lines: what each key writes alone, with Shift, with AltGr and
 with both. The keys are in the order of KEYS, and a space is nothing. A dead key is the combining character. At the end,
 what each of those makes of a letter: the mark, then pairs."""
 
-import re, sys, unicodedata
+import re
+import sys
+import unicodedata
 from pathlib import Path
 
 LAYOUTS = [
@@ -138,12 +140,11 @@ def sections(name):
 
 def keys(what, into):
 	m = re.fullmatch(r"([\w/]+)(?:\(([^)]+)\))?(?::\d)?", what)
-	if m[1] in ("level3", "level5", "kpdl", "keypad", "eurosign", "nbsp", "compose", "capslock", "shift"):
-		if m[1] != "eurosign":
-			return into
+	if m[1] in ("level3", "level5", "kpdl", "keypad", "nbsp", "compose", "capslock", "shift"):
+		return into
 	all, usual = sections(m[1])
 	body = all[m[2] or usual]
-	for m in re.finditer(r"include\s+\"([^\"]+)\"|key\s*<(\w+)>\s*\{(.*?)\}\s*;", body, re.S):
+	for m in re.finditer(r"include\s+\"([^\"]+)\"|key\s*<(\w+)>\s*\{(.*?)\}\s*;", body, re.DOTALL):
 		if m[1]:
 			for part in re.split(r"[+|]", m[1]):
 				keys(part, into)

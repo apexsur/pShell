@@ -1,0 +1,65 @@
+name: Nightly
+
+# What takes too long for every change, and what can break without one: new versions of the systems, new holes in the
+# dependencies. If something fails, there is an issue about it in the morning.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  # As in a release.
+  packages:
+    uses: ./.github/workflows/packages.yml
+
+  newest:
+    uses: ./.github/workflows/packages.yml
+    with: { quick: true, newest: true }
+
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: memory, packages: fonts-inter }
+      - run: tools/dev memory --part "$PART/4"
+        env:
+          PART: ${{ matrix.part }}
+
+  report:
+    needs: [check, packages, newest, memory]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          title='The nightly checks fail'
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | "- " + .key' <<<"$RESULTS")
+          issue=$(gh issue list --search "in:title \"$title\" author:app/github-actions" --json number -q '.[0].number // empty')
+          body=$(printf 'Last night these failed:\n\n%s\n\n%s\n\nThis closes itself after a night without failures.' "$bad" "$RUN")
+          if [ "$bad" ] && [ "$issue" ]; then
+            gh issue edit "$issue" --body "$body"
+          elif [ "$bad" ]; then
+            gh issue create --title "$title" --body "$body"
+          elif [ "$issue" ]; then
+            gh issue close "$issue" --comment "Everything passed: $RUN"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

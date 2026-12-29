@@ -1,8 +1,12 @@
 /target/
 /dist/
-/.claude/
+# Shared are only the settings and skills that belong to the project.
+/.claude/*
+!/.claude/settings.json
+!/.claude/skills/
 result
 __pycache__/
+node_modules/
 .DS_Store
 vm/arch.qcow2
 vm/id_ed25519*

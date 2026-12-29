@@ -284,7 +284,7 @@ impl Launcher {
 		}
 		let emoji = !digits && self.keys.page == 3;
 		let kind = self.keys.kind.min(EMOJI.len() - 1);
-		let abc = letters(&self.cfg.str("kbdLayout"));
+		let abc = letters(self.cfg.str("kbdLayout"));
 		if emoji {
 			for (i, l) in EMOJI[kind].iter().enumerate() {
 				let mut at = 0.0;
@@ -614,7 +614,7 @@ impl Launcher {
 	fn keys_wanted(&self) -> bool {
 		self.keys.to == Typing::Lock
 			|| self.keys.by_hand
-			|| match &*self.cfg.str("kbdShow") {
+			|| match self.cfg.str("kbdShow") {
 				"never" => false,
 				"auto" => self.desk.touch,
 				"touch" => self.keys.to != Typing::App || self.keys.more.by_finger,
@@ -1082,7 +1082,7 @@ impl Launcher {
 	/// The letters behind a held one, in a strip over the row next to it.
 	/// The number a letter of the top row has behind it, in the layout chosen.
 	fn number(&self, c: char) -> Option<char> {
-		let at = letters(&self.cfg.str("kbdLayout"))[0].find(c)?;
+		let at = letters(self.cfg.str("kbdLayout"))[0].find(c)?;
 		"1234567890".chars().nth(at)
 	}
 

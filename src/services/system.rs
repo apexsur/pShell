@@ -746,5 +746,6 @@ mod tests {
 			.unwrap();
 		assert!(out.any(|l| l.contains("power-plug")), "feedback");
 		fakes.kill().unwrap();
+		fakes.wait().unwrap();
 	}
 }

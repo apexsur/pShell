@@ -8,6 +8,9 @@
 			packages = each (system: {
 				default = nixpkgs.legacyPackages.${system}.callPackage ./packaging/nix/package.nix { };
 			});
+			checks = each (system: {
+				default = self.packages.${system}.default.override { quick = true; };
+			});
 			nixosModules.default = { pkgs, ... }: {
 				services.displayManager.sessionPackages = [ self.packages.${pkgs.system}.default ];
 				environment.systemPackages = [ self.packages.${pkgs.system}.default ];

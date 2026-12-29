@@ -175,7 +175,7 @@ fn a_finger_does_not_wait_for_the_card() {
 }
 
 fn card_at_once(still: &(&str, serde_json::Value)) {
-	let mut a = shade_open(412, 892, &[still.clone()]);
+	let mut a = shade_open(412, 892, std::slice::from_ref(still));
 	hold(&mut a, shade::Item::Wifi);
 	assert!(a.l.shade.slip.is_none());
 	a.l.radio_news(nets(5));
@@ -277,7 +277,7 @@ fn tiles_do_not_wait() {
 }
 
 fn tiles_at_once(still: &(&str, serde_json::Value)) {
-	let mut a = shade_open(412, 892, &[still.clone()]);
+	let mut a = shade_open(412, 892, std::slice::from_ref(still));
 	let (x, y) = in_shade(&a, shade::Item::Airplane).unwrap();
 	a.tap(x, y);
 	assert!(a.l.shade.give.is_empty() && a.l.system.airplane == Some(true));
@@ -465,7 +465,7 @@ fn the_app_list_closes_its_gap() {
 }
 
 fn icons_at_once(still: &(&str, serde_json::Value)) {
-	let mut a = launcher(412, 892, 30, &[still.clone()]);
+	let mut a = launcher(412, 892, 30, std::slice::from_ref(still));
 	a.wait(0.5);
 	let (x, y) = a.icon("clock");
 	a.down(x, y);
@@ -616,7 +616,7 @@ fn notifications_do_not_wait() {
 }
 
 fn notes_at_once(still: &(&str, serde_json::Value)) {
-	let mut a = shade_open(412, 892, &[still.clone()]);
+	let mut a = shade_open(412, 892, std::slice::from_ref(still));
 	for i in 1..4 {
 		a.l.note(note(i));
 		assert!(!slips(&a));
@@ -636,7 +636,8 @@ fn our_own_windows_move_too() {
 	let mut a = launcher(1280, 800, 0, &[]);
 	a.l.set_desktop(true);
 	a.wait(1.0);
-	let steps: [(&str, fn(&mut Launcher, u32)); 7] = [
+	type Step = (&'static str, fn(&mut Launcher, u32));
+	let steps: [Step; 7] = [
 		("open", |l, _| l.show("calculator", "")),
 		("max", Launcher::desk_max),
 		("back", Launcher::desk_max),
@@ -663,7 +664,7 @@ fn our_own_windows_move_too() {
 }
 
 fn windows_at_once(still: &(&str, serde_json::Value)) {
-	let mut a = launcher(1280, 800, 0, &[still.clone()]);
+	let mut a = launcher(1280, 800, 0, std::slice::from_ref(still));
 	a.l.set_desktop(true);
 	a.wait(0.1);
 	a.l.show("calculator", "");

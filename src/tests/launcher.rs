@@ -1019,20 +1019,32 @@ fn expressive_battery_states() {
 
 /// Nothing may be drawn where the camera is: not on the home screen, not above an app, not in the panel.
 #[test]
-fn every_notch_stays_clear() {
-	let sizes = [
-		(1440, 3040, 4.0),
-		(1170, 2532, 3.0),
-		(1080, 2400, 3.0),
-		(1080, 2280, 3.0),
-		(720, 1600, 2.0),
-		(1280, 800, 1.0),
-	];
-	let all: Vec<_> = sizes
-		.iter()
-		.flat_map(|s| (1..cutout::PHONES.len()).map(move |i| (*s, i)))
-		.collect();
-	let bad: Vec<String> = at_once(&all, |&(size, i)| notch_stays_clear(size, i))
+fn every_notch_stays_clear_at_1440() {
+	notches_stay_clear((1440, 3040, 4.0));
+}
+#[test]
+fn every_notch_stays_clear_at_1170() {
+	notches_stay_clear((1170, 2532, 3.0));
+}
+#[test]
+fn every_notch_stays_clear_at_1080() {
+	notches_stay_clear((1080, 2400, 3.0));
+}
+#[test]
+fn every_notch_stays_clear_at_1080_and_less_high() {
+	notches_stay_clear((1080, 2280, 3.0));
+}
+#[test]
+fn every_notch_stays_clear_at_720() {
+	notches_stay_clear((720, 1600, 2.0));
+}
+#[test]
+fn every_notch_stays_clear_on_a_tablet() {
+	notches_stay_clear((1280, 800, 1.0));
+}
+fn notches_stay_clear(size: (i32, i32, f32)) {
+	let all: Vec<_> = (1..cutout::PHONES.len()).collect();
+	let bad: Vec<String> = at_once(&all, |&i| notch_stays_clear(size, i))
 		.into_iter()
 		.flatten()
 		.collect();
@@ -1371,45 +1383,55 @@ fn the_power_button() {
 
 /// Opens every page of Settings at several sizes and taps about everywhere.
 #[test]
-fn every_settings_page() {
-	at_once(&[(412, 869), (1280, 800), (800, 360)], |&(w, h)| {
-		let d = std::env::temp_dir().join(format!("pshell-pages{w}-{}", std::process::id()));
+fn every_settings_page_on_a_phone() {
+	settings_pages(412, 869);
+}
+#[test]
+fn every_settings_page_on_a_phone_held_sideways() {
+	settings_pages(800, 360);
+}
+#[test]
+fn every_settings_page_on_a_tablet() {
+	settings_pages(1280, 800);
+}
+/// Random fingers on each page.
+fn settings_pages(w: i32, h: i32) {
+	at_once(&crate::native::PREFS, |page| {
+		let d = std::env::temp_dir().join(format!("pshell-{page}{w}-{}", std::process::id()));
 		std::fs::create_dir_all(&d).unwrap();
-		for page in crate::native::PREFS {
-			let mut l = Launcher::new(
-				w,
-				h,
-				1.0,
-				Config::load(&d.join("settings.json")),
-				crate::apps::all(false),
-			)
-			.unwrap();
-			l.set_system(System {
-				wifi: Some(true),
-				bluetooth: Some(false),
-				airplane: Some(false),
-				volume: Some(0.5),
-				brightness: Some(0.5),
-				can_sleep: true,
-				..Default::default()
-			});
-			let mut a = Hand { l, t: 1.0 };
-			a.l.show("prefs", page);
-			a.wait(1.0);
-			assert_eq!(a.l.front(), Some("@prefs"));
-			let mut n = 7u32;
-			for _ in 0..60 {
-				n = n.wrapping_mul(1103515245).wrapping_add(12345);
-				let (x, y) = ((n >> 8) as i32 % w, 80 + (n >> 4) as i32 % (h - 130));
-				if n >> 20 & 7 == 0 {
-					a.pull((x as f32, y as f32), (x as f32, (y - 150).max(60) as f32))
-				} else {
-					a.press(x as f32, y as f32)
-				}
-				a.wait(0.05);
-				a.l.scene();
-				a.l.actions();
+		let mut l = Launcher::new(
+			w,
+			h,
+			1.0,
+			Config::load(&d.join("settings.json")),
+			crate::apps::all(false),
+		)
+		.unwrap();
+		l.set_system(System {
+			wifi: Some(true),
+			bluetooth: Some(false),
+			airplane: Some(false),
+			volume: Some(0.5),
+			brightness: Some(0.5),
+			can_sleep: true,
+			..Default::default()
+		});
+		let mut a = Hand { l, t: 1.0 };
+		a.l.show("prefs", page);
+		a.wait(1.0);
+		assert_eq!(a.l.front(), Some("@prefs"));
+		let mut n = 7u32;
+		for _ in 0..60 {
+			n = n.wrapping_mul(1103515245).wrapping_add(12345);
+			let (x, y) = ((n >> 8) as i32 % w, 80 + (n >> 4) as i32 % (h - 130));
+			if n >> 20 & 7 == 0 {
+				a.pull((x as f32, y as f32), (x as f32, (y - 150).max(60) as f32))
+			} else {
+				a.press(x as f32, y as f32)
 			}
+			a.wait(0.05);
+			a.l.scene();
+			a.l.actions();
 		}
 		std::fs::remove_dir_all(d).unwrap();
 	});
@@ -1586,10 +1608,22 @@ impl Hand {
 
 /// Once it is unlocked, no finger brings the lock screen back.
 #[test]
-fn a_lock_screen_that_leaves_is_gone() {
+fn a_lock_screen_that_leaves_is_gone_on_a_phone() {
+	leaving_lock_screens(412, 869);
+}
+#[test]
+fn a_lock_screen_that_leaves_is_gone_on_a_small_phone() {
+	leaving_lock_screens(320, 568);
+}
+#[test]
+fn a_lock_screen_that_leaves_is_gone_on_a_tablet() {
+	leaving_lock_screens(1280, 800);
+}
+fn leaving_lock_screens(w: i32, h: i32) {
 	use crate::services::finger::Verdict;
-	for (w, h) in [(412, 869), (320, 568), (1280, 800)] {
-		for (glass, blur) in [(true, true), (true, false), (false, false)] {
+	at_once(
+		&[(true, true), (true, false), (false, false)],
+		|&(glass, blur)| {
 			let (mut a, d) = pinned(&format!("leaves{w}{glass}{blur}"), w, h);
 			a.l.cfg.all.insert("lockGlass".into(), glass.into());
 			a.l.cfg.all.insert("blur".into(), blur.into());
@@ -1627,8 +1661,8 @@ fn a_lock_screen_that_leaves_is_gone() {
 				}
 			}
 			std::fs::remove_dir_all(d).unwrap();
-		}
-	}
+		},
+	);
 }
 
 /// It is as if it were gone already: what is below it can be used.
@@ -1916,7 +1950,8 @@ fn the_delay_counts_sleep_and_not_the_date() {
 #[test]
 fn locking_by_hand_asks_within_the_delay() {
 	let (mut a, d) = delayed("delayhand", 3600);
-	let ways: [(&str, fn(&mut Hand)); 5] = [
+	type Way = (&'static str, fn(&mut Hand));
+	let ways: [Way; 5] = [
 		("logo and L", |a| {
 			a.l.set_desktop(true);
 			a.wait(0.5);
@@ -2758,8 +2793,8 @@ fn the_device_is_turned() {
 				a.wait(0.5);
 				let mut s = Surface::new(nw, nh);
 				a.l.compose(&mut s);
-				for i in 0..LAYERS {
-					a.l.layers[i].damage.clear();
+				for layer in &mut a.l.layers {
+					layer.damage.clear();
 				}
 				let front =
 					a.l.front()
@@ -5186,7 +5221,7 @@ fn apps_come_and_go_by_themselves() {
 	assert_eq!(a.l.listed.len(), n);
 	assert!(!a.l.placed.iter().any(|p| p.0 == "new"));
 	// Its place on the home screen is kept for when it comes back.
-	assert!(a.l.cfg.list("home").contains(&"new".to_string()));
+	assert!(a.l.cfg.list("home").iter().any(|i| i == "new"));
 }
 
 #[test]
@@ -5205,7 +5240,7 @@ fn hidden_apps_are_nowhere() {
 	assert_eq!(a.l.listed.len(), n - 1);
 	assert_eq!(a.l.cfg.list("hidden"), ["files"]);
 	assert_eq!(a.l.cfg.list("dock"), ["phone"]);
-	assert!(!a.l.cfg.list("home").contains(&"files".to_string()));
+	assert!(!a.l.cfg.list("home").iter().any(|i| i == "files"));
 	let f = a.l.cfg.folder("folder-1").unwrap().1;
 	assert_eq!(f, ["notes", "clock"]);
 	// Searching for it doesn't find it either.
@@ -5675,7 +5710,7 @@ fn icons_are_dragged_into_the_dock() {
 		a.l.actions();
 		drag(&mut a, from, to);
 		assert_eq!(a.l.dock(), ["clock", "messages"], "{w}");
-		assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+		assert!(a.l.cfg.list("home").iter().any(|i| i == "phone"));
 		let saved = a.l.actions();
 		let dock = |x: &Action| matches!(x, Action::Save(k) if k.contains(&"dock"));
 		assert!(saved.iter().any(dock), "{saved:?}");
@@ -5696,7 +5731,7 @@ fn icons_are_dragged_into_the_dock() {
 		let (from, to) = (a.icon("phone"), end(&a));
 		drag(&mut a, from, to);
 		assert_eq!(a.l.dock(), full);
-		assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+		assert!(a.l.cfg.list("home").iter().any(|i| i == "phone"));
 	}
 }
 

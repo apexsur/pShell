@@ -142,7 +142,7 @@ fn n32(b: &[u8], at: usize) -> u32 {
 }
 fn text(b: &[u8]) -> String {
 	let n = b[0] as usize;
-	assert!(b.len() >= 1 + 2 * n);
+	assert!(b.len() > 2 * n);
 	let u: Vec<u16> = (0..n)
 		.map(|i| u16::from_le_bytes([b[1 + 2 * i], b[2 + 2 * i]]))
 		.collect();
@@ -249,6 +249,7 @@ fn nothing_leads_out_of_the_folder() {
 	assert!(h.handles(0).is_empty());
 	// A pipe would make it wait for ever.
 	let c = std::ffi::CString::new(m.join("pipe.mp3").to_str().unwrap()).unwrap();
+	// SAFETY: the path ends with a zero.
 	assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
 	assert!(h.handles(0).is_empty());
 }

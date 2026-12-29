@@ -476,6 +476,7 @@ mod tests {
 		assert!(matches!(next(), Heard::Call { number, incoming: false, .. } if number == "456"));
 		while next() != Heard::State(State::Active) {}
 		fakes.kill().unwrap();
+		fakes.wait().unwrap();
 		while next() != Heard::Modem(false) {}
 		orders.send(Order::Dial("456".into())).unwrap();
 		assert!(matches!(next(), Heard::Failed(w) if !w.is_empty()));

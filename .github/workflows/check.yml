@@ -1,0 +1,164 @@
+name: Check
+
+# A pull request gets what is quick. In the merge queue everything runs on what main is going to be, the packages too,
+# so main isn't built again afterwards. A push to main only fills the caches, if what is in them has changed.
+# Every command here also works on your own computer: tools/dev --help
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - packaging/Dockerfile
+      - packaging/alpine/arara/APKBUILD
+      - .github/actions/**
+      - .github/workflows/check.yml
+      - .github/workflows/packages.yml
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: 10
+  # A download that hangs is given up after half a minute, and tried again.
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
+  BASE: ${{ github.event.merge_group.base_sha || 'origin/main' }}
+
+jobs:
+  # What does this change need?
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.plan.outputs.code }}
+      deps: ${{ steps.plan.outputs.deps }}
+      packages: ${{ steps.plan.outputs.packages }}
+      memory: ${{ steps.plan.outputs.memory }}
+      replay: ${{ steps.plan.outputs.replay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - id: plan
+        run: tools/dev plan --base "$BASE"
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: lint }
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with: { tool: "shfmt,shellcheck" }
+      - run: |
+          pip install --quiet --break-system-packages -r tools/requirements.txt
+          npm ci --prefix tools --ignore-scripts --no-audit --no-fund
+          echo "$PWD/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: tools/dev fmt --check
+      - if: success() || failure()
+        run: tools/dev lint
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: test, packages: fonts-inter dbus python3-dbus python3-gi }
+      - run: tools/dev test --part "$PART/2"
+        env:
+          PART: ${{ matrix.part }}
+      - if: matrix.part == 1
+        run: tools/dev test --others
+
+  # The tests that were said to fail before the change really do.
+  tdd:
+    needs: plan
+    if: needs.plan.outputs.replay == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: test, packages: fonts-inter dbus python3-dbus python3-gi }
+      - run: tools/dev tdd --base "$BASE"
+
+  # The main screens before and after the change. If some look different, look.html shows them side by side.
+  look:
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && github.event_name != 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: look, packages: fonts-inter valgrind }
+      - run: tools/dev look --base "$BASE"
+      - if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { path: target/look/look.html, archive: false, if-no-files-found: ignore }
+
+  # Known holes, licences and sources of the dependencies.
+  deps:
+    needs: plan
+    if: needs.plan.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with: { tool: cargo-deny }
+      - run: tools/dev deps
+
+  memory:
+    needs: plan
+    if: needs.plan.outputs.memory == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: memory, packages: fonts-inter }
+      - run: tools/dev memory
+
+  packages:
+    needs: plan
+    if: needs.plan.outputs.packages == 'true'
+    uses: ./.github/workflows/packages.yml
+    with: { quick: true }
+
+  # The one that main waits for: .github/settings/rulesets/main.json
+  check:
+    needs: [plan, lint, test, tdd, look, deps, memory, packages]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          jq -r 'to_entries[] | "\(.value.result)  \(.key)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null
+        env:
+          RESULTS: ${{ toJSON(needs) }}

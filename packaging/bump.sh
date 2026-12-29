@@ -14,3 +14,4 @@ edit "/^name = \"pshell\"/{n;s/.*/version = \"$1\"/;}" Cargo.lock
 edit "s/^pkgver=.*/pkgver=$1/" packaging/arch/PKGBUILD
 edit "s/^pkgver=.*/pkgver=$1/" packaging/alpine/APKBUILD
 edit "s/^\([[:space:]]*\)version = .*/\1version = \"$1\";/" packaging/nix/package.nix
+tools/licences.py # the versions of the libraries

@@ -89,7 +89,7 @@ impl App for Monitor {
 			));
 			return v;
 		};
-		let part = |(a, b): (u64, u64)| (b > 0).then(|| a as f32 / b as f32);
+		let part = |(a, b): (u64, u64)| (b > 0).then_some(a as f32 / b as f32);
 		let mut tiles = vec![
 			Tile {
 				glyph: "speed",

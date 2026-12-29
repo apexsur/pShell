@@ -57,8 +57,8 @@ pub fn over(c: u32, under: u32) -> u32 {
 		0 => under,
 		_ => {
 			let k = 256 - a - (a >> 7);
-			let rb = ((under & 0xff_00ff) * k >> 8) & 0xff_00ff;
-			let g = ((under >> 8 & 0xff) * k >> 8) << 8;
+			let rb = (((under & 0xff_00ff) * k) >> 8) & 0xff_00ff;
+			let g = (((under >> 8 & 0xff) * k) >> 8) << 8;
 			0xff00_0000 | ((c & 0xff_ffff).wrapping_add(rb | g) & 0xff_ffff)
 		}
 	}
@@ -200,7 +200,7 @@ mod tests {
 
 	#[test]
 	fn any_part_looks_as_it_does_in_the_whole() {
-		let px: Vec<u32> = (0..49u32).map(|i| 0xff00_0000 | i * 0x05_0301).collect();
+		let px: Vec<u32> = (0..49u32).map(|i| 0xff00_0000 | (i * 0x05_0301)).collect();
 		let (to, from) = (Rect::new(1, 1, 5, 5), [0.0, 0.0, 7.0, 7.0]);
 		let whole = drawn(&px, 7, to, from, Rect::new(0, 0, 8, 8), false);
 		for y in 0..8 {

@@ -181,7 +181,7 @@ impl Code {
 		if version >= 7 {
 			let mut rest = version as u32;
 			for _ in 0..12 {
-				rest = rest << 1 ^ (rest >> 11) * 0x1f25;
+				rest = (rest << 1) ^ ((rest >> 11) * 0x1f25);
 			}
 			let bits = (version as u32) << 12 | rest;
 			for i in 0..18 {
@@ -199,7 +199,7 @@ impl Code {
 		let data = mask as u32;
 		let mut rest = data;
 		for _ in 0..10 {
-			rest = rest << 1 ^ (rest >> 9) * 0x537;
+			rest = (rest << 1) ^ ((rest >> 9) * 0x537);
 		}
 		let bits = (data << 10 | rest) ^ 0x5412;
 		let bit = |i: usize| bits >> i & 1 == 1;

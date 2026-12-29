@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The one command for working on pShell: formatting, linting, tests, pictures and GitHub's settings.
+
+CI runs the same commands. What needs a program you don't have is skipped with a notice, except in CI."""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import ci
+import commits
+import look
+import tdd
+from running import GET, ROOT, Failed, Skipped, need, run, say, steps
+
+BASE = "origin/main"
+# Tabs can't be used here, or the text isn't ours.
+SPACES = re.compile(
+	r".*\.(ya?ml|md|lock)|LICENSE.*|packaging/(licences\.txt|copyright)|data/protocols/.*|data/keyboards\.txt"
+)
+# The control file of a Debian package, and the text of pshell --help.
+MEANT = {"packaging/build-deb.sh": r" \S", "src/main.rs": r"  --"}
+PICTURES = (".webp", ".jpg", ".png")
+
+
+def git(*args):
+	return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+# --- files ---
+
+
+def files(names=None):
+	"""Our text files, or those of the names given, by what they are."""
+	every = names if names is not None else git("ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+	kinds = {k: [] for k in ("rust", "python", "shell", "pretty", "workflow", "text")}
+	for name in every:
+		path = ROOT / name
+		if not path.is_file() or path.is_symlink() or name.endswith(PICTURES):
+			continue
+		kinds["text"].append(name)
+		if name.endswith(".rs"):
+			kinds["rust"].append(name)
+		elif name.endswith((".css", ".json", ".yml", ".yaml")):
+			kinds["pretty"].append(name)
+			if name.startswith(".github/workflows/"):
+				kinds["workflow"].append(name)
+		elif name.endswith((".py", ".sh")) or "." not in path.name:
+			with path.open(errors="replace") as f:
+				first = f.readline()
+			if name.endswith(".py") or "python" in first:
+				kinds["python"].append(name)
+			elif name.endswith(".sh") or re.match(r"#!.*/(ba)?sh\b", first):
+				kinds["shell"].append(name)
+	return kinds
+
+
+def edition():
+	return re.search(r'^edition = "(\d+)"', (ROOT / "Cargo.toml").read_text(), re.MULTILINE)[1]
+
+
+def formatters(kinds, check):
+	"""The steps that format these files, or only look."""
+	found = []
+
+	def add(name, group, *command):
+		if kinds[group]:
+			found.append((name, lambda: run(*command, *kinds[group])))
+
+	add("rustfmt", "rust", "rustfmt", "--edition", edition(), *(["--check"] if check else []))
+	add("ruff format", "python", "ruff", "format", *(["--check"] if check else []))
+	add("shfmt", "shell", "shfmt", "-d" if check else "-w")
+	add("prettier", "pretty", "prettier", "--log-level=warn", "--check" if check else "--write")
+	return found
+
+
+def tabs(names):
+	"""Indentation is made of tabs, also where no formatter looks."""
+	bad = []
+	for name in names:
+		if SPACES.fullmatch(name):
+			continue
+		for n, line in enumerate((ROOT / name).read_text(errors="replace").split("\n"), 1):
+			if re.match(r"\t* ", line) and line.strip():
+				if name in MEANT and re.match(MEANT[name], line):
+					continue
+				bad.append(f"{name}:{n}: begins with spaces, not tabs")
+	if bad:
+		raise Failed("\n".join(bad[:40]))
+
+
+def versions():
+	"""The version is the same everywhere: packaging/bump.sh sets it."""
+	where = {
+		"Cargo.toml": r'^version = "(.*)"',
+		"Cargo.lock": r'^name = "pshell"\nversion = "(.*)"',
+		"packaging/arch/PKGBUILD": r"^pkgver=(.*)",
+		"packaging/alpine/APKBUILD": r"^pkgver=(.*)",
+		"packaging/nix/package.nix": r'^\s*version = "(.*)";',
+	}
+	found = {f: re.search(p, (ROOT / f).read_text(), re.MULTILINE)[1] for f, p in where.items()}
+	if len(set(found.values())) != 1:
+		raise Failed("\n".join(f"{f} says {v}" for f, v in found.items()))
+
+
+def licences_named(names):
+	"""Every source file says what its licence is."""
+	bad = [
+		n
+		for n in names
+		if n.endswith((".rs", ".py", ".sh", ".metal", ".swift"))
+		and "SPDX-License-Identifier" not in "".join((ROOT / n).open().readlines()[:3])
+	]
+	if bad:
+		raise Failed("begin these with // SPDX-License-Identifier: AGPL-3.0-or-later\n" + "\n".join(bad))
+
+
+# --- the commands ---
+
+
+def cmd_setup(_):
+	run("git", "config", "core.hooksPath", "tools/hooks")
+	if (ROOT / ".git-blame-ignore-revs").exists():
+		run("git", "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+	say("Git runs tools/hooks from now on.")
+	for program, where in GET.items():
+		if not shutil.which(program):
+			say(f"missing: {program}, from {where}")
+
+
+def cmd_fmt(args):
+	steps(*formatters(files(args.files or None), args.check), ("tabs", lambda: tabs(files(args.files or None)["text"])))
+
+
+def linters(kinds, whole):
+	found = [("tabs", lambda: tabs(kinds["text"])), ("licence headers", lambda: licences_named(kinds["text"]))]
+	if kinds["python"]:
+		found.append(("ruff", lambda: run("ruff", "check", "--quiet", *kinds["python"])))
+	if kinds["shell"]:
+		found.append(("shellcheck", lambda: run("shellcheck", *kinds["shell"])))
+	if kinds["workflow"]:
+		found.append(("actionlint", lambda: run("actionlint", *kinds["workflow"])))
+	if whole:
+
+		def clippy():
+			for more in ([], ["--features", "nested"]):
+				run("cargo", "clippy", "--quiet", "--locked", "--all-targets", *more, "--", "-D", "warnings")
+
+		found += [
+			("clippy", clippy),
+			("versions", versions),
+			("library notices", lambda: run("python3", "tools/licences.py", "--check")),
+			("translations", lambda: run("python3", "tools/texts.py", "--check")),
+		]
+	return found
+
+
+def cmd_lint(_):
+	steps(*linters(files(), whole=True))
+
+
+def cargo_test(*args):
+	return run("cargo", "test", "--quiet", "--locked", *args)
+
+
+def test_fakes():
+	"""The tests against pretend system services: a modem, a fingerprint reader, a music player."""
+	need("dbus-run-session")
+	env = dict(os.environ)
+	command = ["cargo", "test", "--quiet", "--locked", "--bin", "pshell", "with_", "--", "--ignored"]
+	run(*tdd.with_fakes(ROOT, command, env), env=env)
+
+
+def test_tools():
+	run("python3", "-B", "-m", "unittest", "discover", "-s", "tools/tests", env={"PYTHONPATH": str(ROOT / "tools")})
+
+
+def in_part(command, which, env=None):
+	"""Runs one part of the tests that this command would run."""
+	try:
+		names = ci.part(run(*command, "--", "--list", env=env), which)
+	except ValueError as why:
+		raise Failed(why) from None
+	say(f"{len(names)} tests")
+	run(*command, "--", "--exact", *names, env=env)
+
+
+def cmd_test(args):
+	if args.part:
+		in_part(["cargo", "test", "--quiet", "--locked"], args.part)
+		return
+	if args.others:
+		cargo_test("--no-run")
+		steps(("tests with pretend services", test_fakes), ("tests of the tools", test_tools))
+		return
+	if args.names:
+		say(cargo_test("--", *args.names))
+		return
+	cargo_test("--no-run")
+	steps(("tests", cargo_test), ("tests with pretend services", test_fakes), ("tests of the tools", test_tools))
+
+
+def cmd_tdd(args):
+	if wrong := tdd.check(ROOT, args.base, args.title):
+		raise Failed("\n".join(wrong))
+	say("Every test that was said to fail failed first, and passes now.")
+
+
+def cmd_memory(args):
+	"""The address sanitizer, which stable Rust has too, but only for those who say they know it isn't finished."""
+	host = re.search(r"^host: (.*)", run("rustc", "-vV"), re.MULTILINE)[1]
+	target = Path(os.environ.get("CARGO_TARGET_DIR") or "target", "memory")
+	env = {"RUSTC_BOOTSTRAP": "1", "RUSTFLAGS": "-Zsanitizer=address", "ASAN_OPTIONS": "detect_leaks=0"}
+	command = ["cargo", "test", "--quiet", "--locked", "--target", host, "--target-dir", str(target)]
+	if args.part:
+		in_part(command, args.part, env)
+	elif args.all:
+		run(*command, env=env)
+	else:
+		# Those of the interface take very long this way, and there is nothing unsafe in it.
+		run(*command, "--", "--skip", "launcher::", "--skip", "every_form_has_every_app", env=env)
+	say("No memory errors.")
+
+
+def check_commits(base, title=None, body="", author=""):
+	wrong = []
+	robot = author == "dependabot[bot]"
+	breaking = False
+	history = tdd.history(ROOT, base)
+	for commit, message in history:
+		wrong += [f"{commit[:9]} {message.splitlines()[0]!r}: {p}" for p in commits.problems(message, robot)]
+		breaking |= bool((c := commits.parse(message)) and c.breaking)
+	if title is not None:
+		# The title and description become the message on main.
+		text = f"{title}\n\n{body}".replace("\r\n", "\n")
+		wrong += [f"the pull request: {p}" for p in commits.problems(text, robot)]
+		if breaking and not ((c := commits.parse(text)) and c.breaking):
+			wrong.append("the pull request: a commit here breaks something, so put a ! before the colon of the title")
+	wrong += tdd.plan(history, title)[1]
+	if wrong:
+		raise Failed("\n".join(wrong))
+
+
+def cmd_commits(args):
+	if args.message:
+		text = "\n".join(line for line in Path(args.message).read_text().split("\n") if not line.startswith("#"))
+		if wrong := commits.problems(text):
+			raise Failed("\n".join(wrong))
+		return
+	if args.list:
+		for name, all_ in (("Types", commits.TYPES), ("Scopes, if one fits", commits.SCOPES)):
+			print(f"{name}:\n" + "\n".join(f"  {k:10} {v}" for k, v in all_.items()))
+		return
+	check_commits(args.base, args.title, args.body, args.author)
+
+
+def cmd_check(args):
+	kinds = files()
+	steps(
+		("commits", lambda: check_commits(args.base)),
+		*formatters(kinds, check=True),
+		*linters(kinds, whole=True),
+		("tests of the tools", test_tools),
+	)
+	cmd_test(argparse.Namespace(names=[], part=None, others=False))
+	cmd_tdd(argparse.Namespace(base=args.base, title=None))
+
+
+def cmd_plan(args):
+	event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
+	about_change = event in ("pull_request", "merge_group")
+	changed = git("diff", "--name-only", f"{args.base}...HEAD").splitlines() if about_change else []
+	history = tdd.history(ROOT, args.base) if about_change else []
+	lines = "".join(f"{k}={str(v).lower()}\n" for k, v in ci.needs(event, changed, history).items())
+	print(lines, end="")
+	if output := os.environ.get("GITHUB_OUTPUT"):
+		with open(output, "a") as f:
+			f.write(lines)
+
+
+def cmd_deps(_):
+	run("cargo-deny", "--locked", "check", "--hide-inclusion-graph")
+	say("No known holes, unfitting licences or strange sources among the dependencies.")
+
+
+def cmd_look(args):
+	look.main(ROOT, args)
+
+
+def cmd_notes(args):
+	since = args.since or git("describe", "--tags", "--abbrev=0", "--match", "v*").strip()
+	print(commits.notes(tdd.history(ROOT, since)))
+
+
+def cmd_github(args):
+	import github
+
+	github.main(ROOT, args.apply)
+
+
+# --- hooks: tools/hooks and .claude/settings.json call these ---
+
+
+def hook_edited():
+	"""After Claude edited a file: formats it."""
+	import json
+
+	path = Path(json.load(sys.stdin).get("tool_input", {}).get("file_path") or "/")
+	if path.is_file() and path.resolve().is_relative_to(ROOT):
+		for _, step in formatters(files([str(path.resolve().relative_to(ROOT))]), check=False):
+			try:
+				step()
+			except (Skipped, Failed):
+				pass  # halfway through a change, a file needn't be right yet
+
+
+def hook_commit():
+	"""Before a commit: formats what goes into it, and lints that."""
+	names = git("diff", "--cached", "--name-only", "--diff-filter=ACMR").splitlines()
+	halfway = set(git("diff", "--name-only").splitlines())  # also changed since, so not ours to add
+	whole = [n for n in names if n not in halfway]
+	if whole:
+		steps(*formatters(files(whole), check=False), ("staged", lambda: None))
+		run("git", "add", "--", *whole)
+	if part := [n for n in names if n in halfway]:
+		steps(*formatters(files(part), check=True), ("staged in part", lambda: None))
+	steps(*linters(files(names), whole=False))
+
+
+def hook_push():
+	"""Before a push: all of clippy and all tests, if there is anything for them to find."""
+	changed = git("diff", "--name-only", f"{BASE}...HEAD").splitlines()
+	if not any(n.endswith((".rs", ".py")) or n.startswith(("Cargo", "data/", "tests/", "tools/")) for n in changed):
+		say("Only documents and scripts changed: no tests.")
+		return
+	# A commit that says which tests fail may be pushed.
+	last = commits.parse(git("log", "-1", "--format=%B"))
+	red = last.footers("Failing-test") if last else []
+	skip = [w for name in red for w in ("--skip", name)]
+	clippy = dict(linters(files(), whole=True))["clippy"]
+	steps(("clippy", clippy))
+	steps(("tests", lambda: cargo_test("--", *skip)), ("tests of the tools", test_tools))
+
+
+def cmd_hook(args):
+	{"edited": hook_edited, "commit": hook_commit, "push": hook_push}[args.when]()
+
+
+def main():
+	p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+	sub = p.add_subparsers(required=True, metavar="COMMAND")
+
+	def add(name, does, what):
+		c = sub.add_parser(name, help=what, description=what)
+		c.set_defaults(does=does)
+		return c
+
+	add("setup", cmd_setup, "switch on the Git hooks, and say which programs are missing")
+	c = add("fmt", cmd_fmt, "format everything, or these files")
+	c.add_argument("--check", action="store_true", help="only say what isn't formatted")
+	c.add_argument("files", nargs="*")
+	add("lint", cmd_lint, "run every linter")
+	c = add("test", cmd_test, "run all tests, or those with these words in their names")
+	c.add_argument("--part", help="only a part of the ordinary ones, such as 1/3")
+	c.add_argument("--others", action="store_true", help="only those with pretend services, and of the tools")
+	c.add_argument("names", nargs="*")
+	c = add("memory", cmd_memory, "look for memory errors while the tests of what is close to the system run")
+	c.add_argument("--all", action="store_true", help="while all tests run, which takes long")
+	c.add_argument("--part", help="while a part of all tests runs, such as 1/3")
+	c = add("tdd", cmd_tdd, "replay the commits that say which tests fail")
+	c.add_argument("--base", default=BASE)
+	c.add_argument("--title", help="the pull request's title")
+	c = add("commits", cmd_commits, "check the commit messages of this branch")
+	c.add_argument("--base", default=BASE)
+	c.add_argument("--title", help="the pull request's title")
+	c.add_argument("--body", default="", help="its description")
+	c.add_argument("--author", default="", help="who opened it")
+	c.add_argument("--message", help="only check the message in this file")
+	c.add_argument("--list", action="store_true", help="list the types and scopes")
+	c = add("check", cmd_check, "everything a pull request has to pass, apart from the packages")
+	c.add_argument("--base", default=BASE)
+	c = add("plan", cmd_plan, "say what CI has to do for this branch")
+	c.add_argument("--base", default=BASE)
+	add("deps", cmd_deps, "look for known holes and unfitting licences among the dependencies")
+	c = add("look", cmd_look, "draw the main screens before and after this branch, and compare looks, size and work")
+	c.add_argument("--base", default=BASE)
+	c.add_argument("--out", default="target/look", help="where the pictures and look.html go")
+	c.add_argument("--only", help="only screens with this in their name")
+	c.add_argument("--no-cost", action="store_true", help="don't count instructions")
+	c = add("notes", cmd_notes, "write release notes from the commits since the last version")
+	c.add_argument("--since", help="another tag or commit")
+	c = add("github", cmd_github, "compare GitHub's settings with .github/settings")
+	c.add_argument("--apply", action="store_true", help="and change them; for admins")
+	c = add("hook", cmd_hook, "what Git's and Claude's hooks call")
+	c.add_argument("when", choices=["edited", "commit", "push"])
+	args = p.parse_args()
+	os.chdir(ROOT)
+	try:
+		args.does(args)
+	except Skipped as why:
+		say(f"skipped: {why}")
+	except Failed as why:
+		sys.exit(f"{why}")
+
+
+if __name__ == "__main__":
+	main()

@@ -360,10 +360,10 @@ impl Launcher {
 		match self.window.as_ref().map(|w| w.id.starts_with('@')) {
 			Some(false) => return !self.settled(),
 			Some(true) => {
-				if let Some(at) = self.host_at() {
-					if !self.host_wheel(at, by) {
-						on(&mut self.hosts.all[at].roll);
-					}
+				if let Some(at) = self.host_at()
+					&& !self.host_wheel(at, by)
+				{
+					on(&mut self.hosts.all[at].roll);
 				}
 			}
 			None if self.opened() => on(&mut self.roll),

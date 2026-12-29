@@ -1429,7 +1429,7 @@ mod tests {
 			// SAFETY: the context is current.
 			unsafe { (g.gl.clear)(0x4000) };
 			g.show_live(&turn);
-			let (most, many) = apart(&seen(&mut g), &turned);
+			let (most, many) = apart(&seen(&g), &turned);
 			assert!(most <= 2, "turned {n}: {most} in {many} pixels");
 
 			// An app that closes takes its buffers with it.

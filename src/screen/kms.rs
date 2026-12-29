@@ -76,6 +76,8 @@ impl Buffer for Drawn {
 /// How large the picture of a pointer is: every display that has a plane for one can show this.
 const MARK: i32 = 64;
 
+type Mark = ([DumbBuffer; 2], Option<u64>, (i32, i32));
+
 pub struct Screen {
 	/// None without a chip, or once it failed.
 	chip: Option<Chip>,
@@ -104,7 +106,7 @@ pub struct Screen {
 	whole: Vec<Picture>,
 	/// The pointer on the cursor plane: two pictures by turns, the number of the one that is shown, and which
 	/// point of it points. Phones' touchscreens need none.
-	mark: Option<([DumbBuffer; 2], Option<u64>, (i32, i32))>,
+	mark: Option<Mark>,
 	/// Where it was put last.
 	marked: Option<(i32, i32)>,
 	no_mark: bool,
@@ -714,7 +716,7 @@ impl Screen {
 		}
 		super::turn::turned(&s, s.bounds(), self.turn, |x, y, row| {
 			let line = &mut map[y as usize * pitch + x as usize * 4..];
-			for (o, p) in line.chunks_exact_mut(4).zip(row) {
+			for (o, p) in line.as_chunks_mut::<4>().0.iter_mut().zip(row) {
 				o.copy_from_slice(&p.to_le_bytes());
 			}
 		});

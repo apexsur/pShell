@@ -1,6 +1,7 @@
 [package]
 name = "pshell"
 version = "26.12.9"
+publish = false # it depends on crates that are only on GitHub
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/apexsur/pShell"
@@ -39,3 +40,22 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# For checks: every package is built and tried before a merge, only less optimised. Releases use the one above.
+[profile.quick]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+
+# The tests draw a lot.
+[profile.test]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+opt-level = 3
+
+[lints.clippy]
+# Every unsafe block says why it is safe, in a comment that begins with SAFETY:
+undocumented_unsafe_blocks = "warn"

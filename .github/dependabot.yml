@@ -1,0 +1,70 @@
+# Every Monday: one pull request for the crates, one for what CI is made of, one for the compiler. A release has to be
+# a week old, because bad ones are usually found within days. Security fixes don't wait.
+version: 2
+
+multi-ecosystem-groups:
+  ci:
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      crates:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/*]
+    patterns: ["*"]
+    multi-ecosystem-group: ci
+    cooldown:
+      default-days: 7
+
+  # The systems the packages are built and tried on.
+  - package-ecosystem: docker
+    directory: /packaging
+    patterns: ["*"]
+    multi-ecosystem-group: ci
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: nix
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: ci
+
+  # Linters and formatters.
+  - package-ecosystem: pip
+    directory: /tools
+    patterns: ["*"]
+    multi-ecosystem-group: ci
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: npm
+    directory: /tools
+    patterns: ["*"]
+    multi-ecosystem-group: ci
+    cooldown:
+      default-days: 7

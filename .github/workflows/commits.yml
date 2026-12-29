@@ -1,0 +1,33 @@
+name: Commits
+
+# Of its own, because it also runs when somebody only edits the title or description. Both end up on main.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commits-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Main waits for this one too. In the queue there is nothing new to look at.
+  commits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GIT_HTTP_LOW_SPEED_LIMIT: 1000
+      GIT_HTTP_LOW_SPEED_TIME: 30
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - if: github.event_name == 'pull_request'
+        run: tools/dev commits --base origin/main --title "$TITLE" --body "$BODY" --author "$AUTHOR"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}

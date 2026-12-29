@@ -137,7 +137,7 @@ fn smooth(t: f32) -> f32 {
 fn plus(on: u32, from: u32, to: u32, part: u32) -> u32 {
 	let one = |at: u32| {
 		let v = |c: u32| (c >> at & 255) as i32;
-		let v = v(on) + ((v(to) - v(from)) * part as i32 >> 8);
+		let v = v(on) + (((v(to) - v(from)) * part as i32) >> 8);
 		(v.clamp(0, 255) as u32) << at
 	};
 	0xff00_0000 | one(16) | one(8) | one(0)

@@ -52,7 +52,7 @@ fn uptime() -> Option<f64> {
 	};
 	// SAFETY: the kernel fills in the one struct given.
 	let good = unsafe { libc::clock_gettime(id, &mut t) } == 0;
-	good.then(|| t.tv_sec as f64 + t.tv_nsec as f64 / 1e9)
+	good.then_some(t.tv_sec as f64 + t.tv_nsec as f64 / 1e9)
 }
 
 /// Seconds from turning the screen off by the button to sleeping.

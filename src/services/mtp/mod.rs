@@ -241,8 +241,8 @@ impl<P: Pipe> Responder<P> {
 			return self.answer(say::ERROR, tx, None);
 		}
 		let mut p = [0; 5];
-		for (p, b) in p.iter_mut().zip(self.buf[12..n].chunks_exact(4)) {
-			*p = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+		for (p, b) in p.iter_mut().zip(self.buf[12..n].as_chunks::<4>().0) {
+			*p = u32::from_le_bytes(*b);
 		}
 		if SENDS.contains(&code) {
 			// The computer goes on sending before it listens.
