@@ -301,7 +301,9 @@ fn device(p: &Path) -> io::Result<u64> {
 /// Free and all bytes of the drive a folder is on.
 pub fn space(p: &Path) -> Option<(u64, u64)> {
 	let c = CString::new(p.as_os_str().as_bytes()).ok()?;
+	// SAFETY: zero is a valid value for every field of this plain struct.
 	let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+	// SAFETY: the path ends with a zero, and the kernel fills in the one struct given.
 	let ok = unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0;
 	#[allow(clippy::unnecessary_cast)]
 	ok.then(|| {
@@ -474,6 +476,7 @@ pub fn trash(p: &Path) -> io::Result<()> {
 			.map_err(io::Error::other)?
 			.to_owned();
 		(
+			// SAFETY: it takes nothing and always works.
 			top.join(format!(".Trash-{}", unsafe { libc::getuid() })),
 			inside,
 		)

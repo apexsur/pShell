@@ -114,7 +114,10 @@ impl Raw<'_> {
 					} else {
 						(2, 0)
 					};
-					for (o, p) in out.iter_mut().zip(row.chunks_exact(3).step_by(step)) {
+					for (o, p) in out
+						.iter_mut()
+						.zip(row.as_chunks::<3>().0.iter().step_by(step))
+					{
 						let c = |i: usize| p[i] as u32;
 						*o = 0xff00_0000 | c(r) << 16 | c(1) << 8 | c(b);
 					}

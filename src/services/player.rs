@@ -143,10 +143,7 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 			Do::Pause(_) | Do::Seek(_) => continue,
 		}
 		// Songs, one after another, until the queue ends or something else is asked.
-		loop {
-			let Some(song) = state.lock().ok().and_then(|s| s.song().cloned()) else {
-				break;
-			};
+		while let Some(song) = state.lock().ok().and_then(|s| s.song().cloned()) {
 			set(&state, |s| {
 				(s.loading, s.playing, s.pos, s.len, s.error) =
 					(true, true, 0.0, 0.0, String::new())

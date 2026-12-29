@@ -354,7 +354,7 @@ fn best(v: &Value) -> Option<(i32, i32, Vec<u8>)> {
 }
 fn picture((w, h, data): (i32, i32, Vec<u8>)) -> Option<Surface> {
 	let mut s = Surface::new(w, h);
-	for (p, b) in s.px.iter_mut().zip(data.chunks_exact(4)) {
+	for (p, b) in s.px.iter_mut().zip(data.as_chunks::<4>().0) {
 		let part = |c: u8| (c as u32 * b[0] as u32 + 127) / 255;
 		*p = (b[0] as u32) << 24 | part(b[1]) << 16 | part(b[2]) << 8 | part(b[3]);
 	}

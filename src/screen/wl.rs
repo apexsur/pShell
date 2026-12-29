@@ -1750,19 +1750,16 @@ impl State {
 		if out == (false, false) {
 			return r;
 		}
-		let turn = |e: u32, (x, y): (bool, bool)| {
-			let e = match e {
-				1 if y => 2,
-				2 if y => 1,
-				3 if x => 4,
-				4 if x => 3,
-				5 => [[5, 6], [7, 8]][x as usize][y as usize],
-				6 => [[6, 5], [8, 7]][x as usize][y as usize],
-				7 => [[7, 8], [5, 6]][x as usize][y as usize],
-				8 => [[8, 7], [6, 5]][x as usize][y as usize],
-				e => e,
-			};
-			e as u32
+		let turn = |e: u32, (x, y): (bool, bool)| match e {
+			1 if y => 2,
+			2 if y => 1,
+			3 if x => 4,
+			4 if x => 3,
+			5 => [[5, 6], [7, 8]][x as usize][y as usize],
+			6 => [[6, 5], [8, 7]][x as usize][y as usize],
+			7 => [[7, 8], [5, 6]][x as usize][y as usize],
+			8 => [[8, 7], [6, 5]][x as usize][y as usize],
+			e => e,
 		};
 		// Only if the app wants that.
 		let may = (out.0 && p.adjust & 4 != 0, out.1 && p.adjust & 8 != 0);

@@ -315,7 +315,7 @@ mod tests {
 	#[test]
 	fn the_first_is_never_a_mine() {
 		for seed in 1..200 {
-			for size in 0..SIZES.len() {
+			for (size, kind) in SIZES.iter().enumerate() {
 				let mut m = Mines {
 					size,
 					seed,
@@ -325,7 +325,7 @@ mod tests {
 				let first = seed as usize * 7 % m.all.len();
 				m.open(first);
 				assert!(m.all[first].open && m.all[first].near == 0);
-				assert_eq!(m.all.iter().filter(|s| s.mine).count(), SIZES[size].3);
+				assert_eq!(m.all.iter().filter(|s| s.mine).count(), kind.3);
 				assert!(!matches!(m.state, State::Lost(_)));
 			}
 		}

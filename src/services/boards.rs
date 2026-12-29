@@ -38,7 +38,12 @@ fn data() -> &'static (Vec<Layout>, Vec<Mark>) {
 			Some((c.next()?, c.collect()))
 		};
 		(
-			lines.chunks_exact(5).filter_map(one).collect(),
+			lines
+				.as_chunks::<5>()
+				.0
+				.iter()
+				.filter_map(|l| one(l))
+				.collect(),
 			marks.lines().filter_map(mark).collect(),
 		)
 	})
@@ -88,7 +93,7 @@ fn joined((sign, marks): &Mark, c: char) -> Option<char> {
 	if c == ' ' || c == *sign {
 		return alone;
 	}
-	(marks.get(1..)?.chunks_exact(2)).find_map(|p| (p[0] == c).then_some(p[1]))
+	(marks.get(1..)?.as_chunks::<2>().0.iter()).find_map(|p| (p[0] == c).then_some(p[1]))
 }
 
 /// The keyboard that somebody types on.

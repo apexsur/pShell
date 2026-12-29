@@ -2190,7 +2190,7 @@ impl Prefs {
 				_ => format!("{u} / {t}"),
 			}
 		};
-		let part = |(used, total): (u64, u64)| (total > 0).then(|| used as f32 / total as f32);
+		let part = |(used, total): (u64, u64)| (total > 0).then_some(used as f32 / total as f32);
 		let (w, h) = ((cx.size.0 * cx.k) as i32, (cx.size.1 * cx.k) as i32);
 		body.push(Item::Tiles(vec![
 			Tile {

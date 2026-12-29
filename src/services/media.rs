@@ -10,6 +10,7 @@ use zbus::blocking::{Connection, MessageIterator, Proxy, fdo::DBusProxy};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 mod server;
+#[cfg(not(test))]
 pub use server::start as offer;
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";

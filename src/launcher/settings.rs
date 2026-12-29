@@ -120,7 +120,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
 	let (own, more) = (crate::tongue::say(name), crate::tongue::say(sub));
 	format!("{page} {name} {sub} {tags} {own} {more}")
 		.to_lowercase()
-		.contains(&query)
+		.contains(query)
 }
 
 /// Each page's own colour, as One UI gives them.

@@ -942,7 +942,7 @@ fn windows_follow_the_display_size_and_stay_on_the_screen() {
 fn stripes(s: &mut Surface, r: Rect, what: Show) {
 	if let Show::Window(t) = what {
 		for y in r.y..r.y + r.h {
-			let c = 0xff00_0000 | t * 0x30_1050 + (y as u32 / 8 % 2) * 0x40_4040;
+			let c = 0xff00_0000 | (t * 0x30_1050 + (y as u32 / 8 % 2) * 0x40_4040);
 			s.clear(Rect::new(r.x, y, r.w, 1), c);
 		}
 	}
@@ -983,7 +983,8 @@ fn windows_move_to_their_places() {
 		let mut l = empty(&[("blur", blur.into())]);
 		let mut t = 0.0;
 		frames(&mut l, &mut t, 5);
-		let steps: [(&str, fn(&mut Launcher)); 7] = [
+		type Step = (&'static str, fn(&mut Launcher));
+		let steps: [Step; 7] = [
 			("opens", |l| {
 				l.desk_windows(vec![win(1, 300, 200, true)]);
 			}),

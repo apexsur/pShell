@@ -291,7 +291,7 @@ impl Config {
 	}
 
 	/// Drops one icon on another: both go into a folder, where the one below was.
-	pub fn into_folder(&mut self, app: &str, target: &str) {
+	pub fn put_in_folder(&mut self, app: &str, target: &str) {
 		let mut home = self.list("home");
 		if app == target
 			|| app.starts_with("folder-")
@@ -360,7 +360,9 @@ fn joined(all: &mut Map<String, Value>, old: &str, new: &str) {
 		}
 	}
 	for k in ["home", "dock", "hidden"] {
-		all.get_mut(k).map(|v| list(v, old, new));
+		if let Some(v) = all.get_mut(k) {
+			list(v, old, new)
+		}
 	}
 	if let Some(m) = all.get_mut("folders").and_then(Value::as_object_mut) {
 		(m.values_mut().filter_map(|f| f.get_mut("apps"))).for_each(|v| list(v, old, new));
@@ -513,7 +515,7 @@ mod tests {
 				row: 0,
 			},
 		)]);
-		c.into_folder("notes", "clock");
+		c.put_in_folder("notes", "clock");
 		assert_eq!(
 			c.list("home"),
 			["calculator", "folder-1", "files", "settings"]
@@ -526,8 +528,8 @@ mod tests {
 				row: 0
 			})
 		);
-		c.into_folder("files", "folder-1");
-		c.into_folder("folder-1", "calculator"); // a folder doesn't go into a folder
+		c.put_in_folder("files", "folder-1");
+		c.put_in_folder("folder-1", "calculator"); // a folder doesn't go into a folder
 		assert_eq!(c.folder("folder-1").unwrap().1, ["clock", "notes", "files"]);
 		c.out_of_folder("folder-1", "notes");
 		c.out_of_folder("folder-1", "files");

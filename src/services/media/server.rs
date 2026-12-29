@@ -3,6 +3,7 @@
 
 use crate::services::player::{self, From, State};
 use std::collections::HashMap;
+#[cfg(not(test))]
 use std::time::Duration;
 use zbus::blocking::{Connection, connection::Builder};
 use zbus::fdo;
@@ -180,6 +181,7 @@ impl Music {
 }
 
 /// From the first song on, until the shell ends.
+#[cfg(not(test))]
 pub fn start() {
 	std::thread::spawn(|| {
 		if let Err(e) = serve() {
@@ -194,6 +196,7 @@ fn bus() -> zbus::Result<Connection> {
 		.name(NAME)?
 		.build()
 }
+#[cfg(not(test))]
 fn serve() -> zbus::Result<()> {
 	let bus = bus()?;
 	let music = bus.object_server().interface::<_, Music>(PATH)?;

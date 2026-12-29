@@ -253,7 +253,7 @@ impl Launcher {
 	/// A tap on the status bar.
 	pub(super) fn status_tap(&mut self, x: f32, y: f32) {
 		if !self.pop.chip.has(x, y) {
-			return self.to_top();
+			return self.roll_to_top();
 		}
 		match self.pop.doing.as_ref().map(|d| d.2) {
 			Some("") => {
@@ -267,7 +267,7 @@ impl Launcher {
 	}
 
 	/// Whatever is in front goes back to its beginning.
-	fn to_top(&mut self) {
+	fn roll_to_top(&mut self) {
 		let up = |r: &mut Roll| (r.v, r.to) = (0.0, Some(0.0));
 		if self.recents.on || self.edit.on {
 			return;

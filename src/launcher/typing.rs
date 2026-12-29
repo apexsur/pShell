@@ -131,7 +131,7 @@ impl Launcher {
 	pub(super) fn more_keys(&self) -> bool {
 		self.keys.to == Typing::App
 			&& !self.keys.digits
-			&& match &*self.cfg.str("kbdExtra") {
+			&& match self.cfg.str("kbdExtra") {
 				"always" => true,
 				"terminal" => self.in_terminal(),
 				_ => false,

@@ -315,6 +315,9 @@ const QUESTION: &str = "Question";
 const MAX_SIDE: i32 = 4096; // of a layer, on the Xoom's display controller
 const HOLD: f64 = 0.4;
 
+/// Which finger, where it came down, and where it is.
+type Finger = (i32, (f32, f32), (f32, f32));
+
 pub struct Launcher {
 	pub w: i32,
 	pub h: i32,
@@ -413,8 +416,8 @@ pub struct Launcher {
 	mode: Mode,
 	watch: timepiece::Clock,
 	calc: calculator::Calculator,
-	/// All fingers, where they came down and where they are; and that they took a picture of the screen.
-	many: (Vec<(i32, (f32, f32), (f32, f32))>, bool),
+	/// All fingers; and that they took a picture of the screen.
+	many: (Vec<Finger>, bool),
 	shot: shot::Shot,
 	edit: editor::Editor,
 	panel: settings::Panel,
@@ -3011,7 +3014,7 @@ impl Launcher {
 						&& y > self.d.head as f32
 					{
 						self.grip = Grip::Letters;
-						self.to_letter(y);
+						self.roll_to_letter(y);
 						return;
 					}
 				}
@@ -3053,7 +3056,7 @@ impl Launcher {
 					}
 					Grip::Sheet => self.sheet.jump((self.from - y).clamp(0.0, self.h as f32)),
 					Grip::List => self.roll.drag(self.last.1 - y),
-					Grip::Letters => self.to_letter(y),
+					Grip::Letters => self.roll_to_letter(y),
 					Grip::Carry => {
 						self.over_at.x = x as i32 - self.over_at.w / 2;
 						self.over_at.y = y as i32 - self.over_at.h / 2;
@@ -3206,13 +3209,13 @@ impl Launcher {
 	fn tapped(&mut self) {
 		let hit = std::mem::replace(&mut self.hit, Hit::Nothing);
 		match (self.over.clone(), hit) {
-			(Over::Menu(rows), Hit::Item(i)) => return self.run(rows[i].1.clone()),
+			(Over::Menu(rows), Hit::Item(i)) => self.run(rows[i].1.clone()),
 			(Over::Folder(_, apps), Hit::Item(i)) => {
 				self.close_over();
-				return self.launch(&apps[i].1);
+				self.launch(&apps[i].1)
 			}
-			(Over::Folder(..), Hit::Inside) => return,
-			(Over::Menu(_) | Over::Folder(..), _) => return self.close_over(),
+			(Over::Folder(..), Hit::Inside) => (),
+			(Over::Menu(_) | Over::Folder(..), _) => self.close_over(),
 			(_, Hit::Home(id) | Hit::Drawer(id)) if id.starts_with("folder-") => {
 				let (_, r) = self.find(self.down.0, self.down.1);
 				self.open_folder(&id, r);
@@ -3430,7 +3433,7 @@ impl Launcher {
 				{
 					let under = places[i].0.clone();
 					self.cfg.set_places(&places);
-					self.cfg.into_folder(&id, &under);
+					self.cfg.put_in_folder(&id, &under);
 					return self.rearranged();
 				}
 				if let Some(o) = old {
@@ -3465,7 +3468,7 @@ impl Launcher {
 		self.rearranged();
 	}
 
-	fn to_letter(&mut self, y: f32) {
+	fn roll_to_letter(&mut self, y: f32) {
 		let (top, len) = (self.d.head as f32, (self.h - self.d.head) as f32);
 		let part = ((y - top) / len).clamp(0.0, 0.999);
 		let Some(&(c, at)) = self
