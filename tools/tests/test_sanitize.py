@@ -15,9 +15,19 @@ class Commands(unittest.TestCase):
 		for kind in sanitize.KINDS:
 			command, env = sanitize.command(kind, "aarch64-unknown-linux-gnu", "target")
 			self.assertIn(f"-Zsanitizer={kind}", env["RUSTFLAGS"].split())
-			self.assertIn("-Zbuild-std", command)
 			folders.add(command[command.index("--target-dir") + 1])
 		self.assertEqual(len(folders), len(sanitize.KINDS))
+
+	def test_the_standard_library_is_built_along_but_not_on_arm(self):
+		for kind in sanitize.KINDS:
+			command, env = sanitize.command(kind, "aarch64-unknown-linux-gnu", "target")
+			ready_made = "-Cunsafe-allow-abi-mismatch=sanitizer" in env["RUSTFLAGS"].split()
+			self.assertEqual(("-Zbuild-std" in command, ready_made), (kind != "hwaddress", kind == "hwaddress"))
+
+	def test_only_the_leak_sanitizer_looks_for_leaks(self):
+		for kind, name in (("address", "ASAN_OPTIONS"), ("hwaddress", "HWASAN_OPTIONS")):
+			_, env = sanitize.command(kind, "aarch64-unknown-linux-gnu", "target")
+			self.assertIn("detect_leaks=0", env[name].split(":"))
 
 	def test_flags_of_the_person_are_kept(self):
 		_, env = sanitize.command("thread", "x86_64-unknown-linux-gnu", "target", {"RUSTFLAGS": "-Cdebuginfo=2"})

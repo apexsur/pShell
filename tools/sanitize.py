@@ -2,7 +2,8 @@
 """Miri and the sanitizers: the tests again, each time in a way that shows mistakes which passing tests hide.
 
 They need a nightly Rust, the one in tools/nightly/rust-toolchain.toml. The standard library is built along, because
-the one that comes with Rust doesn't tell the sanitizers what it does.
+the one that comes with Rust doesn't tell the sanitizers what it does. Only hwaddress has to take that one: it uses
+parts of the library before it is ready to watch them, and crashes at the start.
 """
 
 import glob
@@ -16,7 +17,11 @@ from running import CI, ROOT, Failed, Skipped
 # What each one finds, as it is called in Rust, with its flags and its options while the tests run.
 KINDS = {
 	"address": ("memory used after it was freed, or beyond its end", [], "detect_leaks=0:strict_string_checks=1"),
-	"hwaddress": ("the same as address, on 64-bit ARM", ["-Clink-arg=-fuse-ld=lld"], ""),
+	"hwaddress": (
+		"the same as address, on 64-bit ARM",
+		["-Clink-arg=-fuse-ld=lld", "-Cunsafe-allow-abi-mismatch=sanitizer"],
+		"detect_leaks=0",
+	),
 	"leak": ("memory that is never freed", [], ""),
 	# Without the cfg, rustix asks the kernel itself, and the sanitizer doesn't see what the kernel writes.
 	"memory": (
@@ -26,6 +31,9 @@ KINDS = {
 	),
 	"thread": ("two threads at the same memory, and locks that can wait for each other", [], "second_deadlock_stack=1"),
 }
+
+# As in ASAN_OPTIONS.
+SHORT = {"address": "A", "hwaddress": "HWA", "leak": "L", "memory": "M", "thread": "T"}
 
 
 def nightly():
@@ -62,11 +70,12 @@ def command(kind, host, target, env=None):
 	_, flags, options = KINDS[kind]
 	more = {"RUSTFLAGS": " ".join([*(env or {}).get("RUSTFLAGS", "").split(), f"-Zsanitizer={kind}", *flags])}
 	if options:
-		more[f"{ {'address': 'A', 'leak': 'L', 'memory': 'M', 'thread': 'T'}[kind] }SAN_OPTIONS"] = options
+		more[f"{SHORT[kind]}SAN_OPTIONS"] = options
 	symbolizer = newest(glob.glob("/usr/bin/llvm-symbolizer*"))
 	if symbolizer:
-		more |= {f"{k}SAN_SYMBOLIZER_PATH": symbolizer for k in ("A", "HWA", "L", "M", "T")}
-	cargo = ["cargo", f"+{nightly()}", "test", "-Zbuild-std", "--quiet", "--locked", "--target", host]
+		more |= {f"{k}SAN_SYMBOLIZER_PATH": symbolizer for k in SHORT.values()}
+	std = [] if kind == "hwaddress" else ["-Zbuild-std"]
+	cargo = ["cargo", f"+{nightly()}", "test", *std, "--quiet", "--locked", "--target", host]
 	return [*cargo, "--target-dir", str(Path(target, f"sanitizer-{kind}"))], more
 
 
