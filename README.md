@@ -93,12 +93,18 @@ Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python
 
 ## For developers
 
-    cargo build --release --locked
-    cargo test --locked --config profile.test.opt-level=1
-    tools/licences.py --check
+`tools/dev` has a command for everything that CI checks, and `tools/dev --help` lists them:
+
+    tools/dev setup                   # once: switches on the Git hooks and says which programs are missing
+    tools/dev fmt                     # formats everything
+    tools/dev lint                    # runs every linter
+    tools/dev test [words]            # all tests, or those with these words in their names
+    tools/dev look                    # draws the main screens before and after your change
+    tools/dev check                   # everything a pull request has to pass, apart from the packages
 
 Preview without a phone, on Linux or a Mac:
 
+    cargo build --release --locked
     target/release/pshell --size 1080x2400 --picture home.png
     target/release/pshell --size 1280x800 --app-picture settings settings.png
 
@@ -109,18 +115,17 @@ Linux, for its own processor, the same commands make one that can:
     packaging/build.sh arm64          # also armhf and amd64
     packaging/build-deb.sh arm64
 
-Tests against a pretend modem, fingerprint reader and music player, on Linux:
+With Docker, `packaging/in.sh` builds the packages in the same systems as CI:
 
-    dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS \
-      FAKES=$PWD/tests/fakes.py cargo test with_ -- --ignored --test-threads=1'
+    packaging/in.sh arch packaging/build-arch.sh
+    packaging/in.sh alpine packaging/build-apk.sh
 
 `vm/start` opens an Arch Linux ARM test machine in QEMU and `vm/sync` puts your build in it;
 `vm/build.sh` makes its disk.
 
-To release, run `packaging/bump.sh 26.12.4` (the next version) and get that into `main`. Then, on
-GitHub, open **Actions > Packages > Run workflow**, tick **Publish the version in Cargo.toml as a new
-release** and run it. CI builds every package, makes the tag `v26.12.4` and publishes them. Pushing
-that tag yourself does the same.
+To release, run `packaging/bump.sh 26.12.4` (the next version) and get that into `main`. Then, on GitHub, open
+**Actions > Release > Run workflow**. CI builds every package and waits for an admin to approve them. Then it makes
+the tag `v26.12.4` and publishes them, with notes from the commits since the last version.
 
 | Folder | Holds |
 | --- | --- |
@@ -135,7 +140,9 @@ that tag yourself does the same.
 | `session/` | files for greetd, PAM, udev and login screens |
 | `packaging/` | Debian, Fedora, Arch, Alpine and Nix packages |
 | `docs/` | the guides, how it works, and pictures |
-| `tests/`, `tools/`, `vm/` | test stand-ins, the licence script, the README's pictures, the renderer of the logo, icons and wallpapers, the test machine |
+| `tests/`, `vm/` | test stand-ins, the test machine |
+| `tools/` | `dev` and what it uses, the Git hooks, the licence script, the README's pictures, the renderer of the logo, icons and wallpapers |
+| `.github/` | CI, and GitHub's rules and settings as files |
 
 ## Licence
 
