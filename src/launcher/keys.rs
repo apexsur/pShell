@@ -1100,11 +1100,26 @@ impl Launcher {
         let q = self.query.trim().to_lowercase();
         let hidden = self.cfg.list("hidden");
         let words: Vec<_> = q.split_whitespace().collect();
+        // In a folder they are only there. A search finds them all the same, and no folders.
+        self.groups.clear();
+        let mut inside: Vec<String> = vec![];
+        if q.is_empty() {
+            for (id, name, apps) in crate::config::groups(&self.cfg) {
+                if apps.iter().any(|a| self.app(a).is_some()) {
+                    inside.extend(apps);
+                    self.groups.push(App {
+                        id,
+                        name,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
         let mut found: Vec<(u8, usize)> = self
             .apps
             .iter()
             .enumerate()
-            .filter(|(_, a)| !hidden.contains(&a.id))
+            .filter(|(_, a)| !hidden.contains(&a.id) && !inside.contains(&a.id))
             .filter_map(|(i, a)| {
                 let n = a.name.to_lowercase();
                 let rank = if n.starts_with(&q) {
@@ -1118,7 +1133,10 @@ impl Launcher {
                     .all(|q| n.split_whitespace().any(|w| w.starts_with(q)))
                 {
                     3
-                } else if words.iter().all(|q| a.id.to_lowercase().contains(q)) {
+                } else if words.iter().all(|q| {
+                    a.id.to_lowercase().contains(q)
+                        || (crate::apps::also(&a.id).split(' ')).any(|w| w.starts_with(q))
+                }) {
                     4
                 } else {
                     return None;
@@ -1127,7 +1145,8 @@ impl Launcher {
             })
             .collect();
         found.sort();
-        self.listed = found.into_iter().map(|f| f.1).collect();
+        let folders = self.apps.len()..self.apps.len() + self.groups.len();
+        self.listed = folders.chain(found.into_iter().map(|f| f.1)).collect();
         self.unlight();
     }
 

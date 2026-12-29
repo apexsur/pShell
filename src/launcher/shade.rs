@@ -1060,11 +1060,25 @@ impl Launcher {
     }
 
     /// A new notification, or a new text for one that is there.
-    pub fn note(&mut self, n: Note) {
+    pub fn note(&mut self, mut n: Note) {
         if self.pane {
             return self.passed.push(pane::Pass::Note(n));
         }
         // Other programs' names are kept, so that Settings can offer to silence them.
+        // That of a hidden app says no more than that there is something.
+        let from = (self.apps.iter()).find(|a| a.id == n.from || a.name == n.app);
+        if from.is_some_and(|a| self.secret(&a.id)) {
+            if self.cfg.list("muted").contains(&n.app) {
+                return self.actions.push(Action::NoteGone(n.id));
+            }
+            n = Note {
+                app: String::new(),
+                from: String::new(),
+                title: "Notification".into(),
+                body: "From a hidden app".into(),
+                ..n
+            };
+        }
         if !n.app.is_empty()
             && !matches!(n.from.as_str(), "prefs" | "clock" | "call" | "screenshot")
         {

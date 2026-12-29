@@ -53,7 +53,7 @@ impl Launcher {
             id => id.to_owned(),
         };
         let a = &self.layers[Id::App as usize].s;
-        if (a.w, a.h) != (self.w, self.h) {
+        if (a.w, a.h) != (self.w, self.h) || self.secret(id.trim_start_matches('@')) {
             return;
         }
         let (cw, ch) = self.card_size();
@@ -124,6 +124,10 @@ impl Launcher {
             self.actions.push(Action::Save(vec!["knowsRecents"]));
         }
         self.hide_keys(true);
+        // It may have been hidden since.
+        let mut list = std::mem::take(&mut self.recents.list);
+        list.retain(|(id, _)| !self.secret(id.trim_start_matches('@')));
+        self.recents.list = list;
         let mut fly = None;
         if let Some(w) = &self.window {
             let from = [w.x.x, w.y.x, w.z.x];

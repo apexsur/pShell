@@ -23,6 +23,15 @@ pub struct App {
     pub file: PathBuf,
 }
 
+/// What else a search finds one of our own by, in small letters.
+pub fn also(id: &str) -> &'static str {
+    match id {
+        "calculator" => "converter units currency",
+        "clock" => "alarm timer stopwatch",
+        _ => "",
+    }
+}
+
 const BUNDLED: [(&str, &str, &str, u32); 19] = [
     ("calendar", "Calendar", "event", 0x1a73e8),
     ("calculator", "Calculator", "calculate", 0x3c7d3f),

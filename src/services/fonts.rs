@@ -7,6 +7,7 @@
 use crate::native::storage::{own, xdg};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// A family, and its files for normal, medium and strong text. One may be used for several.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,12 +26,52 @@ fn folder() -> PathBuf {
     own(xdg("XDG_CACHE_HOME", ".cache")).join("font")
 }
 
+/// Where a package says its font is, as that of Nix does. It is used until another one is chosen.
+static GIVEN: OnceLock<PathBuf> = OnceLock::new();
+
 /// Says where to look. Only at the very start: other threads may read the environment.
 pub fn begin() {
-    if std::env::var_os(VAR).is_none() {
-        // SAFETY: called before there is any other thread.
-        unsafe { std::env::set_var(VAR, folder()) }
+    if let Some(d) = std::env::var_os(VAR) {
+        let _ = GIVEN.set(d.into());
+        if !complete()
+            && let Err(e) = choose(None)
+        {
+            eprintln!("{e}");
+            return; // the kit looks into the given one itself
+        }
     }
+    // SAFETY: called before there is any other thread.
+    unsafe { std::env::set_var(VAR, folder()) }
+}
+/// The font that a package gave, as a family.
+fn given(dir: &Path) -> Option<Family> {
+    let (mut dirs, mut files) = (vec![dir.to_owned()], vec![]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else {
+                files.push(p);
+            }
+        }
+    }
+    let named = |n: &str| files.iter().find(|f| f.file_name().is_some_and(|f| f == n));
+    let one = |weight: &str| {
+        named(&format!("Inter-{weight}.otf"))
+            .or_else(|| named(&format!("Inter-{weight}.ttf")))
+            .or_else(|| named("Inter.ttc"))
+            .or_else(|| named("InterVariable.ttf"))
+            .cloned()
+    };
+    Some(Family {
+        name: "Inter".into(),
+        files: [one("Regular")?, one("Medium")?, one("SemiBold")?],
+    })
+}
+fn complete() -> bool {
+    let dir = folder();
+    (NAMES.iter()).all(|n| std::fs::File::open(dir.join(n)).is_ok())
 }
 
 /// The families that are installed and have letters for reading, by name.
@@ -99,7 +140,8 @@ fn families(list: &str) -> Vec<Family> {
 
 /// Puts a family where the kit finds it, or takes the last one away. The letters have to be loaded again after it.
 pub fn choose(f: Option<&Family>) -> Result<(), String> {
-    put(&folder(), f).map_err(|e| format!("The font couldn't be set: {e}"))
+    let own = GIVEN.get().filter(|_| f.is_none()).and_then(|d| given(d));
+    put(&folder(), f.or(own.as_ref())).map_err(|e| format!("The font couldn't be set: {e}"))
 }
 fn put(dir: &Path, f: Option<&Family>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -120,14 +162,9 @@ fn put(dir: &Path, f: Option<&Family>) -> std::io::Result<()> {
 
 /// At the start: the folder may have been cleaned, the font removed, or the settings may be from elsewhere.
 pub fn settle(name: &str) {
-    let dir = folder();
-    let there = |n: &str| std::fs::File::open(dir.join(n)).is_ok();
-    let good = NAMES.iter().filter(|n| there(n)).count();
     if name.is_empty() {
-        if good > 0 {
-            let _ = choose(None);
-        }
-    } else if good < NAMES.len() {
+        let _ = choose(None);
+    } else if !complete() {
         let all = installed();
         if let Err(e) = choose(all.iter().find(|f| f.name == name)) {
             eprintln!("{e}");
@@ -165,6 +202,19 @@ nonsense";
                 f("Lato-Bold.ttf")
             ]
         );
+    }
+
+    #[test]
+    fn the_font_of_a_package() {
+        let d = std::env::temp_dir().join(format!("pshell-given-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("truetype")).unwrap();
+        assert!(given(&d).is_none());
+        std::fs::write(d.join("truetype/Inter.ttc"), "x").unwrap();
+        std::fs::write(d.join("Inter-Medium.otf"), "x").unwrap();
+        let f = given(&d).unwrap().files;
+        assert_eq!(f[0], d.join("truetype/Inter.ttc"));
+        assert_eq!(f[1], d.join("Inter-Medium.otf"));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

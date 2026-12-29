@@ -245,6 +245,9 @@ enum Do {
     /// The page for this app's icon.
     ChangeIcon(String),
     Uninstall(String),
+    /// The page that names a folder, or finds one for an app.
+    Group(String),
+    Ungroup(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -414,6 +417,8 @@ pub struct Launcher {
     /// What was typed into the search field, and which apps that leaves in the list.
     query: String,
     listed: Vec<usize>,
+    /// The folders of the app list. In `listed` they count on after the apps.
+    groups: Vec<App>,
     want_keys: bool,
     keys: keys::Keys,
     shade: shade::Shade,
@@ -654,6 +659,7 @@ impl Launcher {
             panel: settings::Panel::default(),
             query: String::new(),
             listed: vec![],
+            groups: vec![],
             want_keys: false,
             keys: keys::Keys::new(),
             shade: shade::Shade::new(),
@@ -1021,6 +1027,19 @@ impl Launcher {
     }
     fn app(&self, id: &str) -> Option<&App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// An app or a folder of the app list.
+    fn entry(&self, i: usize) -> &App {
+        let n = self.apps.len();
+        if i < n {
+            &self.apps[i]
+        } else {
+            &self.groups[i - n]
+        }
+    }
+    /// Hidden, and nobody is to see that it is there.
+    fn secret(&self, id: &str) -> bool {
+        self.cfg.on("hideLock") && self.cfg.list("hidden").iter().any(|h| h == id)
     }
     fn dock(&self) -> Vec<String> {
         if dockless(&self.cfg) {
@@ -1834,8 +1853,11 @@ impl Launcher {
         }
         for i in 0..self.listed.len() {
             let a = self.listed[i];
-            let (id, r) = (self.apps[a].id.clone(), self.slot(i));
+            let (id, r) = (self.entry(a).id.clone(), self.slot(i));
             self.draw_app(Id::Sheet, &id, r.x + r.w / 2, r.y + self.px(10.0), r.w, ink);
+            if a >= self.apps.len() {
+                continue; // folders come before the alphabet
+            }
             let c = self.apps[a].name.chars().next().map_or('#', |c| {
                 if c.is_alphabetic() {
                     c.to_uppercase().next().unwrap_or(c)
@@ -2390,6 +2412,11 @@ impl Launcher {
             // The settings ask, and know what it came with.
             Do::ChangeIcon(id) => self.show("prefs", &format!("Icon:{id}")),
             Do::Uninstall(id) => self.show("prefs", &format!("Apps:{id}")),
+            Do::Group(id) => self.show("prefs", &format!("Folder:{id}")),
+            Do::Ungroup(id) => {
+                crate::config::ungroup(&mut self.cfg, &id);
+                self.regrouped();
+            }
             Do::AddHome(id) => {
                 self.pin_places();
                 self.cfg.add_home(&id);
@@ -2400,12 +2427,23 @@ impl Launcher {
                 self.cfg.remove_home(&id);
                 self.rearranged();
             }
+            Do::OutOfFolder(f, id) if f.starts_with(crate::config::GROUP) => {
+                crate::config::regroup(&mut self.cfg, &id, None);
+                self.regrouped();
+            }
             Do::OutOfFolder(f, id) => {
                 self.pin_places();
                 self.cfg.out_of_folder(&f, &id);
                 self.rearranged();
             }
         }
+    }
+
+    /// The folders of the app list are others now.
+    fn regrouped(&mut self) {
+        self.faces.retain(|id, _| !id.starts_with("folder-"));
+        self.apps_again();
+        self.actions.push(Action::Save(vec!["folders"]));
     }
 
     /// Keeps the others where they are when one comes or goes.
@@ -2517,7 +2555,7 @@ impl Launcher {
                     (Hit::Nothing, Rect::default())
                 };
             }
-            for (i, a) in self.listed.iter().map(|a| &self.apps[*a]).enumerate() {
+            for (i, a) in self.listed.iter().map(|a| self.entry(*a)).enumerate() {
                 let r = self.slot(i);
                 let r = Rect::new(r.x, r.y - self.roll.x as i32, r.w, r.h);
                 if r.has(x, y) {
@@ -2979,7 +3017,9 @@ impl Launcher {
         if self.grip == Grip::Held {
             let id = match &self.hit {
                 Hit::Home(id) => id.clone(),
-                Hit::Drawer(id) if !self.cfg.list("home").contains(id) => {
+                Hit::Drawer(id)
+                    if !id.starts_with("folder-") && !self.cfg.list("home").contains(id) =>
+                {
                     let id = id.clone();
                     self.pin_places();
                     self.cfg.add_home(&id);
@@ -3110,7 +3150,7 @@ impl Launcher {
             }
             (Over::Folder(..), Hit::Inside) => return,
             (Over::Menu(_) | Over::Folder(..), _) => return self.close_over(),
-            (_, Hit::Home(id)) if id.starts_with("folder-") => {
+            (_, Hit::Home(id) | Hit::Drawer(id)) if id.starts_with("folder-") => {
                 let (_, r) = self.find(self.down.0, self.down.1);
                 self.open_folder(&id, r);
             }
@@ -3183,7 +3223,9 @@ impl Launcher {
             }
             (Over::None, Hit::Home(id)) => {
                 let mut m = vec![];
-                if !id.starts_with("folder-") {
+                if id.starts_with("folder-") {
+                    m.push(("Rename", "edit", Do::Group(id.clone())));
+                } else {
                     m.push(("Change icon", "edit", Do::ChangeIcon(id.clone())));
                 }
                 if !id.starts_with("folder-") && self.dock_room(&id) {
@@ -3192,6 +3234,14 @@ impl Launcher {
                 m.push(("Remove from home screen", "close", Do::Remove(id)));
                 self.menu(m, r);
                 self.grip = Grip::Held;
+            }
+            (Over::None, Hit::Drawer(id)) if id.starts_with("folder-") => {
+                let m = vec![
+                    ("Name and apps", "edit", Do::Group(id.clone())),
+                    ("Remove folder", "close", Do::Ungroup(id)),
+                ];
+                self.menu(m, r);
+                self.grip = Grip::Dead;
             }
             (Over::None, Hit::Drawer(id)) => {
                 let on_home = self.cfg.list("home").contains(&id);
@@ -3202,6 +3252,7 @@ impl Launcher {
                 if !on_home {
                     m.push(("Add to home screen", "home", Do::AddHome(id.clone())));
                 }
+                m.push(("Put in a folder", "folder", Do::Group(id.clone())));
                 // Without the settings nothing could be shown again.
                 if id != "settings" {
                     m.push(("Hide app", "visibility_off", Do::Hide(id.clone())));

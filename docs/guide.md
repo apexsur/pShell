@@ -72,7 +72,15 @@ that off.
 ## Apps
 
 Apps that are installed or removed appear and disappear by themselves, within a few seconds. Hold one in the app drawer to
-hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and shows hidden apps again.
+hide it, to put it in a folder or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and
+**Hidden apps** there opens them or shows them again.
+
+Folders come first in the app drawer. Hold one to change its name and what is in it. A search also finds the apps in
+folders.
+
+**Hidden apps > Ask for the lock** wants your PIN or password before it shows which apps are hidden. They also stay out
+of the recent apps, and their notifications only say that there is one. Their files are not encrypted.
+
 Removing a package asks for your password, and needs `sudo` or `doas`.
 
 Hold an icon and drag it to put it elsewhere, also into the dock, out of it and within it. The dock holds five.

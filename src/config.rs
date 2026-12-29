@@ -30,7 +30,7 @@ fn defaults() -> Map<String, Value> {
     let v = json!({
         "seed": "#4285f4", "style": "harpia", "dark": true, "wallpaper": "harpia", "wallpaperInk": "", "wallpaperDaily": false, "wallpaperDay": "", "iconFamily": true,
         "columns": 4, "rows": 4, "drawerColumns": 5, "labels": true, "showSearch": true, "showGlance": true, "clock24": true,
-        "hidden": [], "corners": 1.0,
+        "hidden": [], "hideLock": false, "corners": 1.0,
         "home": ["calculator", "clock", "files", "notes", "settings"],
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
         "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
@@ -262,6 +262,7 @@ impl Config {
                 .as_object()
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default();
+            regroup(self, id, None);
             for f in folders {
                 if self.folder(&f).is_some_and(|f| f.1.iter().any(|a| a == id)) {
                     self.out_of_folder(&f, id);
@@ -455,6 +456,41 @@ mod tests {
     }
 
     #[test]
+    fn folders_in_the_app_list() {
+        let mut c = Config::load(Path::new("/nonexistent"));
+        new_group(&mut c, "Tools", "notes");
+        new_group(&mut c, "Games", "mines");
+        let ids: Vec<_> = groups(&c).into_iter().map(|g| (g.0, g.1)).collect();
+        let (games, tools) = (format!("{GROUP}2"), format!("{GROUP}1"));
+        assert_eq!(
+            ids,
+            [
+                (games.clone(), "Games".into()),
+                (tools.clone(), "Tools".into())
+            ]
+        );
+        // From one to the other, which leaves nothing in the first.
+        regroup(&mut c, "mines", Some(&tools));
+        assert_eq!(
+            groups(&c),
+            [(
+                tools.clone(),
+                "Tools".into(),
+                vec!["notes".into(), "mines".into()]
+            )]
+        );
+        rename_folder(&mut c, &tools, "All sorts");
+        // The home screen has nothing to do with it.
+        let home = c.list("home");
+        c.hide("mines", true);
+        assert_eq!(groups(&c)[0].2, ["notes"]);
+        assert_eq!(c.list("home"), home);
+        assert_eq!(c.folder(&tools).unwrap().0, "All sorts");
+        ungroup(&mut c, &tools);
+        assert!(groups(&c).is_empty());
+    }
+
+    #[test]
     fn our_wallpapers_are_found_where_they_are_now() {
         let f = std::env::temp_dir().join(format!("pshell-moved-{}", std::process::id()));
         let old = r#"{"wallpaper": "file:///usr/share/pshellmaterial/wallpapers/a.jpg"}"#;
@@ -584,6 +620,69 @@ pub fn hide(cfg: &mut Settings, id: &str, on: bool) {
     });
     c.hide(id, on);
     cfg.all = c.0.all;
+}
+
+/// How the ids of folders in the app list start. They are kept with those of the home screen.
+pub const GROUP: &str = "folder-list-";
+
+/// The folders of the app list: id, name and apps, by name.
+pub fn groups(cfg: &Settings) -> Vec<(String, String, Vec<String>)> {
+    let mut all: Vec<_> = (cfg.all["folders"].as_object().into_iter().flatten())
+        .filter(|(id, _)| id.starts_with(GROUP))
+        .map(|(id, f)| {
+            let name = f["name"].as_str().unwrap_or_default();
+            (id.clone(), name.to_owned(), strings(&f["apps"]))
+        })
+        .collect();
+    all.sort_by_key(|g| (g.1.to_lowercase(), g.0.clone()));
+    all
+}
+/// Puts an app into a folder of the app list, or with None back beside them. It is in one at most.
+pub fn regroup(cfg: &mut Settings, app: &str, to: Option<&str>) {
+    let Some(all) = cfg.all.get_mut("folders").and_then(Value::as_object_mut) else {
+        return;
+    };
+    all.retain(|id, f| {
+        if !id.starts_with(GROUP) {
+            return true;
+        }
+        let mut apps = strings(&f["apps"]);
+        let had = apps.len();
+        apps.retain(|a| a != app);
+        let left = apps.len() < had;
+        if to == Some(id) {
+            apps.push(app.into());
+        }
+        // One that just lost its last app goes; a new one may still be empty.
+        let stays = !(left && apps.is_empty());
+        f["apps"] = json!(apps);
+        stays
+    });
+}
+/// A new folder in the app list, with this app in it.
+pub fn new_group(cfg: &mut Settings, name: &str, app: &str) {
+    let used = (groups(cfg).iter())
+        .filter_map(|g| g.0.strip_prefix(GROUP)?.parse::<u32>().ok())
+        .max();
+    let id = format!("{GROUP}{}", used.unwrap_or(0) + 1);
+    if let Some(all) = cfg.all.get_mut("folders").and_then(Value::as_object_mut) {
+        all.insert(id.clone(), json!({"name": name, "apps": []}));
+    }
+    regroup(cfg, app, Some(&id));
+}
+/// Any folder, also of the home screen.
+pub fn rename_folder(cfg: &mut Settings, id: &str, name: &str) {
+    if let Some(f) = cfg.all["folders"].get_mut(id) {
+        f["name"] = name.into();
+    }
+}
+/// The folder goes, its apps are in the list again.
+pub fn ungroup(cfg: &mut Settings, id: &str) {
+    if id.starts_with(GROUP)
+        && let Some(all) = cfg.all.get_mut("folders").and_then(Value::as_object_mut)
+    {
+        all.remove(id);
+    }
 }
 
 /// Everything back as it was, except that the setup was done.

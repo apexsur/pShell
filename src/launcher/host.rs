@@ -231,6 +231,10 @@ impl Launcher {
                     self.passed.push(pane::Pass::Edit(what.into()))
                 }
                 Out::Go("edit", what) => self.edit_file(what.into()),
+                Out::Go("app", id) => {
+                    let from = Rect::new(self.w / 2, self.h / 2, 1, 1);
+                    self.open_with(&id, from, "");
+                }
                 Out::Go(id, what) => {
                     let from = Rect::new(self.w / 2, self.h / 2, 1, 1);
                     self.open_with(id, from, &what);

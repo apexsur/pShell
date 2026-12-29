@@ -5,6 +5,7 @@ use super::storage::{self as disk, bytes};
 use super::*;
 use crate::apps::App as Program;
 use crate::apps::remove::{self, Source};
+use crate::config;
 use crate::display::Mode;
 use crate::draw::signs;
 use crate::draw::surface::Rect;
@@ -689,6 +690,8 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Android" => ("Android apps", &[]),
         "Storage" => ("Storage", &[]),
         "Font" => ("Font", &[]),
+        "Hidden" => ("Hidden apps", &[]),
+        "Folder" => ("Folder", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -737,6 +740,12 @@ const FORGET: u16 = 10;
 const SHARE: u16 = 90;
 const FONTS: u16 = 91;
 const FONT: u16 = 92;
+const HIDDEN: u16 = 93; // 0 the page, 1 asks for the lock, 2 whether it asks at all
+const LAUNCH: u16 = 94;
+const GROUP: u16 = 95; // a folder for the app; -1 is none
+const NAMED: u16 = 96; // the name is typed
+const MEMBER: u16 = 97; // an app, in the folder or not
+const UNGROUP: u16 = 98;
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -783,6 +792,8 @@ enum Ask {
     Join(Net),
     /// Its password for another phone: asks for the lock first, then shows it as a picture.
     Share(Net, Option<Pic>),
+    /// The hidden apps.
+    Reveal,
     Lock(Method),
     Add,
     Remove(Person),
@@ -799,6 +810,7 @@ struct Blued(Result<(), String>);
 struct From(String, Result<Source, String>);
 struct Joined(Result<(), String>);
 struct Shared(Result<Pic, String>);
+struct Revealed(Result<(), String>);
 /// Whether the account's password can unlock.
 pub(crate) struct Able(pub(crate) Result<(), String>);
 struct Did(Result<(), String>);
@@ -844,6 +856,8 @@ pub struct Prefs {
     themes: Vec<String>,
     /// The fonts there are, once that is known.
     fonts: Option<Vec<Family>>,
+    /// The lock was opened for the hidden apps, until the page is left.
+    revealed: bool,
     /// My own picture.
     face: Option<Pic>,
     small: pictures::Small,
@@ -866,7 +880,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 23] = [
+pub const PAGES: [&str; 25] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -890,6 +904,8 @@ pub const PAGES: [&str; 23] = [
     "IconPicker",
     "Icon",
     "Font",
+    "Hidden",
+    "Folder",
 ];
 
 fn press(title: &str, look: Look, m: Msg) -> (String, Look, Msg) {
@@ -904,6 +920,18 @@ fn field(id: u16, hint: &str, text: &str, secret: bool) -> Item {
         lines: 1,
         digits: false,
     }
+}
+
+/// Whether this unlocks the phone. Slow on purpose.
+fn opens(dir: &std::path::Path, secret: &str) -> Result<(), String> {
+    let mut v = Vault::load(dir);
+    if !v.secure() || v.verify(secret, false) {
+        return Ok(());
+    }
+    Err(match v.wait() {
+        0 => "That was wrong".into(),
+        s => format!("Try again in {s} seconds"),
+    })
 }
 
 /// A QR code as a picture: always dark on light, with the light edge that cameras need.
@@ -940,6 +968,8 @@ impl Prefs {
         *self = Prefs {
             from: if page == "Font" {
                 "Display"
+            } else if page == "Hidden" {
+                "Apps"
             } else if page == "IconPicker" {
                 "Icons"
             } else if page == "Icon" {
@@ -1474,6 +1504,130 @@ impl Prefs {
         ));
     }
 
+    fn hidden_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let (locks, safe) = (cx.cfg.on("hideLock"), self.secure(cx) != Method::Swipe);
+        if locks && safe && !self.revealed {
+            body.push(Item::row(
+                "lock",
+                "Show them",
+                "With what unlocks your phone",
+                (HIDDEN, 1),
+            ));
+            return;
+        }
+        let hidden = cx.cfg.list("hidden");
+        let row = |(i, a): (usize, &Program)| {
+            let i = i as i64;
+            Item::Row(Row {
+                glyph: (GLYPHS.iter().copied())
+                    .find(|g| *g == a.glyph)
+                    .unwrap_or("apps"),
+                title: a.name.clone(),
+                end: End::Buttons(vec![("add", (HIDE, i))]),
+                msg: Some((LAUNCH, i)),
+                ..Default::default()
+            })
+        };
+        let there = cx.apps.iter().enumerate();
+        body.extend(there.filter(|a| hidden.contains(&a.1.id)).map(row));
+        body.push(Item::text(if hidden.is_empty() {
+            "No app is hidden. Hold one in the app list to hide it."
+        } else {
+            "Tap one to open it. The plus puts it back into the app list."
+        }));
+        body.push(Item::switch(
+            "lock",
+            "Ask for the lock",
+            if safe {
+                "Before this page shows them. They also stay out of recent apps, and their notifications don't say what they are."
+            } else {
+                "Set a PIN or password under Lock screen first."
+            },
+            locks && safe,
+            (HIDDEN, 2),
+        ));
+        body.push(Item::text(
+            "This hides them from someone who holds your unlocked phone. Their files are not encrypted.",
+        ));
+    }
+
+    /// For an app: in which folder of the app list it is. For a folder: its name and what is in it.
+    fn folder_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let all = config::groups(cx.cfg);
+        if !self.app.starts_with("folder-") {
+            for (i, (_, name, apps)) in all.iter().enumerate() {
+                let on = apps.contains(&self.app);
+                body.push(Item::Row(Row {
+                    glyph: "folder",
+                    title: name.clone(),
+                    sub: match apps.len() {
+                        1 => "1 app".into(),
+                        n => format!("{n} apps"),
+                    },
+                    on,
+                    msg: Some((GROUP, i as i64)),
+                    ..Default::default()
+                }));
+            }
+            if all.iter().any(|g| g.2.contains(&self.app)) {
+                body.push(Item::row(
+                    "close",
+                    "In no folder",
+                    "Back into the list",
+                    (GROUP, -1),
+                ));
+            }
+            body.push(Item::Head("New folder".into()));
+        }
+        body.push(field(0, "Name", &self.fields[0], false));
+        let own = all.iter().find(|g| g.0 == self.app);
+        let ok = if self.app.starts_with("folder-") {
+            "Rename"
+        } else {
+            "Create"
+        };
+        let mut b = vec![press(ok, Look::Filled, (NAMED, 0))];
+        if own.is_some() {
+            b.insert(0, press("Remove folder", Look::Quiet, (UNGROUP, 0)));
+        }
+        body.push(Item::Buttons(b));
+        if let Some((_, _, apps)) = own {
+            body.push(Item::Head("Apps in it".into()));
+            let hidden = cx.cfg.list("hidden");
+            let there = cx.apps.iter().enumerate();
+            body.extend(there.filter(|a| !hidden.contains(&a.1.id)).map(|(i, a)| {
+                let g = GLYPHS.iter().copied().find(|g| *g == a.glyph);
+                Item::switch(
+                    g.unwrap_or("apps"),
+                    a.name.clone(),
+                    "",
+                    apps.contains(&a.id),
+                    (MEMBER, i as i64),
+                )
+            }));
+        }
+    }
+    /// The folders changed. `ends`: that was all there is to do here.
+    fn regrouped(&mut self, ends: bool, cx: &mut Cx) {
+        cx.out.extend([Out::Save(vec!["folders"]), Out::Reload]);
+        if ends {
+            cx.out.push(Out::Close);
+        }
+    }
+    fn name_folder(&mut self, cx: &mut Cx) {
+        let name = self.fields[0].trim().to_owned();
+        if name.is_empty() {
+            self.note = "Type a name first".into();
+            return;
+        }
+        if self.app.starts_with("folder-") {
+            config::rename_folder(cx.cfg, &self.app, &name);
+        } else {
+            config::new_group(cx.cfg, &name, &self.app);
+        }
+        self.regrouped(true, cx);
+    }
+
     fn font_page(&self, body: &mut Vec<Item>, cx: &Cx) {
         let now = cx.cfg.str("font");
         let row = |name: &str, sub: &str, on: bool, n: i64| {
@@ -1633,6 +1787,15 @@ impl Prefs {
         ));
     }
 
+    /// Asks for what unlocks the phone.
+    fn key(&self, cx: &Cx) -> Vec<Item> {
+        let typed = &self.fields[0];
+        match self.secure(cx) {
+            Method::Swipe => vec![],
+            Method::Pin => vec![pin(field(0, "Your PIN", typed, true))],
+            Method::Password => vec![field(0, "Your phone's password", typed, true)],
+        }
+    }
     fn dialog(&self, cx: &Cx) -> Option<Dialog> {
         if let Some(s) = cx.sys.display.left {
             let s = if s == 1 {
@@ -1689,14 +1852,8 @@ impl Prefs {
                     ],
                 });
             }
-            Ask::Share(n, None) => {
-                let b = match self.secure(cx) {
-                    Method::Swipe => vec![],
-                    Method::Pin => vec![pin(field(0, "Your PIN", f(0), true))],
-                    Method::Password => vec![field(0, "Your phone's password", f(0), true)],
-                };
-                (format!("Share {}", n.name()), b, "Show")
-            }
+            Ask::Share(n, None) => (format!("Share {}", n.name()), self.key(cx), "Show"),
+            Ask::Reveal => ("Hidden apps".into(), self.key(cx), "Show"),
             Ask::Lock(to) => {
                 let now = self.secure(cx);
                 let mut b = vec![];
@@ -1821,17 +1978,16 @@ impl Prefs {
             Ask::Share(n, None) => {
                 let (n, dir) = (n.clone(), cx.cfg.dir().to_owned());
                 cx.work(move || {
-                    let mut v = Vault::load(&dir);
-                    let may = !v.secure() || v.verify(&f[0], false);
-                    Shared(if may {
-                        wifi::password(&n).and_then(|p| code(&wifi::invites(&n, &p)))
-                    } else {
-                        Err(match v.wait() {
-                            0 => "That was wrong".into(),
-                            s => format!("Try again in {s} seconds"),
-                        })
-                    })
+                    Shared(
+                        opens(&dir, &f[0])
+                            .and_then(|()| wifi::password(&n))
+                            .and_then(|p| code(&wifi::invites(&n, &p))),
+                    )
                 });
+            }
+            Ask::Reveal => {
+                let dir = cx.cfg.dir().to_owned();
+                cx.work(move || Revealed(opens(&dir, &f[0])));
             }
             Ask::Lock(to) => {
                 if *to == Method::Pin && f[1] != f[2] {
@@ -2275,6 +2431,15 @@ impl App for Prefs {
             self.from = "Icons";
             return;
         }
+        if name == "Folder" {
+            self.app = about.into();
+            self.go(name, cx);
+            let named = cx.cfg.all["folders"]
+                .get(about)
+                .and_then(|f| f["name"].as_str());
+            self.fields[0] = named.unwrap_or_default().into();
+            return;
+        }
         self.go(name, cx);
         if name == "Apps"
             && let Some(a) = cx.apps.iter().find(|a| a.id == about).cloned()
@@ -2337,6 +2502,8 @@ impl App for Prefs {
             "About" => self.about(&mut body, cx),
             "Storage" => self.storage(&mut body),
             "Font" => self.font_page(&mut body, cx),
+            "Hidden" => self.hidden_page(&mut body, cx),
+            "Folder" => self.folder_page(&mut body, cx),
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
@@ -2434,9 +2601,7 @@ impl App for Prefs {
                     let i = i as i64;
                     let own = a.file.as_os_str().is_empty();
                     let mut end = vec![];
-                    if hidden.contains(&a.id) {
-                        end.push(("add", (HIDE, i)));
-                    } else if a.id != "settings" {
+                    if a.id != "settings" {
                         end.push(("visibility_off", (HIDE, i)));
                     }
                     if !own {
@@ -2458,19 +2623,31 @@ impl App for Prefs {
                     })
                 };
                 let all = || cx.apps.iter().enumerate();
-                if !hidden.is_empty() {
-                    body.push(Item::Head("Hidden".into()));
-                    body.extend(all().filter(|a| hidden.contains(&a.1.id)).map(row));
-                }
+                body.push(Item::row(
+                    "visibility_off",
+                    "Hidden apps",
+                    if cx.cfg.on("hideLock") {
+                        "Behind your lock".into()
+                    } else {
+                        match all().filter(|a| hidden.contains(&a.1.id)).count() {
+                            0 => "None".into(),
+                            n => n.to_string(),
+                        }
+                    },
+                    (HIDDEN, 0),
+                ));
                 body.push(Item::Head("In the app list".into()));
                 body.extend(all().filter(|a| !hidden.contains(&a.1.id)).map(row));
                 body.push(Item::text(
-                    "The crossed-out eye hides an app, the plus shows it again. Hidden apps stay installed.",
+                    "The crossed-out eye hides an app. It stays installed, and is under Hidden apps.",
                 ));
             }
             "IconPicker" => {
                 let custom = &cx.cfg.all["icons"];
-                body.extend(cx.apps.iter().enumerate().map(|(i, a)| {
+                let secret =
+                    |a: &Program| cx.cfg.on("hideLock") && cx.cfg.list("hidden").contains(&a.id);
+                let shown = cx.apps.iter().enumerate().filter(|a| !secret(a.1));
+                body.extend(shown.map(|(i, a)| {
                     let g = GLYPHS
                         .iter()
                         .copied()
@@ -2683,6 +2860,47 @@ impl App for Prefs {
             CODE => {
                 self.code = None;
                 blue::answer(n == 1);
+            }
+            HIDDEN if n == 2 => {
+                if self.secure(cx) != Method::Swipe {
+                    let on = !cx.cfg.on("hideLock");
+                    self.revealed = true; // whoever turned it on sees them already
+                    self.set("hideLock", on, cx);
+                }
+            }
+            HIDDEN => {
+                if n == 0 {
+                    self.go("Hidden", cx);
+                }
+                if cx.cfg.on("hideLock") && self.secure(cx) != Method::Swipe {
+                    self.ask(Ask::Reveal, Some(0), cx);
+                }
+            }
+            LAUNCH => {
+                if let Some(a) = cx.apps.get(at) {
+                    cx.out.push(Out::Go("app", a.id.clone()));
+                }
+            }
+            GROUP => {
+                let all = config::groups(cx.cfg);
+                let to = all.get(at).filter(|_| n >= 0).map(|g| g.0.as_str());
+                config::regroup(cx.cfg, &self.app, to);
+                self.regrouped(true, cx);
+            }
+            NAMED => self.name_folder(cx),
+            UNGROUP => {
+                config::ungroup(cx.cfg, &self.app);
+                self.regrouped(true, cx);
+            }
+            MEMBER => {
+                if let Some(a) = cx.apps.get(at).map(|a| a.id.clone()) {
+                    let all = config::groups(cx.cfg);
+                    let own = all.iter().find(|g| g.0 == self.app);
+                    let out = own.is_some_and(|g| g.2.contains(&a));
+                    let last = out && own.is_some_and(|g| g.2.len() == 1);
+                    config::regroup(cx.cfg, &a, (!out).then_some(self.app.as_str()));
+                    self.regrouped(last, cx);
+                }
             }
             FONTS => self.go("Font", cx),
             FONT => {
@@ -2942,6 +3160,9 @@ impl App for Prefs {
             cx.focus(None);
             return;
         }
+        if self.page == "Folder" {
+            return self.name_folder(cx);
+        }
         let order: &[u16] = match self.ask {
             Ask::Lock(Method::Pin) => &[0, 1, 2],
             Ask::Lock(Method::Password) => &[0, 1],
@@ -2963,7 +3184,7 @@ impl App for Prefs {
             // Back from a search first leaves the search.
             self.query.clear();
             cx.focus(None);
-        } else if self.from.is_empty() && self.two_panes(cx) {
+        } else if self.page == "Folder" || self.from.is_empty() && self.two_panes(cx) {
             cx.out.push(Out::Close);
         } else if self.from.is_empty() {
             cx.out.push(Out::Go("settings", String::new()));
@@ -2975,6 +3196,7 @@ impl App for Prefs {
     fn left(&mut self, cx: &mut Cx) {
         // Passwords that were typed don't stay.
         (self.ask, self.fields) = (Ask::Nothing, Default::default());
+        self.revealed = false;
         self.fingers.stop();
         self.blue_rests("");
         (self.code, self.joins) = (None, String::new());
@@ -3055,6 +3277,17 @@ impl App for Prefs {
                 (Ok(p), Ask::Share(_, pic)) => *pic = Some(p.clone()),
                 (Err(e), _) => self.note = e.clone(),
                 _ => {} // closed meanwhile
+            }
+        } else if let Some(Revealed(r)) = r.downcast_ref() {
+            self.busy = false;
+            self.fields = Default::default();
+            match r {
+                Ok(()) if matches!(self.ask, Ask::Reveal) => {
+                    self.ask(Ask::Nothing, None, cx);
+                    self.revealed = true;
+                }
+                Ok(()) => {}
+                Err(e) => self.note = e.clone(),
             }
         } else if let Some(Able(a)) = r.downcast_ref() {
             self.able = Some(a.clone());

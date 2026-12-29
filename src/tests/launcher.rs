@@ -5054,6 +5054,134 @@ fn hidden_apps_are_nowhere() {
 }
 
 #[test]
+fn folders_come_first_in_the_app_list() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let n = a.l.listed.len();
+    crate::config::new_group(&mut a.l.cfg.0, "Tools", "files");
+    let id = crate::config::groups(&a.l.cfg)[0].0.clone();
+    crate::config::regroup(&mut a.l.cfg.0, "notes", Some(&id));
+    a.l.reload();
+    // Two apps are in it now, and it is one more.
+    assert_eq!(a.l.listed.len(), n - 1);
+    assert_eq!(a.l.entry(a.l.listed[0]).id, id);
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.0);
+    let r = a.l.slot(0);
+    let (x, y) = r.middle();
+    // It opens where it is, and an app in it opens from there.
+    a.tap(x, y);
+    a.wait(0.5);
+    let Over::Folder(f, apps) = a.l.over.clone() else {
+        panic!("no folder: {:?}", a.l.over);
+    };
+    assert_eq!((f, apps.len()), (id.clone(), 2));
+    // Held, it offers what goes with a folder, and it can't be carried to the home screen.
+    a.l.close_over();
+    a.wait(0.5);
+    a.down(x, y);
+    a.wait(0.8);
+    let Over::Menu(rows) = a.l.over.clone() else {
+        panic!("no menu");
+    };
+    assert_eq!(rows[1].1, Do::Ungroup(id.clone()));
+    a.up(x, y);
+    a.l.close_over();
+    // A search goes into it, and shows no folders.
+    a.l.query = "files".into();
+    a.l.search();
+    assert_eq!(a.l.entry(a.l.listed[0]).id, "files");
+    a.l.query = "tools".into();
+    a.l.search();
+    assert!(!a.l.listed.iter().any(|i| a.l.entry(*i).id == id));
+    a.l.query.clear();
+    a.l.run(Do::OutOfFolder(id.clone(), "files".into()));
+    a.l.run(Do::Ungroup(id));
+    assert_eq!(a.l.listed.len(), n);
+}
+
+#[test]
+fn hidden_apps_need_the_pin() {
+    let (mut a, d) = pinned("hiddenapps", 412, 869);
+    a.l.cfg
+        .all
+        .insert("hidden".into(), serde_json::json!(["mines"]));
+    a.l.cfg.all.insert("hideLock".into(), true.into());
+    a.l.reload();
+    let seen = |a: &Hand| a.rows().iter().any(|r| r == "Mines");
+    a.l.show("prefs", "Hidden");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    for (pin, opens) in [("9999", false), ("1234", true)] {
+        a.choose((93, 1));
+        assert!(a.l.host_asks());
+        a.write(pin);
+        a.l.typed(Key::Enter);
+        a.until("an answer", |a| !a.l.host_asks() || a.prefs().view.dialog.as_ref().is_some_and(|d| {
+            d.body.iter().any(|i| matches!(i, crate::native::Item::Text { text, .. } if text.starts_with("That was")))
+        }));
+        assert_eq!(seen(&a), opens, "{pin}");
+        if a.l.host_asks() {
+            a.choose((12, 0));
+            a.wait(1.1);
+        }
+    }
+    // Whoever comes back later has to give it again, and the list of icons doesn't tell.
+    a.l.show("prefs", "IconPicker");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    a.l.show("prefs", "Hidden");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_search_knows_other_words() {
+    let mut a = launcher(412, 892, 0, &[]);
+    for (q, id) in [
+        ("conver", "calculator"),
+        ("currency", "calculator"),
+        ("alarm", "clock"),
+    ] {
+        a.l.query = q.into();
+        a.l.search();
+        assert_eq!(a.l.entry(a.l.listed[0]).id, id, "{q}");
+    }
+}
+
+#[test]
+fn locked_away_apps_say_nothing() {
+    let mut a = launcher(412, 892, 0, &[("hidden", serde_json::json!(["files"]))]);
+    let note = |id| Note {
+        id,
+        app: "Files".into(),
+        from: "files".into(),
+        title: "Secret".into(),
+        body: "Very".into(),
+        opens: true,
+        urgent: false,
+    };
+    a.l.note(note(1));
+    assert_eq!(a.l.shade.notes[0].title, "Secret");
+    a.l.cfg.all.insert("hideLock".into(), true.into());
+    a.l.cfg
+        .all
+        .insert("notifiers".into(), serde_json::json!([]));
+    a.l.note(note(2));
+    let n = &a.l.shade.notes[0];
+    assert_eq!((n.title.as_str(), n.app.as_str()), ("Notification", ""));
+    assert!(!n.body.contains("Very") && n.from.is_empty());
+    // Its name isn't kept for the settings either.
+    assert!(a.l.cfg.list("notifiers").is_empty());
+    // Nor is its card among the recent apps.
+    a.l.recents.list.push(("@files".into(), Surface::new(4, 4)));
+    a.l.recents.list.push(("@clock".into(), Surface::new(4, 4)));
+    a.l.open_recents();
+    let left: Vec<_> = a.l.recents.list.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(left, ["@clock"]);
+}
+
+#[test]
 fn corners_from_square_to_round() {
     use crate::draw::round;
     let menu = |much: f32| {
