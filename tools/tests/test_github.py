@@ -4,8 +4,10 @@
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import github
+from running import Failed
 
 SETTINGS = Path(__file__).parents[2] / ".github" / "settings"
 
@@ -28,6 +30,33 @@ class Differences(unittest.TestCase):
 		self.assertEqual(
 			github.differences(wanted, {"rules": [{"type": "deletion"}]}), ['rules: queue: null, not {"most": 5}']
 		)
+
+
+class Applying(unittest.TestCase):
+	def apply(self, late):
+		"""Applies one setting. GitHub answers with the old value this many times after it was written."""
+		answers = iter([{"a": 1}] * (late + 1))
+		one = ("one", {"a": 2}, lambda: next(answers, {"a": 2}), lambda _: None)
+		with (
+			mock.patch.object(github, "settings", lambda _: [one]),
+			mock.patch.object(github, "say") as said,
+			mock.patch("time.sleep") as slept,
+		):
+			try:
+				github.main(Path(), True)
+			finally:
+				self.said = [c.args[0] for c in said.call_args_list]
+				self.slept = sum(c.args[0] for c in slept.call_args_list)
+
+	def test_github_may_answer_with_the_old_value_for_a_moment(self):
+		self.apply(late=2)
+		self.assertEqual(self.said, ["set  one"])
+
+	def test_what_never_changes_is_told(self):
+		with self.assertRaises(Failed):
+			self.apply(late=1000)
+		self.assertEqual(self.said, ["FAIL one", "       a: 1, not 2"])
+		self.assertLess(self.slept, 30)
 
 
 class Files(unittest.TestCase):

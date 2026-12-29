@@ -3,6 +3,7 @@
 
 import json
 import subprocess
+import time
 
 from running import Failed, need, say
 
@@ -126,6 +127,17 @@ def settings(folder):
 	]
 
 
+def after_writing(wanted, read):
+	"""What still differs. For some seconds, GitHub may answer with what was there before."""
+	found = differences(wanted, read())
+	for seconds in (1, 2, 4, 8):
+		if not found:
+			break
+		time.sleep(seconds)
+		found = differences(wanted, read())
+	return found
+
+
 def main(root, apply):
 	left = 0
 	for name, wanted, read, write in settings(root / ".github" / "settings"):
@@ -141,7 +153,7 @@ def main(root, apply):
 		found = differences(wanted, there) if there is not None else ["isn't set up"]
 		if found and apply:
 			write(there)
-			found = differences(wanted, read())
+			found = after_writing(wanted, read)
 			say(f"{'FAIL' if found else 'set '} {name}")
 		else:
 			say(f"{'diff' if found else 'ok  '} {name}")
