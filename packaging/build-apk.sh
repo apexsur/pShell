@@ -4,16 +4,22 @@
 #   docker run --rm -v "$PWD:/w" -w /w alpine:edge sh packaging/build-apk.sh
 set -eu
 apk add -q alpine-sdk cargo rustup ncurses wayland-dev libxkbcommon-dev libx11-dev
-adduser -D builder; addgroup builder abuild
+adduser -D builder
+addgroup builder abuild
 su builder -c 'abuild-keygen -an -q'
-find /home/builder /root -name '*.rsa.pub' -exec install -m644 {} /etc/apk/keys/ \;       # its folder differs between abuild versions
-mkdir -p /home/builder/pkg/pshell /var/cache/distfiles; chmod 777 /var/cache/distfiles
-packaging/source.sh /var/cache/distfiles; chmod 644 /var/cache/distfiles/*
+find /home/builder /root -name '*.rsa.pub' -exec install -m644 {} /etc/apk/keys/ \; # its folder differs between abuild versions
+mkdir -p /home/builder/pkg/pshell /var/cache/distfiles
+chmod 777 /var/cache/distfiles
+packaging/source.sh /var/cache/distfiles
+chmod 644 /var/cache/distfiles/*
 cp packaging/alpine/APKBUILD /home/builder/pkg/pshell/
 # Arara, which comes with it, first.
-mkdir -p /home/builder/pkg/arara; cp packaging/alpine/arara/APKBUILD /home/builder/pkg/arara/; chown -R builder /home/builder
+mkdir -p /home/builder/pkg/arara
+cp packaging/alpine/arara/APKBUILD /home/builder/pkg/arara/
+chown -R builder /home/builder
 su builder -c 'cd ~/pkg/arara && abuild checksum && abuild -d -P ~/out'
 su builder -c 'cd ~/pkg/pshell && abuild checksum && abuild -d -P ~/out'
-mkdir -p dist; find /home/builder/out \( -name 'pshell-[0-9]*.apk' -o -name 'arara-[0-9]*.apk' \) -exec cp {} dist/ \;
+mkdir -p dist
+find /home/builder/out \( -name 'pshell-[0-9]*.apk' -o -name 'arara-[0-9]*.apk' \) -exec cp {} dist/ \;
 apk add -q --allow-untrusted dist/*.apk
 packaging/smoke.sh

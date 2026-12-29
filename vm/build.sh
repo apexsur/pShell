@@ -9,13 +9,15 @@ project=$(realpath "$1") work=$(realpath "$2") zone=${3:-UTC} mirror=${4:-}
 root=$work/root tar=$work/ArchLinuxARM-aarch64-latest.tar.gz
 
 # The release must be signed by the Arch Linux ARM build system.
-export GNUPGHOME=$work/gnupg; install -d -m700 "$GNUPGHOME"
+export GNUPGHOME=$work/gnupg
+install -d -m700 "$GNUPGHOME"
 key=68B3537F39A313B3E574D06777193F152BDBE6A6
 gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys $key
 gpg --batch --status-fd 1 --verify "$tar.sig" "$tar" 2>/dev/null | grep -q "VALIDSIG $key"
 echo "== signature is good"
 
-rm -f "$work/arch.img"; truncate -s 16G "$work/arch.img"
+rm -f "$work/arch.img"
+truncate -s 16G "$work/arch.img"
 sgdisk -n1:0:+768M -t1:ef00 -n2:0:0 -t2:8305 "$work/arch.img" >/dev/null
 # One loop device per partition, by offset: not every kernel lists partitions inside a loop device.
 part() { losetup -f --show -o $(($1 * 512)) --sizelimit $((($2 - $1 + 1) * 512)) "$work/arch.img"; }
@@ -23,19 +25,26 @@ span() { sgdisk -i "$1" "$work/arch.img" | awk '/First sector/ {a=$3} /Last sect
 # shellcheck disable=SC2046
 boot=$(part $(span 1)) main=$(part $(span 2))
 trap 'umount -R "$root" 2>/dev/null || true; losetup -d "$boot" "$main" 2>/dev/null || true' EXIT
-mkfs.vfat -F32 -n ARCHBOOT "$boot" >/dev/null; mkfs.ext4 -q -L archroot "$main"
-mkdir -p "$root"; mount "$main" "$root"
+mkfs.vfat -F32 -n ARCHBOOT "$boot" >/dev/null
+mkfs.ext4 -q -L archroot "$main"
+mkdir -p "$root"
+mount "$main" "$root"
 bsdtar -xpf "$tar" -C "$root"
-mv "$root/boot" "$root/boot.old"; mkdir "$root/boot"; mount "$boot" "$root/boot"
-cp -r --no-preserve=ownership "$root"/boot.old/. "$root/boot/"; rm -rf "$root/boot.old"
-rm -f "$root/etc/resolv.conf"; cp -L /etc/resolv.conf "$root/etc/resolv.conf"
+mv "$root/boot" "$root/boot.old"
+mkdir "$root/boot"
+mount "$boot" "$root/boot"
+cp -r --no-preserve=ownership "$root"/boot.old/. "$root/boot/"
+rm -rf "$root/boot.old"
+rm -f "$root/etc/resolv.conf"
+cp -L /etc/resolv.conf "$root/etc/resolv.conf"
 
-mkdir -p "$work/cache"; mount --bind "$work/cache" "$root/var/cache/pacman/pkg"      # keeps downloads for the next build
+mkdir -p "$work/cache"
+mount --bind "$work/cache" "$root/var/cache/pacman/pkg" # keeps downloads for the next build
 BIN=$("$project/packaging/build.sh" arm64) DESTDIR=$root PREFIX=/usr PAM=system-auth "$project/packaging/install.sh"
 install -Dm600 "$project/vm/id_ed25519.pub" "$root/root/key.pub"
 sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 8/; s/^CheckSpace/#CheckSpace/; s/^#\?DisableSandbox$/DisableSandbox/' "$root/etc/pacman.conf"
 
-cat > "$root/root/setup.sh" <<'IN'
+cat >"$root/root/setup.sh" <<'IN'
 set -euo pipefail
 pacman-key --init; pacman-key --populate archlinuxarm
 # A virtual machine needs neither every driver's firmware nor hardware detected from the build machine.
@@ -51,8 +60,8 @@ HOOKS=(base systemd modconf kms keyboard block filesystems fsck)
 X
 get -Syu --noconfirm; get -S --noconfirm linux-aarch64      # later updates leave it alone: QEMU starts the copy made below
 get -S --noconfirm --needed --assume-installed linux-firmware qt6ct networkmanager modemmanager greetd fprintd bluez bluez-utils sudo openssh \
-  mesa noto-fonts noto-fonts-emoji ttf-dejavu inter-font hicolor-icon-theme adwaita-icon-theme archlinux-wallpaper \
-  pipewire pipewire-pulse wireplumber gtk3 gtk4 libadwaita firefox gnome-calculator mousepad make nano less fastfetch
+	mesa noto-fonts noto-fonts-emoji ttf-dejavu inter-font hicolor-icon-theme adwaita-icon-theme archlinux-wallpaper \
+	pipewire pipewire-pulse wireplumber gtk3 gtk4 libadwaita firefox gnome-calculator mousepad make nano less fastfetch
 mkinitcpio -P
 cat > /etc/fstab <<'X'
 LABEL=archroot / ext4 defaults,noatime 0 1
@@ -60,9 +69,9 @@ LABEL=ARCHBOOT /boot vfat defaults,umask=0077 0 2
 X
 # Firefox's phone layout, from postmarketOS. Arch has it only in the AUR.
 (cd /tmp; v=4.6.0
- curl -fsSL "https://gitlab.postmarketos.org/postmarketOS/mobile-config-firefox/-/archive/$v/mobile-config-firefox-$v.tar.gz" -o m.tgz
- echo "3bf2f2db0de74a0e4a5a38c22128788799ba5ad3e5deed167a4b37b13cd05795  m.tgz" | sha256sum -c --quiet
- tar xzf m.tgz; make -s -C "mobile-config-firefox-$v" install >/dev/null; rm -rf m.tgz "mobile-config-firefox-$v")
+	curl -fsSL "https://gitlab.postmarketos.org/postmarketOS/mobile-config-firefox/-/archive/$v/mobile-config-firefox-$v.tar.gz" -o m.tgz
+	echo "3bf2f2db0de74a0e4a5a38c22128788799ba5ad3e5deed167a4b37b13cd05795  m.tgz" | sha256sum -c --quiet
+	tar xzf m.tgz; make -s -C "mobile-config-firefox-$v" install >/dev/null; rm -rf m.tgz "mobile-config-firefox-$v")
 echo pshell > /etc/hostname
 ln -sf "/usr/share/zoneinfo/$ZONE" /etc/localtime
 echo 'en_GB.UTF-8 UTF-8' >> /etc/locale.gen; echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen; locale-gen
@@ -95,9 +104,16 @@ arch-chroot "$root" env ZONE="$zone" MIRROR="$mirror" bash /root/setup.sh
 ln -sf /run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
 # gpg keeps its agent running, which would hold the disk.
 fuser -k "$root" 2>/dev/null || true
-pkill -f "$root" 2>/dev/null || true; sleep 1
-cp "$root/boot/Image" "$root/boot/initramfs-linux.img" "$work/"; chmod 644 "$work/Image" "$work/initramfs-linux.img"
-fstrim "$root"; sync; umount -R "$root"; losetup -d "$boot" "$main"; trap - EXIT
-qemu-img convert -O qcow2 -c "$work/arch.img" "$work/arch.qcow2"; rm "$work/arch.img"
+pkill -f "$root" 2>/dev/null || true
+sleep 1
+cp "$root/boot/Image" "$root/boot/initramfs-linux.img" "$work/"
+chmod 644 "$work/Image" "$work/initramfs-linux.img"
+fstrim "$root"
+sync
+umount -R "$root"
+losetup -d "$boot" "$main"
+trap - EXIT
+qemu-img convert -O qcow2 -c "$work/arch.img" "$work/arch.qcow2"
+rm "$work/arch.img"
 ls -lh "$work/arch.qcow2"
 echo "== done"

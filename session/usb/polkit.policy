@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+	"http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <policyconfig>
-  <vendor>pShell</vendor>
-  <vendor_url>https://github.com/apexsur/pShell</vendor_url>
-  <!-- Only who is logged in at the device itself, not over SSH. -->
-  <action id="io.github.apexsur.pshell.usb">
-    <description>Show the music folder to a computer over USB</description>
-    <message>Showing music to a computer over USB needs permission</message>
-    <defaults>
-      <allow_any>no</allow_any>
-      <allow_inactive>no</allow_inactive>
-      <allow_active>yes</allow_active>
-    </defaults>
-  </action>
+	<vendor>pShell</vendor>
+	<vendor_url>https://github.com/apexsur/pShell</vendor_url>
+	<!-- Only who is logged in at the device itself, not over SSH. -->
+	<action id="io.github.apexsur.pshell.usb">
+		<description>Show the music folder to a computer over USB</description>
+		<message>Showing music to a computer over USB needs permission</message>
+		<defaults>
+			<allow_any>no</allow_any>
+			<allow_inactive>no</allow_inactive>
+			<allow_active>yes</allow_active>
+		</defaults>
+	</action>
 </policyconfig>

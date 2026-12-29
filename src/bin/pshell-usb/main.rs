@@ -12,15 +12,15 @@ mod gadget;
 mod service;
 
 fn main() -> std::process::ExitCode {
-    #[cfg(target_os = "linux")]
-    let r = service::main();
-    #[cfg(not(target_os = "linux"))]
-    let r: Result<(), String> = Err("only on Linux".into());
-    match r {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("pshell-usb: {e}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+	#[cfg(target_os = "linux")]
+	let r = service::main();
+	#[cfg(not(target_os = "linux"))]
+	let r: Result<(), String> = Err("only on Linux".into());
+	match r {
+		Ok(()) => std::process::ExitCode::SUCCESS,
+		Err(e) => {
+			eprintln!("pshell-usb: {e}");
+			std::process::ExitCode::FAILURE
+		}
+	}
 }

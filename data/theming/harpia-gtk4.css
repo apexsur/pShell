@@ -7,21 +7,60 @@
 @define-color sidebar_bg_color @m3_surfaceContainer;
 @define-color destructive_bg_color @m3_errorContainer;
 @define-color destructive_fg_color @m3_onErrorContainer;
-headerbar.titlebar { background: @m3_surfaceContainerHigh; box-shadow: inset 0 1px @m3_edge; }
-headerbar.titlebar:backdrop { background: @m3_surfaceContainer; }
-window.csd { border-radius: 14px; }
-window.csd.maximized, window.csd.fullscreen, window.csd.tiled { border-radius: 0; }
+headerbar.titlebar {
+	background: @m3_surfaceContainerHigh;
+	box-shadow: inset 0 1px @m3_edge;
+}
+headerbar.titlebar:backdrop {
+	background: @m3_surfaceContainer;
+}
+window.csd {
+	border-radius: 14px;
+}
+window.csd.maximized,
+window.csd.fullscreen,
+window.csd.tiled {
+	border-radius: 0;
+}
 
-button.suggested-action, button.opaque.suggested-action {
-  background: linear-gradient(to bottom, @m3_primaryLit, @m3_primary 50%, @m3_primaryDeep); color: @m3_onPrimary; }
-button.destructive-action { background: @m3_errorContainer; color: @m3_onErrorContainer; }
-button.card, .boxed-list, .card { border-radius: 18px; box-shadow: inset 0 1px @m3_edge; }
-entry, spinbutton { border-radius: 9999px; }
-popover > contents { border-radius: 12px; border: 1px solid @m3_edge; }
+button.suggested-action,
+button.opaque.suggested-action {
+	background: linear-gradient(to bottom, @m3_primaryLit, @m3_primary 50%, @m3_primaryDeep);
+	color: @m3_onPrimary;
+}
+button.destructive-action {
+	background: @m3_errorContainer;
+	color: @m3_onErrorContainer;
+}
+button.card,
+.boxed-list,
+.card {
+	border-radius: 18px;
+	box-shadow: inset 0 1px @m3_edge;
+}
+entry,
+spinbutton {
+	border-radius: 9999px;
+}
+popover > contents {
+	border-radius: 12px;
+	border: 1px solid @m3_edge;
+}
 
-switch:checked { background: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep); }
-switch:not(:checked) { background-color: @m3_surfaceContainerHighest; box-shadow: none; }
-switch:not(:checked) > slider { background-color: @m3_onSurfaceVariant; }
-scale > trough > highlight, progressbar > trough > progress {
-  background: linear-gradient(to right, @m3_primaryDeep, @m3_primaryLit); }
-scale > trough > slider { background: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep); }
+switch:checked {
+	background: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep);
+}
+switch:not(:checked) {
+	background-color: @m3_surfaceContainerHighest;
+	box-shadow: none;
+}
+switch:not(:checked) > slider {
+	background-color: @m3_onSurfaceVariant;
+}
+scale > trough > highlight,
+progressbar > trough > progress {
+	background: linear-gradient(to right, @m3_primaryDeep, @m3_primaryLit);
+}
+scale > trough > slider {
+	background: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep);
+}

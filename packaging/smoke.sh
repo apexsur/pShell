@@ -13,15 +13,23 @@ run_shell() {
 }
 try() {
 	name=$1; shift
-	if run_shell --state "$out/state" "$@" 2>"$out/log" && [ -s "$out/$name.png" ]; then echo "ok   $name"
-	else echo "FAIL $name"; tail -15 "$out/log"; bad=1; fi
+	if run_shell --state "$out/state" "$@" 2>"$out/log" && [ -s "$out/$name.png" ]; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name"
+		tail -15 "$out/log"
+		bad=1
+	fi
 }
 prefix=$(dirname "$(dirname "$shell")")
 doc="$prefix/share/licenses/pshell"
 [ -d "$doc" ] || doc="$prefix/share/doc/pshell"
 for file in copyright licences.txt wallpapers.md licences/AGPL-3.0-or-later.txt \
-    licences/Apache-2.0.txt licences/GPL-3.0-only.txt licences/CC0-1.0.txt; do
-    if [ ! -s "$doc/$file" ]; then echo "FAIL missing $doc/$file"; bad=1; fi
+	licences/Apache-2.0.txt licences/GPL-3.0-only.txt licences/CC0-1.0.txt; do
+	if [ ! -s "$doc/$file" ]; then
+		echo "FAIL missing $doc/$file"
+		bad=1
+	fi
 done
 try home-phone --size 1080x2400 --picture "$out/home-phone.png"
 try tablet --size 1280x800 --picture "$out/tablet.png"

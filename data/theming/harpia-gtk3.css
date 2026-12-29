@@ -1,46 +1,162 @@
 /* Harpia: steel with light falling on it from above. This comes after gtk3.css and only changes what differs. */
 @define-color headerbar_bg_color @m3_surfaceContainerHigh;
 @define-color headerbar_backdrop_color @m3_surfaceContainer;
-headerbar, .titlebar { background: @m3_surfaceContainerHigh; min-height: 38px; padding: 0 6px;
-  box-shadow: inset 0 1px @m3_edge; }
-headerbar:backdrop, .titlebar:backdrop { background: @m3_surfaceContainer; color: @m3_onSurfaceVariant; }
-decoration { border-radius: 14px; }
-headerbar, .titlebar { border-radius: 14px 14px 0 0; }
-.maximized headerbar, .maximized .titlebar, .tiled headerbar, .tiled .titlebar, .fullscreen headerbar,
-.maximized decoration, .tiled decoration, .fullscreen decoration { border-radius: 0; }
+headerbar,
+.titlebar {
+	background: @m3_surfaceContainerHigh;
+	min-height: 38px;
+	padding: 0 6px;
+	box-shadow: inset 0 1px @m3_edge;
+}
+headerbar:backdrop,
+.titlebar:backdrop {
+	background: @m3_surfaceContainer;
+	color: @m3_onSurfaceVariant;
+}
+decoration {
+	border-radius: 14px;
+}
+headerbar,
+.titlebar {
+	border-radius: 14px 14px 0 0;
+}
+.maximized headerbar,
+.maximized .titlebar,
+.tiled headerbar,
+.tiled .titlebar,
+.fullscreen headerbar,
+.maximized decoration,
+.tiled decoration,
+.fullscreen decoration {
+	border-radius: 0;
+}
 
-button { background-image: linear-gradient(to bottom, @m3_surfaceContainerHighest, @m3_secondaryContainer);
-  color: @m3_onSurface; box-shadow: inset 0 1px @m3_edge; min-height: 28px; }
-button:hover { background-image: linear-gradient(to bottom, mix(@m3_surfaceContainerHighest, @m3_onSurface, 0.08),
-  mix(@m3_secondaryContainer, @m3_onSurface, 0.08)); }
-button:active { background-image: none; background-color: @m3_surfaceContainerHigh; border-radius: 9999px; box-shadow: none; }
-button:checked, button.suggested-action, button.suggested-action:hover {
-  background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primary 50%, @m3_primaryDeep); color: @m3_onPrimary; }
-button.destructive-action, button.destructive-action:hover { background-image: none; background-color: @m3_errorContainer;
-  color: @m3_onErrorContainer; }
-button:disabled { background-image: none; box-shadow: none; }
-button.flat, button.titlebutton, headerbar button.image-button, modelbutton.flat, button.link,
-spinbutton:not(.vertical) button, treeview.view header button { background-image: none; box-shadow: none; }
+button {
+	background-image: linear-gradient(to bottom, @m3_surfaceContainerHighest, @m3_secondaryContainer);
+	color: @m3_onSurface;
+	box-shadow: inset 0 1px @m3_edge;
+	min-height: 28px;
+}
+button:hover {
+	background-image: linear-gradient(
+		to bottom,
+		mix(@m3_surfaceContainerHighest, @m3_onSurface, 0.08),
+		mix(@m3_secondaryContainer, @m3_onSurface, 0.08)
+	);
+}
+button:active {
+	background-image: none;
+	background-color: @m3_surfaceContainerHigh;
+	border-radius: 9999px;
+	box-shadow: none;
+}
+button:checked,
+button.suggested-action,
+button.suggested-action:hover {
+	background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primary 50%, @m3_primaryDeep);
+	color: @m3_onPrimary;
+}
+button.destructive-action,
+button.destructive-action:hover {
+	background-image: none;
+	background-color: @m3_errorContainer;
+	color: @m3_onErrorContainer;
+}
+button:disabled {
+	background-image: none;
+	box-shadow: none;
+}
+button.flat,
+button.titlebutton,
+headerbar button.image-button,
+modelbutton.flat,
+button.link,
+spinbutton:not(.vertical) button,
+treeview.view header button {
+	background-image: none;
+	box-shadow: none;
+}
 
-entry, spinbutton:not(.vertical) { background: @m3_surfaceContainerHigh; border-radius: 9999px; min-height: 34px;
-  padding: 0 14px; }
-entry:focus, spinbutton:focus { box-shadow: inset 0 0 0 1px @m3_primary; }
+entry,
+spinbutton:not(.vertical) {
+	background: @m3_surfaceContainerHigh;
+	border-radius: 9999px;
+	min-height: 34px;
+	padding: 0 14px;
+}
+entry:focus,
+spinbutton:focus {
+	box-shadow: inset 0 0 0 1px @m3_primary;
+}
 
-switch { background: @m3_surfaceContainerHighest; border: none; min-width: 48px; min-height: 28px; }
-switch slider { background: @m3_onSurfaceVariant; min-width: 20px; min-height: 20px; margin: 4px; }
-switch:checked { background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep); }
-switch:checked slider { background: @m3_onPrimary; min-width: 20px; min-height: 20px; margin: 4px; }
+switch {
+	background: @m3_surfaceContainerHighest;
+	border: none;
+	min-width: 48px;
+	min-height: 28px;
+}
+switch slider {
+	background: @m3_onSurfaceVariant;
+	min-width: 20px;
+	min-height: 20px;
+	margin: 4px;
+}
+switch:checked {
+	background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep);
+}
+switch:checked slider {
+	background: @m3_onPrimary;
+	min-width: 20px;
+	min-height: 20px;
+	margin: 4px;
+}
 
-scale trough, progressbar trough { background: @m3_surfaceContainerHighest; }
-scale highlight, progressbar progress { background-image: linear-gradient(to right, @m3_primaryDeep, @m3_primaryLit); }
-scale.horizontal trough { min-height: 6px; }
-scale.vertical trough { min-width: 6px; }
-scale slider { background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep); }
-scale.horizontal slider { min-width: 18px; min-height: 18px; margin: -6px 0; }
-scale.vertical slider { min-width: 18px; min-height: 18px; margin: 0 -6px; }
+scale trough,
+progressbar trough {
+	background: @m3_surfaceContainerHighest;
+}
+scale highlight,
+progressbar progress {
+	background-image: linear-gradient(to right, @m3_primaryDeep, @m3_primaryLit);
+}
+scale.horizontal trough {
+	min-height: 6px;
+}
+scale.vertical trough {
+	min-width: 6px;
+}
+scale slider {
+	background-image: linear-gradient(to bottom, @m3_primaryLit, @m3_primaryDeep);
+}
+scale.horizontal slider {
+	min-width: 18px;
+	min-height: 18px;
+	margin: -6px 0;
+}
+scale.vertical slider {
+	min-width: 18px;
+	min-height: 18px;
+	margin: 0 -6px;
+}
 
-menu, .menu, popover.background { background: @m3_surfaceContainerHigh; border: 1px solid @m3_edge; border-radius: 12px; }
-menuitem { border-radius: 8px; }
-frame > border, scrolledwindow.frame { border-radius: 14px; }
-.sidebar, stacksidebar list { background: @m3_surfaceContainer; }
-notebook > header.top > tabs > tab:checked { color: @m3_onSurface; }
+menu,
+.menu,
+popover.background {
+	background: @m3_surfaceContainerHigh;
+	border: 1px solid @m3_edge;
+	border-radius: 12px;
+}
+menuitem {
+	border-radius: 8px;
+}
+frame > border,
+scrolledwindow.frame {
+	border-radius: 14px;
+}
+.sidebar,
+stacksidebar list {
+	background: @m3_surfaceContainer;
+}
+notebook > header.top > tabs > tab:checked {
+	color: @m3_onSurface;
+}
