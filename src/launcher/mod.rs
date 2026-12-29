@@ -3786,7 +3786,8 @@ impl Launcher {
                 to: all,
             }];
         }
-        let up = self.keys.up.x.round() as i32;
+        // Never more than is drawn: rows above the letters can go while it is up.
+        let up = (self.keys.up.x.round() as i32).min(self.layers[Id::Keys as usize].s.h);
         let keys = (up > 0).then_some(Put {
             id: Id::Keys,
             from: Rect::new(0, 0, w, up),
