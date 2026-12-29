@@ -26,6 +26,7 @@ pub mod sounds;
 pub mod status;
 #[cfg(target_os = "linux")]
 pub mod system;
+pub mod tray;
 pub mod tube;
 pub mod usage;
 pub mod usb;

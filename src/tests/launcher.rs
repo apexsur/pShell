@@ -6359,3 +6359,232 @@ fn another_language_from_settings() {
     a.l.reload();
     assert_eq!(names(&a), before);
 }
+
+#[test]
+fn every_app_on_the_home_screen() {
+    let set = [
+        ("home", serde_json::json!(["calculator", "folder-1"])),
+        ("dock", serde_json::json!(["phone"])),
+        (
+            "folders",
+            serde_json::json!({"folder-1": {"name": "F", "apps": ["files", "notes"]}}),
+        ),
+        ("hidden", serde_json::json!(["mines"])),
+    ];
+    let mut a = launcher(412, 892, 0, &set);
+    let before = (a.l.cfg.list("home"), a.l.placed.clone());
+    a.l.cfg.all.insert("appList".into(), "home".into());
+    a.l.reload();
+    // Each has one place: on a page, in a folder or in the dock.
+    let has = |a: &Hand, id: &str| a.l.placed.iter().filter(|p| p.0 == id).count();
+    for app in a.l.apps.clone() {
+        let elsewhere = ["phone", "files", "notes", "mines"].contains(&&*app.id);
+        assert_eq!(has(&a, &app.id), usize::from(!elsewhere), "{}", app.id);
+    }
+    let (x, y) =
+        a.l.cell(a.l.placed.iter().find(|p| p.0 == "calculator").unwrap().1)
+            .middle();
+    let y = y + a.l.d.pages.y as f32;
+    // An app there can't just be taken away.
+    a.down(x, y);
+    a.wait(0.8);
+    let Over::Menu(rows) = a.l.over.clone() else {
+        panic!("no menu");
+    };
+    assert!(!rows.iter().any(|r| matches!(r.1, Do::Remove(_))));
+    a.up(x, y);
+    a.l.close_over();
+    a.wait(0.5);
+    // A folder can: its apps are beside the others then.
+    a.l.run(Do::Remove("folder-1".into()));
+    assert_eq!((has(&a, "files"), has(&a, "folder-1")), (1, 0));
+    a.l.run(Do::ToDock("files".into()));
+    assert_eq!((has(&a, "files"), a.l.dock().len()), (0, 2));
+    a.l.run(Do::OutOfDock("files".into()));
+    assert_eq!((has(&a, "files"), a.l.dock().len()), (1, 1));
+    // What is new gets a place by itself.
+    let mut all = a.l.apps.clone();
+    all.push(App {
+        id: "new".into(),
+        name: "Newcomer".into(),
+        ..Default::default()
+    });
+    a.l.set_apps(all);
+    assert_eq!(has(&a, "new"), 1);
+    // Up is the search, with nothing to see before something is typed.
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.5);
+    assert!(a.l.opened() && a.l.listed.is_empty() && a.l.keys.to == Typing::Search);
+    a.l.query = "newc".into();
+    a.l.search();
+    assert_eq!(a.l.listed.len(), 1);
+    a.l.home();
+    a.wait(1.0);
+    // Changed back, the home screen is the old one, and changed again it is the full one.
+    let full = a.l.cfg.list("home");
+    a.l.cfg.all.insert("appList".into(), "list".into());
+    a.l.reload();
+    assert_eq!((a.l.cfg.list("home"), a.l.placed.clone()), before);
+    a.l.cfg.all.insert("appList".into(), "home".into());
+    a.l.reload();
+    assert_eq!(a.l.cfg.list("home"), full);
+}
+
+#[test]
+fn apps_sorted_by_purpose() {
+    for (w, h) in [(320, 568), (412, 892), (900, 700)] {
+        let mut a = launcher(
+            w,
+            h,
+            0,
+            &[
+                ("appList", "library".into()),
+                ("hidden", serde_json::json!(["mines"])),
+            ],
+        );
+        crate::config::new_group(&mut a.l.cfg.0, "Mine", "weather");
+        let mut all = a.l.apps.clone();
+        for i in 0..5 {
+            all.push(App {
+                id: format!("game-{i}"),
+                name: format!("Game {i}"),
+                shelf: 6,
+                ..Default::default()
+            });
+        }
+        a.l.set_apps(all);
+        a.l.reload();
+        // Every app that isn't hidden is on one shelf, the own folder first.
+        assert_eq!(a.l.shelves[0].name, "Mine");
+        let mut on: Vec<_> = a.l.shelves.iter().flat_map(|s| s.apps.clone()).collect();
+        on.sort();
+        let mut all: Vec<_> = a.l.apps.iter().map(|a| a.id.clone()).collect();
+        all.retain(|a| a != "mines");
+        all.sort();
+        assert_eq!(on, all);
+        let (fw, fh) = (w as f32, h as f32);
+        a.swipe((fw / 2.0, fh * 0.55), (fw / 2.0, fh * 0.1));
+        a.wait(1.0);
+        assert!(a.l.opened());
+        // The cards are beside each other, and inside the screen.
+        for i in 0..a.l.shelves.len() {
+            let c = a.l.shelf_card(i);
+            assert!(c.x >= 0 && c.x + c.w <= w && c.w >= 2 * a.l.d.icon);
+            assert!((0..i).all(|j| a.l.shelf_card(j).clip(&c).empty()));
+        }
+        // A large icon opens its app, the small ones the shelf.
+        let i = a.l.shelves.iter().position(|s| s.apps.len() > 4).unwrap();
+        let c = a.l.shelf_card(i);
+        a.l.roll.x = (c.y - a.l.d.head) as f32;
+        a.l.roll.x = a.l.roll.x.clamp(0.0, a.l.roll.max);
+        let y = c.y as f32 - a.l.roll.x;
+        let (hit, _) = a.l.find(c.x as f32 + 20.0, y + 30.0);
+        assert_eq!(hit, Hit::Drawer(a.l.shelves[i].apps[0].clone()));
+        let (x, y) = (c.x as f32 + c.w as f32 * 0.75, y + c.h as f32 * 0.75);
+        a.tap(x, y);
+        a.wait(0.5);
+        let Over::Folder(id, apps) = a.l.over.clone() else {
+            panic!("no shelf: {:?}", a.l.over);
+        };
+        assert_eq!(
+            (&id, apps.len()),
+            (&a.l.shelves[i].id, a.l.shelves[i].apps.len())
+        );
+        // Held there, an app has the menu of the list.
+        let r = apps[1].0;
+        let (x, y) = (r.x + r.w / 2 + a.l.over_at.x, r.y + r.h / 2 + a.l.over_at.y);
+        a.down(x as f32, y as f32);
+        a.wait(0.8);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu");
+        };
+        assert!(!rows.iter().any(|r| matches!(r.1, Do::OutOfFolder(..))));
+        a.up(x as f32, y as f32);
+        a.l.close_over();
+        // A search is a list, as always.
+        a.l.query = "calc".into();
+        a.l.search();
+        assert_eq!(a.l.entry(a.l.listed[0]).id, "calculator");
+    }
+}
+
+#[test]
+fn apps_in_the_background() {
+    use crate::services::tray::{Ask, Row, example};
+    let row = |id: i32, on: bool, more: bool| Row {
+        id,
+        text: format!("Row {id}"),
+        on,
+        tick: None,
+        more,
+    };
+    for (w, h) in [(320, 568), (412, 892), (568, 320), (1280, 800)] {
+        let mut a = with_radios(w, h);
+        assert_eq!(in_shade(&a, shade::Item::Tray), None);
+        let (cloud, chat) = (example("Cloud"), example("Chat"));
+        a.l.radio_news(News::Tray(vec![cloud.clone(), chat]));
+        let press = |a: &mut Hand, i| {
+            a.wait(0.6);
+            let (x, y) = in_shade(a, i).unwrap_or_else(|| panic!("{i:?} at {w}x{h}"));
+            a.tap(x, y);
+        };
+        let asked = |a: &mut Hand| {
+            let all: Vec<_> = std::mem::take(&mut a.l.actions);
+            let one = |x| match x {
+                Action::Radio(Radio::Tray(t)) => Some(t),
+                _ => None,
+            };
+            all.into_iter().filter_map(one).next_back()
+        };
+        press(&mut a, shade::Item::Tray);
+        press(&mut a, shade::Item::QuickRow(0));
+        assert_eq!(asked(&mut a), Some(Ask::Rows(cloud.clone(), 0)));
+        // What is for another menu is of no use here.
+        a.l.radio_news(News::Rows("x".into(), 0, vec![row(9, true, false)]));
+        let mut rows: Vec<_> = (1..12).map(|i| row(i, i != 1, i == 2)).collect();
+        rows[3].tick = Some(true);
+        a.l.radio_news(News::Rows(cloud.key.clone(), 0, rows));
+        a.wait(0.6);
+        // Going on with "More", every row can be reached, and each once.
+        let mut seen = 0;
+        for _ in 0..12 {
+            let n = a.l.quick_card().unwrap().0;
+            press(&mut a, shade::Item::QuickRow(n - 1));
+            match asked(&mut a) {
+                Some(Ask::Click(_, id)) => {
+                    assert_eq!(id, 11);
+                    seen = id;
+                    break;
+                }
+                Some(other) => panic!("{other:?}"),
+                None => {}
+            }
+        }
+        assert_eq!(seen, 11, "{w}x{h}");
+        // It is done, and what comes of it is to be seen.
+        a.l.radio_news(News::Done(Ok(())));
+        a.wait(1.0);
+        assert!(a.l.shade.quick.is_none() && a.l.shade.open.x == 0.0);
+    }
+    // A menu in a menu, one that can't be used, and the way back.
+    let mut a = with_radios(412, 892);
+    let cloud = example("Cloud");
+    a.l.radio_news(News::Tray(vec![cloud.clone()]));
+    a.l.tile_held(shade::Item::Tray);
+    a.l.quick_press(shade::Item::QuickRow(0));
+    let rows = vec![row(1, false, false), row(2, true, true)];
+    a.l.radio_news(News::Rows(cloud.key.clone(), 0, rows));
+    a.l.actions.clear();
+    a.l.quick_press(shade::Item::QuickRow(1));
+    assert!(a.l.actions.is_empty());
+    a.l.quick_press(shade::Item::QuickRow(2));
+    let ask = |i| Action::Radio(Radio::Tray(Ask::Rows(cloud.clone(), i)));
+    assert!(a.l.actions.contains(&ask(2)));
+    a.l.actions.clear();
+    a.l.quick_press(shade::Item::QuickMore);
+    assert!(a.l.actions.contains(&ask(0)));
+    // The last one ends: the card goes, and the tile.
+    a.l.radio_news(News::Tray(vec![]));
+    a.wait(1.0);
+    assert!(a.l.shade.quick.is_none() && in_shade(&a, shade::Item::Tray).is_none());
+}

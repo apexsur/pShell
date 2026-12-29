@@ -32,7 +32,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const RIGHT: u16 = 0x111;
 
@@ -75,6 +75,9 @@ struct Shots {
     saving: Option<(bool, std::thread::JoinHandle<io::Result<PathBuf>>)>,
 }
 
+/// How long a window is waited for that is to come to the front by itself.
+const SOON: Duration = Duration::from_secs(8);
+
 struct Session<'a> {
     o: &'a Options,
     screen: Screen,
@@ -92,6 +95,9 @@ struct Session<'a> {
     /// It was started as a desktop, whatever the settings say, and nobody turned that off since.
     as_desktop: bool,
     device: Device,
+    /// The app that was started last, and the one whose window is to come to the front by itself, or any.
+    started: Option<(String, Instant)>,
+    awaits: Option<(Option<String>, Instant)>,
     /// Tells other programs of the shell's looks.
     portal: Option<Portal>,
     inputs: Inputs,
@@ -267,6 +273,8 @@ impl<'a> Session<'a> {
             copied: None,
             as_desktop,
             device,
+            started: None,
+            awaits: None,
             portal,
             inputs: Inputs::new(),
             events: vec![],
@@ -896,6 +904,7 @@ impl<'a> Session<'a> {
                 if !s.s.has_chip() {
                     s.s.offer_chip(self.screen.for_apps());
                 }
+                self.started = Some((a.id.clone(), Instant::now()));
                 if let Err(e) = s.open(&a) {
                     eprintln!("{}: {e}", a.argv.first().unwrap_or(&a.id));
                     self.l.window_gone(&a.id);
@@ -950,7 +959,14 @@ impl<'a> Session<'a> {
                 }
             }
             Action::NoteOpen(n) => self.device.note(n, true),
-            Action::Radio(r) => self.device.radio(r),
+            Action::Radio(r) => {
+                use crate::services::tray::Ask;
+                if let crate::launcher::Radio::Tray(Ask::Open(_) | Ask::Click(..)) = r {
+                    // The window it may open is wanted.
+                    self.awaits = Some((None, Instant::now()));
+                }
+                self.device.radio(r);
+            }
             Action::NoteGone(n) => self.device.note(n, false),
             a @ Action::Save(_) => {
                 if !self.o.greeter && !self.o.dry {
@@ -1044,8 +1060,24 @@ impl<'a> Session<'a> {
                 News::Sort(s) => l.set_sort(s),
                 News::Keys(on) if l.desktop() => l.desk_wants_keys(on),
                 _ if l.desktop() => {}
-                News::Ready(a) => l.window_ready(&a),
-                News::Gone(a) => l.window_gone(&a),
+                News::Ready(a) => {
+                    l.window_ready(&a);
+                    let wanted = self
+                        .awaits
+                        .take_if(|w| w.1.elapsed() > SOON || w.0.as_ref().is_none_or(|w| *w == a));
+                    if wanted.is_some_and(|w| w.1.elapsed() <= SOON) {
+                        l.bring(&a);
+                    }
+                }
+                News::Gone(a) => {
+                    // One that was in the background sends a second one away and opens a window itself.
+                    let again = (self.started.as_ref())
+                        .is_some_and(|s| s.0 == a && s.1.elapsed() < Duration::from_secs(3));
+                    if again {
+                        self.awaits = Some((Some(a.clone()), Instant::now()));
+                    }
+                    l.window_gone(&a);
+                }
                 News::Keys(true) => l.show_keys(Typing::App),
                 News::Keys(false) => l.hide_app_keys(),
             }

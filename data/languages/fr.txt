@@ -793,7 +793,7 @@ Lock when the device starts	Verrouiller au démarrage de l'appareil
 Turn off if a login screen already asks	À désactiver si un écran de connexion le demande déjà
 Keep this resolution?	Garder cette résolution ?
 It goes back by itself in {}.	Elle revient d'elle-même dans {}.
-Go back	Revenir
+Go back	Retour
 Keep	Garder
 Does the other device show the same code?	L'autre appareil affiche-t-il le même code ?
 Type this code on the other device, then Enter.	Tapez ce code sur l'autre appareil, puis Entrée.
@@ -1069,3 +1069,19 @@ Bulgarian	Bulgare
 Russian	Russe
 Ukrainian	Ukrainien
 Other apps use it from their next start. The shell itself has English, German, Spanish, French and Portuguese.	Les autres applis l'utilisent à leur prochain démarrage. L'interface existe en anglais, allemand, espagnol, français et portugais.
+Type the name of an app	Saisissez le nom d'une appli
+Wants attention	Demande votre attention
+In the background	En arrière-plan
+Nothing here	Rien ici
+In a list	Dans une liste
+Sorted by purpose	Triées par usage
+On the home screen	Sur l'écran d'accueil
+On the home screen, every app has a place on the pages and swiping up searches. Your current pages are kept for when you change back.	Sur l'écran d'accueil, chaque appli a sa place sur les pages, et balayer vers le haut lance la recherche. Vos pages actuelles sont gardées si vous revenez en arrière.
+It has no menu	Elle n'a pas de menu
+It only has its menu	Elle n'a que son menu
+Tools	Outils
+Social	Social
+Internet	Internet
+Music and video	Musique et vidéo
+Office	Bureautique
+Games	Jeux

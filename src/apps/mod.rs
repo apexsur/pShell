@@ -19,6 +19,8 @@ pub struct App {
     pub color: Option<u32>,
     pub argv: Vec<String>,
     pub env: Vec<(&'static str, String)>,
+    /// What it is for: its place in `SHELVES`.
+    pub shelf: usize,
     /// The entry it comes from; empty for our own.
     pub file: PathBuf,
 }
@@ -89,6 +91,52 @@ const GLYPHS: &[(&str, &str)] = &[
     ("AudioVideo", "video_library"),
     ("Network", "language"),
 ];
+
+/// What the library sorts apps by.
+pub const SHELVES: [&str; 8] = [
+    "Tools",
+    "Social",
+    "Internet",
+    "Music and video",
+    "Pictures",
+    "Office",
+    "Games",
+    "System",
+];
+/// The first of these that an app says it is.
+const SORTS: &[(&str, usize)] = &[
+    ("Game", 6),
+    ("Telephony", 1),
+    ("InstantMessaging", 1),
+    ("Chat", 1),
+    ("Email", 1),
+    ("WebBrowser", 2),
+    ("TerminalEmulator", 7),
+    ("FileManager", 7),
+    ("Settings", 7),
+    ("Graphics", 4),
+    ("Photography", 4),
+    ("Audio", 3),
+    ("Video", 3),
+    ("AudioVideo", 3),
+    ("Music", 3),
+    ("Office", 5),
+    ("Calendar", 5),
+    ("TextEditor", 5),
+    ("Network", 2),
+    ("System", 7),
+];
+fn own_shelf(id: &str) -> usize {
+    match id {
+        "phone" | "messages" | "contacts" => 1,
+        "music" | "flick" | "recorder" => 3,
+        "camera" | "gallery" => 4,
+        "calendar" | "notes" | "tasks" | "editor" => 5,
+        "mines" => 6,
+        "files" | "monitor" | "settings" => 7,
+        _ => 0,
+    }
+}
 
 /// Splits a command the way the desktop entry rules say, without the codes for files (%U and the like).
 fn command(s: &str) -> Option<Vec<String>> {
@@ -175,6 +223,9 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
         color: None,
         argv,
         env: vec![],
+        shelf: (SORTS.iter())
+            .find(|(c, _)| categories.contains(c))
+            .map_or(0, |s| s.1),
         file: PathBuf::new(),
     })
 }
@@ -237,6 +288,7 @@ pub fn all(installed: bool) -> Vec<App> {
             name: name.into(),
             glyph: glyph.into(),
             color: Some(c),
+            shelf: own_shelf(id),
             ..App::default()
         })
         .collect();

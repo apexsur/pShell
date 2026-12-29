@@ -26,6 +26,7 @@ The keys a device has always work, whichever is chosen.
 | Pull down from the top | Quick settings and notifications. **Settings > Quick settings > In two halves** gives notifications the left and controls the right; swipe sideways for the other |
 | Swipe in from a side, or Esc | Back. The arrow lights up where letting go is enough |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
+| Tap the squares at the top of the quick settings | Apps that go on in the background, with their menus. The button is only there while there are any; on a narrow screen it takes the place of the pencil |
 | Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
 | Hold an icon on home, then move | Move it; drop it on another for a folder |
 | Press the power button | Screen off |
@@ -258,6 +259,9 @@ it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device,
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Display > Font:** any font that is installed, for the shell and for GTK and Qt apps. *Automatic* takes Inter,
   Noto Sans or DejaVu Sans.
+- **Home screen > All apps:** *In a list* is the app drawer. *Sorted by purpose* shows them on cards, your own folders
+  first: a large icon opens its app, the small ones and the name open the card. *On the home screen* gives every app a
+  place on the pages, new ones too, and swiping up searches. Each way keeps its own home screen.
 - **Home screen > Dock:** *None* puts a wide search bar at the bottom, as on a Pixel. The apps of the dock come back
   with it.
 - **Language:** the shell is in English, German, Spanish, French and Portuguese, and other programs use the same

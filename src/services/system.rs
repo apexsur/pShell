@@ -46,6 +46,7 @@ pub struct Device {
     pub phone: Sender<Order>,
     pub sounds: Sender<crate::services::sounds::Ask>,
     pub players: Option<std::sync::Arc<crate::services::media::Players>>,
+    tray: Option<std::sync::Arc<crate::services::tray::Tray>>,
     scan: Option<crate::services::finger::Job>,
     out: Out,
     /// Whether the shade still wants to know what is around.
@@ -282,6 +283,11 @@ impl Device {
         let players = crate::services::media::Players::new(move |m| mine.send(Report::Media(m)))
             .map_err(|e| eprintln!("no media controls: {e}"))
             .ok();
+        let mine = out.clone();
+        let tray =
+            crate::services::tray::Tray::new(move |i| mine.send(Report::Radio(News::Tray(i))))
+                .map_err(|e| eprintln!("no icons of apps in the background: {e}"))
+                .ok();
         let sounds = crate::services::sounds::start();
         let bus = (!cfg!(feature = "nested")).then(|| listen(out.clone()));
         let bus = bus
@@ -298,6 +304,7 @@ impl Device {
             phone,
             sounds,
             players,
+            tray,
             scan: None,
             out,
             around: Default::default(),
@@ -316,7 +323,7 @@ impl Device {
         };
         let seen = |w| match w {
             Which::Wifi => News::Nets(wifi::look(true).unwrap_or_default()),
-            Which::Bluetooth => News::Gadgets(blue::look(true).unwrap_or_default()),
+            _ => News::Gadgets(blue::look(true).unwrap_or_default()),
         };
         match r {
             Radio::Rest => {
@@ -324,6 +331,30 @@ impl Device {
                 blue::answer(false);
             }
             Radio::Answer(yes) => blue::answer(yes),
+            Radio::Tray(ask) => {
+                use crate::services::tray::Ask;
+                let Some(tray) = self.tray.clone() else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let r = match &ask {
+                        Ask::Open(i) => tray.open(i),
+                        Ask::Click(i, id) => tray.click(i, *id),
+                        Ask::Rows(i, below) => match tray.rows(i, *below) {
+                            Ok(rows) => {
+                                let n = News::Rows(i.key.clone(), *below, rows);
+                                return out.send(Report::Radio(n));
+                            }
+                            Err(e) => {
+                                eprintln!("the menu of {}: {e}", i.name);
+                                let n = News::Rows(i.key.clone(), *below, vec![]);
+                                return out.send(Report::Radio(n));
+                            }
+                        },
+                    };
+                    out.send(Report::Radio(News::Done(r)));
+                });
+            }
             Radio::Watch(w) => {
                 self.around.store(false, Ordering::Relaxed);
                 self.around = std::sync::Arc::new(AtomicBool::new(true));

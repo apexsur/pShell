@@ -310,6 +310,18 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Home" => (
             "Home screen",
             &[
+                Pick(
+                    "appList",
+                    "All apps",
+                    &[
+                        ("list", "In a list"),
+                        ("library", "Sorted by purpose"),
+                        ("home", "On the home screen"),
+                    ],
+                ),
+                Say(
+                    "On the home screen, every app has a place on the pages and swiping up searches. Your current pages are kept for when you change back.",
+                ),
                 Head("Grid"),
                 Range("columns", "Columns", 3.0, 8.0, 1.0, Plain),
                 Range("rows", "Rows", 3.0, 8.0, 1.0, Plain),

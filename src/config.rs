@@ -33,7 +33,7 @@ fn defaults() -> Map<String, Value> {
         "hidden": [], "hideLock": false, "corners": 1.0,
         "home": ["calculator", "clock", "files", "notes", "settings"],
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
-        "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
+        "dockShape": "plate", "appList": "list", "homeFull": false, "homeOther": {}, "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
         "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false,
         "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "shadeSplit": false, "font": "", "autoBright": false, "brightBias": 0.0, "lockNotesShow": "cards", "lockMedia": true, "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
     });
@@ -668,6 +668,29 @@ pub fn new_group(cfg: &mut Settings, name: &str, app: &str) {
         all.insert(id.clone(), json!({"name": name, "apps": []}));
     }
     regroup(cfg, app, Some(&id));
+}
+/// The home screen with every app is another than the one beside an app list: each is kept while the other is used. The
+/// first time it starts from what is there.
+pub fn other_home(cfg: &mut Settings, full: bool) {
+    let mut other = cfg.all["homeOther"].take();
+    let folders = |v: &Value, home: bool| -> Map<String, Value> {
+        (v.as_object().into_iter().flatten())
+            .filter(|(id, _)| id.starts_with(GROUP) != home)
+            .map(|(id, f)| (id.clone(), f.clone()))
+            .collect()
+    };
+    let now = json!({
+        "home": cfg.all["home"], "homeAt": cfg.all["homeAt"], "folders": folders(&cfg.all["folders"], true),
+    });
+    if other["home"].is_array() && other["homeAt"].is_object() {
+        let mut all = folders(&cfg.all["folders"], false);
+        all.extend(folders(&other["folders"], true));
+        cfg.all.insert("home".into(), other["home"].take());
+        cfg.all.insert("homeAt".into(), other["homeAt"].take());
+        cfg.all.insert("folders".into(), all.into());
+    }
+    cfg.all.insert("homeOther".into(), now);
+    cfg.all.insert("homeFull".into(), full.into());
 }
 /// Any folder, also of the home screen.
 pub fn rename_folder(cfg: &mut Settings, id: &str, name: &str) {

@@ -35,6 +35,7 @@ mod give;
 mod glass;
 mod host;
 mod keys;
+mod library;
 mod locker;
 mod moves;
 pub mod nav;
@@ -268,6 +269,8 @@ enum Hit {
     Widget(usize),
     Dock(String),
     Drawer(String),
+    /// A card of the library, beside the apps on it.
+    Shelf(usize),
     Search,
     Item(usize),
     Inside,
@@ -421,6 +424,8 @@ pub struct Launcher {
     listed: Vec<usize>,
     /// The folders of the app list. In `listed` they count on after the apps.
     groups: Vec<App>,
+    /// The cards of the library, where that is how the apps are shown.
+    shelves: Vec<library::Shelf>,
     want_keys: bool,
     keys: keys::Keys,
     shade: shade::Shade,
@@ -662,6 +667,7 @@ impl Launcher {
             query: String::new(),
             listed: vec![],
             groups: vec![],
+            shelves: vec![],
             want_keys: false,
             keys: keys::Keys::new(),
             shade: shade::Shade::new(),
@@ -1674,6 +1680,7 @@ impl Launcher {
 
     /// Gives every icon a place. Icons that were never moved fill the free ones, low on the page where thumbs reach.
     fn arrange(&mut self) {
+        self.settle_home_apps();
         self.arrange_widgets();
         let (cols, rows) = (self.d.cols as usize, self.d.rows as usize);
         let (mut out, mut rest): (Vec<(String, Place)>, Vec<String>) = (vec![], vec![]);
@@ -1828,7 +1835,12 @@ impl Launcher {
             .max((self.listed.len() as i32 + most - 1) / most);
         let rows = (self.listed.len() as i32 + self.d.dcols - 1) / self.d.dcols;
         // Its end comes to lie above the buttons, where there are any.
-        let long = self.d.head + rows * self.d.cell + self.px(24.0) + self.foot();
+        let end = if self.in_library() {
+            self.library_end()
+        } else {
+            self.d.head + rows * self.d.cell
+        };
+        let long = end + self.px(24.0) + self.foot();
         let h = long.max(self.h);
         if (
             self.layers[Id::Sheet as usize].s.w,
@@ -1844,9 +1856,14 @@ impl Launcher {
             .on("labels")
             .then_some((0xff00_0000 | self.theme.text, false));
         self.letters.clear();
-        if self.listed.is_empty() {
+        if self.in_library() {
+            self.draw_library();
+        } else if self.listed.is_empty() {
             let l = self.text.line(
                 match calculator::answer(&self.query) {
+                    _ if self.query.is_empty() && self.way_to_apps() == library::Way::Home => {
+                        "Type the name of an app"
+                    }
                     Some(_) => "Enter goes on with the result",
                     None => "No apps found",
                 },
@@ -2315,7 +2332,9 @@ impl Launcher {
     }
 
     fn open_folder(&mut self, id: &str, around: Rect) {
-        let Some((name, apps)) = self.cfg.folder(id) else {
+        let shelf = self.shelves.iter().find(|s| s.id == id);
+        let shelf = shelf.map(|s| (s.name.clone(), s.apps.clone()));
+        let Some((name, apps)) = self.cfg.folder(id).or(shelf) else {
             return;
         };
         let apps: Vec<String> = apps.into_iter().filter(|a| self.app(a).is_some()).collect();
@@ -2403,13 +2422,22 @@ impl Launcher {
             // Which page it should open on isn't passed on yet: the app can't be told.
             Do::Settings(page) => self.settings_shortcut(page),
             Do::Dress => self.open_dress(),
-            Do::AllApps => self.sheet.go(self.h as f32, 0.0),
+            Do::AllApps => {
+                self.sheet.go(self.h as f32, 0.0);
+                self.want_keys = self.way_to_apps() == library::Way::Home;
+            }
             Do::Recent => self.open_recents(),
             Do::WidgetPicker => self.widget_picker(),
             Do::EditWidget(index, kind) => self.edit_widget(index, kind, (0, 0)),
             Do::RemoveWidget(index) => self.remove_widget(index),
             Do::Open(id) => self.launch(&id),
             Do::ToDock(id) => {
+                if self.way_to_apps() == library::Way::Home {
+                    // It has one place there.
+                    self.pin_places();
+                    self.cfg.remove_home(&id);
+                    self.actions.push(Action::Save(vec!["home", "homeAt"]));
+                }
                 self.cfg.add_dock(&id);
                 self.docked();
             }
@@ -2572,6 +2600,10 @@ impl Launcher {
                 } else {
                     (Hit::Nothing, Rect::default())
                 };
+            }
+            if self.in_library() {
+                let (hit, r) = self.library_hit(x, y + self.roll.x);
+                return (hit, Rect::new(r.x, r.y - self.roll.x as i32, r.w, r.h));
             }
             for (i, a) in self.listed.iter().map(|a| self.entry(*a)).enumerate() {
                 let r = self.slot(i);
@@ -2966,6 +2998,7 @@ impl Launcher {
                     }
                     if self.opened()
                         && self.roll.max > 0.0
+                        && !self.letters.is_empty()
                         && x > (self.w - self.px(28.0)) as f32
                         && y > self.d.head as f32
                     {
@@ -3036,7 +3069,9 @@ impl Launcher {
             let id = match &self.hit {
                 Hit::Home(id) => id.clone(),
                 Hit::Drawer(id)
-                    if !id.starts_with("folder-") && !self.cfg.list("home").contains(id) =>
+                    if !id.starts_with("folder-")
+                        && !self.cfg.list("home").contains(id)
+                        && self.way_to_apps() != library::Way::Home =>
                 {
                     let id = id.clone();
                     self.pin_places();
@@ -3146,6 +3181,8 @@ impl Launcher {
                     self.sheet.x > self.h as f32 * 0.5
                 };
                 self.sheet.go(if open { self.h as f32 } else { 0.0 }, -vy);
+                // There is nothing but the search then.
+                self.want_keys = open && self.way_to_apps() == library::Way::Home;
             }
             Grip::Away if !cancel && self.down.1 - y > 40.0 * self.k => self.home(),
             Grip::List => self.roll.v = (-vy).clamp(-8000.0 * self.k, 8000.0 * self.k),
@@ -3170,6 +3207,12 @@ impl Launcher {
             (Over::Menu(_) | Over::Folder(..), _) => return self.close_over(),
             (_, Hit::Home(id) | Hit::Drawer(id)) if id.starts_with("folder-") => {
                 let (_, r) = self.find(self.down.0, self.down.1);
+                self.open_folder(&id, r);
+            }
+            (_, Hit::Shelf(i)) if i < self.shelves.len() => {
+                let r = self.shelf_card(i);
+                let r = Rect::new(r.x, r.y - self.roll.x as i32, r.w, r.h);
+                let id = self.shelves[i].id.clone();
                 self.open_folder(&id, r);
             }
             (_, Hit::Widget(index)) => {
@@ -3223,6 +3266,13 @@ impl Launcher {
         }
         let (_, r) = self.find(self.down.0, self.down.1);
         match (self.over.clone(), self.hit.clone()) {
+            // A shelf isn't a folder: its apps are as if they were in the list.
+            (Over::Folder(f, apps), Hit::Item(i)) if f.starts_with(library::SHELF) => {
+                let id = apps[i].1.clone();
+                self.close_over();
+                self.app_menu(id, r);
+                self.grip = Grip::Dead;
+            }
             (Over::Folder(f, apps), Hit::Item(i)) => {
                 let id = apps[i].1.clone();
                 self.close_over();
@@ -3249,7 +3299,13 @@ impl Launcher {
                 if !id.starts_with("folder-") && self.dock_room(&id) {
                     m.push(("Add to dock", "add", Do::ToDock(id.clone())));
                 }
-                m.push(("Remove from home screen", "close", Do::Remove(id)));
+                if self.way_to_apps() != library::Way::Home {
+                    m.push(("Remove from home screen", "close", Do::Remove(id)));
+                } else if id.starts_with("folder-") {
+                    m.push(("Remove folder", "close", Do::Remove(id)));
+                } else {
+                    self.may_go(&mut m, &id);
+                }
                 self.menu(m, r);
                 self.grip = Grip::Held;
             }
@@ -3262,26 +3318,7 @@ impl Launcher {
                 self.grip = Grip::Dead;
             }
             (Over::None, Hit::Drawer(id)) => {
-                let on_home = self.cfg.list("home").contains(&id);
-                let mut m = vec![("Change icon", "edit", Do::ChangeIcon(id.clone()))];
-                if self.dock_room(&id) {
-                    m.push(("Add to dock", "add", Do::ToDock(id.clone())));
-                }
-                if !on_home {
-                    m.push(("Add to home screen", "home", Do::AddHome(id.clone())));
-                }
-                m.push(("Put in a folder", "folder", Do::Group(id.clone())));
-                // Without the settings nothing could be shown again.
-                if id != "settings" {
-                    m.push(("Hide app", "visibility_off", Do::Hide(id.clone())));
-                }
-                if self
-                    .app(&id)
-                    .is_some_and(|a| !a.file.as_os_str().is_empty())
-                {
-                    m.push(("Remove app", "close", Do::Uninstall(id)));
-                }
-                self.menu(m, r);
+                self.app_menu(id, r);
                 self.grip = Grip::Held;
             }
             (Over::None, Hit::Dock(id)) => {
@@ -3302,7 +3339,11 @@ impl Launcher {
                         ("Icons", "star", Do::Dress),
                         ("Home settings", "settings", Do::Settings("Home")),
                         ("Widgets", "grid_view", Do::WidgetPicker),
-                        ("All apps", "apps", Do::AllApps),
+                        if self.way_to_apps() == library::Way::Home {
+                            ("Search", "search", Do::AllApps)
+                        } else {
+                            ("All apps", "apps", Do::AllApps)
+                        },
                         ("Recent apps", "view_list", Do::Recent),
                     ],
                     at,
@@ -3310,6 +3351,33 @@ impl Launcher {
                 self.grip = Grip::Dead;
             }
             _ => self.grip = Grip::Dead,
+        }
+    }
+
+    /// What can be done with an app of the list.
+    fn app_menu(&mut self, id: String, r: Rect) {
+        let mut m = vec![("Change icon", "edit", Do::ChangeIcon(id.clone()))];
+        // Where every app is on the home screen, that is where it is moved about.
+        if self.way_to_apps() != library::Way::Home {
+            if self.dock_room(&id) {
+                m.push(("Add to dock", "add", Do::ToDock(id.clone())));
+            }
+            if !self.cfg.list("home").contains(&id) {
+                m.push(("Add to home screen", "home", Do::AddHome(id.clone())));
+            }
+            m.push(("Put in a folder", "folder", Do::Group(id.clone())));
+        }
+        self.may_go(&mut m, &id);
+        self.menu(m, r);
+    }
+    /// To hide it, or to remove it from the device.
+    fn may_go(&self, m: &mut Vec<(&str, &str, Do)>, id: &str) {
+        // Without the settings nothing could be shown again.
+        if id != "settings" {
+            m.push(("Hide app", "visibility_off", Do::Hide(id.into())));
+        }
+        if self.app(id).is_some_and(|a| !a.file.as_os_str().is_empty()) {
+            m.push(("Remove app", "close", Do::Uninstall(id.into())));
         }
     }
 

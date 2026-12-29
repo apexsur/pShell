@@ -586,6 +586,41 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 opens: true,
                 urgent: false,
             }),
+            // Apps in the background, and with a word the menu of the first.
+            ("tray", _) => {
+                use services::tray::{Item, Row};
+                let app = |name: &str| Item {
+                    key: format!(":1.5/{name}"),
+                    name: name.into(),
+                    icon: None,
+                    plain: false,
+                    calls: false,
+                    menu: Some("/Menu".into()),
+                };
+                l.radio_news(launcher::News::Tray(
+                    ["Nextcloud", "Telegram", "Syncthing"].map(app).to_vec(),
+                ));
+                let row = |(i, text): (usize, &str)| Row {
+                    id: i as i32 + 1,
+                    text: text.into(),
+                    on: i != 2,
+                    tick: (i == 1).then_some(true),
+                    more: i == 3,
+                };
+                let names = [
+                    "Synchronise now",
+                    "Pause sync",
+                    "No recent changes",
+                    "Account",
+                ];
+                let more = ["Settings", "Help", "Quit"];
+                let rows = names.into_iter().chain(more).enumerate().map(row);
+                l.radio_news(launcher::News::Rows(
+                    app("Nextcloud").key,
+                    0,
+                    rows.collect(),
+                ));
+            }
             ("widgets", _) => {
                 l.widget_picker();
                 wait(l, 1.0);

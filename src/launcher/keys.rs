@@ -1161,6 +1161,13 @@ impl Launcher {
         // In a folder they are only there. A search finds them all the same, and no folders.
         self.groups.clear();
         let mut inside: Vec<String> = vec![];
+        self.sort_library(&hidden);
+        let way = self.way_to_apps();
+        if q.is_empty() && way != super::library::Way::List {
+            // The library has its cards, and with every app on the home screen there is only the search.
+            self.listed.clear();
+            return self.unlight();
+        }
         if q.is_empty() {
             for (id, name, apps) in crate::config::groups(&self.cfg) {
                 if apps.iter().any(|a| self.app(a).is_some()) {

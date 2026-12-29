@@ -85,6 +85,8 @@ pub(super) enum Item {
     /// Warm colours.
     Night,
     Desktop,
+    /// Apps in the background.
+    Tray,
     Shot,
     Lock,
     Power,
@@ -172,6 +174,8 @@ pub struct Shade {
     again: f64,
     /// The card of a tile that was held.
     pub(super) quick: Option<radio::Quick>,
+    /// The apps with an icon for the background.
+    pub(super) tray: Vec<crate::services::tray::Item>,
     /// What moves over it at the moment.
     pub(super) slip: Option<slip::Slip>,
     /// The tiles as they were drawn, for which look of everything, and those of them that move.
@@ -204,6 +208,7 @@ impl Shade {
             held: 0,
             again: 0.0,
             quick: None,
+            tray: vec![],
             slip: None,
             shown: vec![],
             drawn: 0,
@@ -676,15 +681,30 @@ impl Launcher {
         let t = &self.theme;
         let d = at.px(42.0);
         let mut x = at.x + at.w;
+        // Apps in the background, as long as there are any. Not for somebody who can't unlock it.
+        let tray = !self.shade.tray.is_empty() && !self.lock.on;
+        let calls = self.shade.tray.iter().any(|a| a.calls);
         for (glyph, item) in [
             ("power_settings_new", Item::Power),
             ("settings", Item::Settings),
+            ("apps", Item::Tray),
             ("edit", Item::Edit),
         ] {
+            // Four are too many for a narrow screen, and the tiles can be chosen in Settings too.
+            let narrow = at.w < at.px(360.0);
+            if (item == Item::Tray && !tray) || (item == Item::Edit && tray && narrow) {
+                continue;
+            }
             x -= d;
             let r = Rect::new(x, y + at.px(8.0), d, d);
-            steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
-            let g = icons::glyph(glyph, at.px(20.0), t.text);
+            let ink = if item == Item::Tray && calls {
+                steel::raised(s, r, d as f32 / 2.0, t, k);
+                t.on_primary
+            } else {
+                steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
+                t.text
+            };
+            let g = icons::glyph(glyph, at.px(20.0), ink);
             s.draw(
                 &g,
                 g.bounds(),
@@ -1834,6 +1854,7 @@ impl Launcher {
                 self.shade.shoot = true;
                 return self.shade.open.go(0.0, 0.0);
             }
+            Item::Tray => return self.tile_held(i),
             Item::Lock => return self.lock_now(),
             Item::Power => return self.open_menu(),
             Item::Edit => return self.settings_shortcut("QuickSettings"),

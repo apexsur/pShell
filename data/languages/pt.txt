@@ -1069,3 +1069,19 @@ Bulgarian	Búlgaro
 Russian	Russo
 Ukrainian	Ucraniano
 Other apps use it from their next start. The shell itself has English, German, Spanish, French and Portuguese.	Os outros apps o usam a partir do próximo início. A interface tem inglês, alemão, espanhol, francês e português.
+Type the name of an app	Digite o nome de um app
+Wants attention	Pede atenção
+In the background	Em segundo plano
+Nothing here	Nada aqui
+In a list	Em uma lista
+Sorted by purpose	Ordenados por uso
+On the home screen	Na tela inicial
+On the home screen, every app has a place on the pages and swiping up searches. Your current pages are kept for when you change back.	Na tela inicial, cada app tem um lugar nas páginas e deslizar para cima pesquisa. Suas páginas atuais ficam guardadas para quando você voltar.
+It has no menu	Ele não tem menu
+It only has its menu	Ele só tem o menu
+Tools	Ferramentas
+Social	Social
+Internet	Internet
+Music and video	Música e vídeo
+Office	Escritório
+Games	Jogos

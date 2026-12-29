@@ -453,6 +453,17 @@ impl Launcher {
             self.draw_frame();
         }
     }
+    /// An app that was in the background has a window again, and somebody waits for it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn bring(&mut self, id: &str) {
+        let here = self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.id == id && !w.leaving);
+        if !here && !self.lock.on && self.untouched() && self.app(id).is_some() {
+            self.launch(id);
+        }
+    }
     /// A window of the portal waits, for choosing a file or the like, and no other app is there to show it on: it
     /// comes to the front like an app. Not over the lock screen, a call or a finger; whoever asks tries again.
     pub fn ask(&mut self) {
