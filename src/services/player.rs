@@ -88,6 +88,11 @@ pub fn pause(paused: bool) {
 pub fn seek(to: f64) {
     let _ = player().send.send(Do::Seek(to));
 }
+/// Silence, and nothing is left to play.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn stop() {
+    let _ = player().send.send(Do::Stop);
+}
 pub fn skip(by: i32) {
     let _ = player().send.send(Do::Skip(by));
 }
@@ -100,11 +105,8 @@ static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Where songs from the web are kept, so the next time is quick.
 pub fn cache() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")))
-        .unwrap_or_else(|| "/tmp".into());
-    crate::native::storage::own(base).join("music")
+    use crate::native::storage::{own, xdg};
+    own(xdg("XDG_CACHE_HOME", ".cache")).join("music")
 }
 
 fn set(s: &Mutex<State>, f: impl FnOnce(&mut State)) {
@@ -122,7 +124,10 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
         };
         match d {
             Do::Play(q, at) => {
-                PLAYED.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    #[cfg(all(target_os = "linux", not(test)))]
+                    super::media::offer();
+                }
                 set(&state, |s| {
                     (s.queue, s.at) = (q, at);
                 });

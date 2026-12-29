@@ -13,6 +13,7 @@ mod launcher;
 mod native;
 mod screen;
 mod services;
+mod tongue;
 mod users;
 
 use launcher::{Action, Launcher, Touch};
@@ -339,6 +340,7 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
         torch: None,
         can_sleep: true,
         can_warm: true,
+        can_see: true,
         wifi: Some(true),
         network: "Example".into(),
         bluetooth: Some(false),
@@ -410,6 +412,7 @@ fn run() -> Result<(), String> {
         if o.settings_picture {
             l.set_system(launcher::System {
                 can_warm: true,
+                can_see: true,
                 wifi: Some(true),
                 network: "Example".into(),
                 bluetooth: Some(true),
@@ -449,6 +452,7 @@ fn run() -> Result<(), String> {
                 volume: Some(0.42),
                 can_sleep: true,
                 can_warm: true,
+                can_see: true,
                 ..Default::default()
             });
             return desktop_picture(&mut l, f, &o.hand);
@@ -566,6 +570,8 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 l.power_button(false, t);
             }
             ("music", _) => l.set_media(Some(launcher::Media {
+                pos: 80.0,
+                len: 210.0,
                 title: "Clair de lune".into(),
                 artist: "Claude Debussy".into(),
                 playing: true,
@@ -580,6 +586,45 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 opens: true,
                 urgent: false,
             }),
+            // Apps in the background, and with a word the menu of the first.
+            ("tray", _) => {
+                use services::tray::{Item, Row};
+                let app = |name: &str| Item {
+                    key: format!(":1.5/{name}"),
+                    name: name.into(),
+                    icon: None,
+                    plain: false,
+                    calls: false,
+                    menu: Some("/Menu".into()),
+                };
+                l.radio_news(launcher::News::Tray(
+                    ["Nextcloud", "Telegram", "Syncthing"].map(app).to_vec(),
+                ));
+                let row = |(i, text): (usize, &str)| Row {
+                    id: i as i32 + 1,
+                    text: text.into(),
+                    on: i != 2,
+                    tick: (i == 1).then_some(true),
+                    more: i == 3,
+                };
+                let names = [
+                    "Synchronise now",
+                    "Pause sync",
+                    "No recent changes",
+                    "Account",
+                ];
+                let more = ["Settings", "Help", "Quit"];
+                let rows = names.into_iter().chain(more).enumerate().map(row);
+                l.radio_news(launcher::News::Rows(
+                    app("Nextcloud").key,
+                    0,
+                    rows.collect(),
+                ));
+            }
+            ("widgets", _) => {
+                l.widget_picker();
+                wait(l, 1.0);
+            }
             ("icons", _) => {
                 l.open_dress();
                 wait(l, 1.0);
@@ -664,6 +709,7 @@ fn thrifty() {
 }
 
 fn main() {
+    services::fonts::begin();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     thrifty();
     // Only threads that work for an app may fail. Anything else ends the shell, so that it is started again.

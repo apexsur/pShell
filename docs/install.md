@@ -183,5 +183,8 @@ With [Rust](https://rustup.rs) installed:
     cargo build --release --locked
     sudo PREFIX=/usr packaging/install.sh
 
+`pshell-usb`, the helper that shows music to a computer over USB, comes along if it is beside the program. D-Bus and polkit
+only find it with `PREFIX=/usr`.
+
 Build Arara the same way from [its repository](https://github.com/apexsur/arara),
 then carry on from step 3.

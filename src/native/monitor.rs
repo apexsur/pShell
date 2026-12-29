@@ -3,6 +3,7 @@
 use super::storage::bytes;
 use super::*;
 use crate::services::usage::{self, Counter, Process, Usage};
+use crate::tongue::mine;
 use std::sync::Mutex;
 
 const SORT: u16 = 1;
@@ -132,7 +133,7 @@ impl App for Monitor {
         v.body.extend(u.all.iter().map(|p| {
             Item::Row(Row {
                 glyph: if p.mine { "person" } else { "settings" },
-                title: p.name.clone(),
+                title: mine(&p.name),
                 sub: format!("{:.0} % · {}", p.busy, bytes(p.memory)),
                 msg: Some((PICK, p.id as i64)),
                 ..Default::default()
@@ -154,7 +155,7 @@ impl App for Monitor {
             let mut all = vec![("Cancel".into(), Look::Quiet, (DO, CANCEL))];
             all.extend(buttons);
             v.dialog = Some(Dialog {
-                title: p.name.clone(),
+                title: mine(&p.name),
                 body: vec![Item::text(text), Item::Buttons(all)],
             });
         }

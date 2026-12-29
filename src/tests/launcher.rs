@@ -1489,6 +1489,8 @@ fn music_and_the_battery() {
         ],
     );
     a.l.set_media(Some(Media {
+        pos: 0.0,
+        len: 0.0,
         title: "A long song title that goes on".into(),
         artist: "Somebody".into(),
         playing: true,
@@ -2210,6 +2212,57 @@ fn setup_offers_the_password_first() {
     a.until("it is set", |a| a.method() == Method::Password);
     a.l.lock_at_start();
     assert!(a.l.locked());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The switch is only there where the device can be plugged into a computer, and does nothing without the helper.
+#[test]
+fn music_over_usb_is_offered() {
+    use crate::services::usb::{Able, Now, state};
+    const TITLE: &str = "Show over USB";
+    let mut a = launcher(412, 869, 1, &[]);
+    a.l.show("music", "");
+    a.wait(1.0);
+    assert!(!a.rows().iter().any(|r| r == TITLE));
+    for able in [Able::NoHelper, Able::Yes] {
+        // Again and again, as the app's own look at this Mac or PC may answer in between.
+        a.until("the switch", |a| {
+            let there = a.l.hosts.all.iter().any(|h| h.tap_at((8, 0)).is_some());
+            let shows = a.rows().iter().any(|r| r == TITLE);
+            a.l.hosts.send.send(("@music", Box::new(able))).unwrap();
+            shows && there == (able == Able::Yes)
+        });
+        assert!(state().0 == Now::Off, "off by default");
+    }
+}
+
+/// A computer on the USB cable sees the music only while the screen isn't locked with a PIN or password.
+#[test]
+fn the_lock_keeps_the_music() {
+    let (mut a, d) = pinned("keepsmusic", 412, 869);
+    assert!(!a.l.keeps_music());
+    a.l.lock_now();
+    assert!(a.l.keeps_music());
+    a.l.unlock();
+    assert!(
+        !a.l.keeps_music(),
+        "at once, not when the lock screen is gone"
+    );
+    a.wait(1.0);
+    // A swipe is still enough for a while, but a stranger may hold the device already.
+    a.l.cfg.all.insert("lockDelay".into(), 300.into());
+    a.l.sleeps(true, false);
+    assert!(a.l.keeps_music());
+    // A call shows over the lock, which stays.
+    a.l.show("call", "");
+    a.wait(1.0);
+    assert!(a.l.keeps_music());
+    // Without a PIN there is nothing to keep.
+    std::fs::remove_file(d.join("lock.json")).unwrap();
+    a.l.unlock();
+    a.wait(1.0);
+    a.l.lock_now();
+    assert!(!a.l.keeps_music());
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -3143,6 +3196,15 @@ fn widgets_can_be_added_moved_resized_and_restored() {
         a.press(x + a.l.over_at.x as f32, y + a.l.over_at.y as f32);
         a.wait(0.5);
     };
+    // From the pictures of all of them, which close then.
+    let pick = |a: &mut Hand, key: &str| {
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        let i = gallery().position(|k| k.0 == key).unwrap();
+        a.choose((99, i as i64));
+        a.wait(1.0);
+        assert_eq!(a.l.front(), None);
+    };
     let cell = |a: &Hand, column, row| {
         let (x, y) =
             a.l.cell(Place {
@@ -3156,7 +3218,7 @@ fn widgets_can_be_added_moved_resized_and_restored() {
     let wallpaper = (27.0, (a.l.d.status + 30) as f32);
     hold(&mut a, wallpaper);
     choose(&mut a, Do::WidgetPicker);
-    choose(&mut a, Do::AddWidget(widgets::Kind::Clock));
+    pick(&mut a, "clock");
     assert_eq!(a.l.widgets.layout[0].kind, widgets::Kind::Clock);
     let clock_at = cell(&a, 0, 0);
     hold(&mut a, clock_at);
@@ -3172,7 +3234,7 @@ fn widgets_can_be_added_moved_resized_and_restored() {
 
     hold(&mut a, wallpaper);
     choose(&mut a, Do::WidgetPicker);
-    choose(&mut a, Do::AddWidget(widgets::Kind::Agenda));
+    pick(&mut a, "agenda");
     assert_eq!(a.l.widgets.layout[1].kind, widgets::Kind::Agenda);
     let event = crate::native::agenda::Event {
         id: 1,
@@ -3341,7 +3403,7 @@ fn switches_slide() {
         .view
         .body
         .iter()
-        .position(|i| matches!(i, crate::native::Item::Row(r) if r.title == "Touch to wake"))
+        .position(|i| matches!(i, crate::native::Item::Row(r) if r.title == "Auto-rotate"))
         .unwrap();
     let (r, v) = (a.l.hosts.all[at].place(i), a.l.hosts.all[at].viewport);
     let (x, y) = ((v.x + r.x + r.w / 2) as f32, (v.y + r.y + r.h / 2) as f32);
@@ -3863,6 +3925,8 @@ fn the_player_widget_plays_and_pauses() {
     a.l.add_widget(widgets::Kind::Battery);
     assert_eq!(a.l.widgets.layout.len(), 2);
     a.l.set_media(Some(Media {
+        pos: 0.0,
+        len: 0.0,
         title: "Aria".into(),
         artist: String::new(),
         playing: true,
@@ -3876,8 +3940,10 @@ fn the_player_widget_plays_and_pauses() {
     let (x, y) = (c.x + c.w / 2, a.l.d.pages.y + c.y + c.h / 2);
     let (_, r) = a.l.widget_hit(x as f32, y as f32).unwrap();
     a.l.actions();
-    let plays = |a: &mut Hand, x: i32| {
-        a.press(x as f32, (r.y + r.h / 2) as f32);
+    let plays = |a: &mut Hand, what: &str| {
+        let all = a.l.music_buttons(r);
+        let (x, y) = all.iter().find(|b| b.1 == what).unwrap().0.middle();
+        a.press(x, y);
         a.wait(0.1);
         let all = a.l.actions();
         all.into_iter().find_map(|x| match x {
@@ -3885,8 +3951,111 @@ fn the_player_widget_plays_and_pauses() {
             _ => None,
         })
     };
-    assert_eq!(plays(&mut a, r.x + r.w - 30), Some("Next"));
-    assert_eq!(plays(&mut a, r.x + r.w - 75), Some("PlayPause"));
+    for what in ["Previous", "PlayPause", "Next"] {
+        assert_eq!(plays(&mut a, what), Some(what));
+    }
+    // Beside the title when it is low, below it when there is room.
+    let low = a.l.music_buttons(Rect::new(0, 0, 300, 80));
+    assert!(low.iter().all(|b| b.0.x > 150 && b.0.y + b.0.h <= 80));
+    let high = a.l.music_buttons(Rect::new(0, 0, 300, 160));
+    assert!(high.iter().all(|b| b.0.y > 100) && high[0].0.x < 100);
+}
+
+/// Puts one widget of this size on an empty home screen and says where it is.
+fn one_widget(a: &mut Hand, kind: &str, width: usize, height: usize) -> Rect {
+    a.l.cfg.all.insert("home".into(), serde_json::json!([]));
+    let tile = serde_json::json!([{"kind": kind, "page": 0, "column": 0, "row": 0, "width": width, "height": height}]);
+    a.l.cfg.all.insert("widgets".into(), tile);
+    a.l.reload();
+    a.wait(0.2);
+    let c = a.l.cell(a.l.widgets.layout[0].place);
+    let (x, y) = c.middle();
+    a.l.widget_hit(x, y + a.l.d.pages.y as f32).unwrap().1
+}
+
+#[test]
+fn a_tall_player_widget_seeks() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.set_media(Some(Media {
+        pos: 10.0,
+        len: 200.0,
+        title: "Aria".into(),
+        artist: String::new(),
+        playing: true,
+        art: None,
+    }));
+    let r = one_widget(&mut a, "music", 4, 2);
+    a.l.actions();
+    let line = a.l.music_line_of(r).unwrap();
+    a.press((line.x + line.w / 2) as f32, (line.y + line.h / 2) as f32);
+    a.wait(0.1);
+    let to = a.l.actions().into_iter().find_map(|x| match x {
+        Action::Seek(to) => Some(to),
+        _ => None,
+    });
+    assert!(to.is_some_and(|t| (t - 100.0).abs() < 2.0), "{to:?}");
+    // The line goes on by itself, and nothing else is painted for it.
+    let before = a.l.redraws;
+    a.wait(10.0);
+    a.l.widget_song_goes();
+    let painted = a.l.redraws - before;
+    assert_eq!(painted, (r.w * r.h) as u64);
+    let before = a.l.redraws;
+    a.l.widget_song_goes();
+    assert_eq!(a.l.redraws, before);
+    // The buttons are below it.
+    a.press((r.x + r.w / 2) as f32, (r.y + r.h - 30) as f32);
+    a.wait(0.1);
+    assert!(a.l.actions().contains(&Action::Play("PlayPause")));
+}
+
+#[test]
+fn a_task_is_ticked_off_in_the_widget() {
+    let (mut a, d) = pinned("ticks", 412, 892);
+    a.l.lock.on = false;
+    std::fs::create_dir_all(d.join("apps")).unwrap();
+    let file = d.join("apps/tasks.json");
+    std::fs::write(&file, r#"[{"text":"Milk","more":7},{"text":"Bread"}]"#).unwrap();
+    let r = one_widget(&mut a, "tasks", 4, 2);
+    assert_eq!(a.l.widgets_tasks(), ["Milk", "Bread"]);
+    // The ring of the first.
+    a.press((r.x + 22) as f32, (r.y + 44 + 12) as f32);
+    a.wait(0.3);
+    assert_eq!(a.l.widgets_tasks(), ["Bread"]);
+    let now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    // What it doesn't know is still there.
+    assert_eq!(
+        (&now[0]["done"], &now[0]["more"]),
+        (&true.into(), &7.into())
+    );
+    assert_eq!(a.l.front(), None);
+    // Its text opens the list.
+    a.press((r.x + 120) as f32, (r.y + 44 + 12) as f32);
+    a.wait(0.8);
+    assert_eq!(a.l.front(), Some("@tasks"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn every_widget_at_every_size() {
+    let mut a = launcher(320, 568, 0, &[]);
+    a.l.widgets.gallery = true;
+    a.l.refresh_widgets();
+    for (key, _) in gallery() {
+        for (w, h) in [
+            (40, 20),
+            (74, 30),
+            (150, 60),
+            (150, 150),
+            (300, 80),
+            (300, 300),
+            (900, 200),
+        ] {
+            let r = Rect::new(0, 0, w, h);
+            a.l.paint_widget(Id::Base, widgets::Kind::named(key).unwrap(), r, None);
+        }
+    }
 }
 
 /// The middle of a button in the strip: 0 to 2 from the left.
@@ -5050,6 +5219,134 @@ fn hidden_apps_are_nowhere() {
 }
 
 #[test]
+fn folders_come_first_in_the_app_list() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let n = a.l.listed.len();
+    crate::config::new_group(&mut a.l.cfg.0, "Tools", "files");
+    let id = crate::config::groups(&a.l.cfg)[0].0.clone();
+    crate::config::regroup(&mut a.l.cfg.0, "notes", Some(&id));
+    a.l.reload();
+    // Two apps are in it now, and it is one more.
+    assert_eq!(a.l.listed.len(), n - 1);
+    assert_eq!(a.l.entry(a.l.listed[0]).id, id);
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.0);
+    let r = a.l.slot(0);
+    let (x, y) = r.middle();
+    // It opens where it is, and an app in it opens from there.
+    a.tap(x, y);
+    a.wait(0.5);
+    let Over::Folder(f, apps) = a.l.over.clone() else {
+        panic!("no folder: {:?}", a.l.over);
+    };
+    assert_eq!((f, apps.len()), (id.clone(), 2));
+    // Held, it offers what goes with a folder, and it can't be carried to the home screen.
+    a.l.close_over();
+    a.wait(0.5);
+    a.down(x, y);
+    a.wait(0.8);
+    let Over::Menu(rows) = a.l.over.clone() else {
+        panic!("no menu");
+    };
+    assert_eq!(rows[1].1, Do::Ungroup(id.clone()));
+    a.up(x, y);
+    a.l.close_over();
+    // A search goes into it, and shows no folders.
+    a.l.query = "files".into();
+    a.l.search();
+    assert_eq!(a.l.entry(a.l.listed[0]).id, "files");
+    a.l.query = "tools".into();
+    a.l.search();
+    assert!(!a.l.listed.iter().any(|i| a.l.entry(*i).id == id));
+    a.l.query.clear();
+    a.l.run(Do::OutOfFolder(id.clone(), "files".into()));
+    a.l.run(Do::Ungroup(id));
+    assert_eq!(a.l.listed.len(), n);
+}
+
+#[test]
+fn hidden_apps_need_the_pin() {
+    let (mut a, d) = pinned("hiddenapps", 412, 869);
+    a.l.cfg
+        .all
+        .insert("hidden".into(), serde_json::json!(["mines"]));
+    a.l.cfg.all.insert("hideLock".into(), true.into());
+    a.l.reload();
+    let seen = |a: &Hand| a.rows().iter().any(|r| r == "Mines");
+    a.l.show("prefs", "Hidden");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    for (pin, opens) in [("9999", false), ("1234", true)] {
+        a.choose((93, 1));
+        assert!(a.l.host_asks());
+        a.write(pin);
+        a.l.typed(Key::Enter);
+        a.until("an answer", |a| !a.l.host_asks() || a.prefs().view.dialog.as_ref().is_some_and(|d| {
+            d.body.iter().any(|i| matches!(i, crate::native::Item::Text { text, .. } if text.starts_with("That was")))
+        }));
+        assert_eq!(seen(&a), opens, "{pin}");
+        if a.l.host_asks() {
+            a.choose((12, 0));
+            a.wait(1.1);
+        }
+    }
+    // Whoever comes back later has to give it again, and the list of icons doesn't tell.
+    a.l.show("prefs", "IconPicker");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    a.l.show("prefs", "Hidden");
+    a.wait(1.0);
+    assert!(!seen(&a));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_search_knows_other_words() {
+    let mut a = launcher(412, 892, 0, &[]);
+    for (q, id) in [
+        ("conver", "calculator"),
+        ("currency", "calculator"),
+        ("alarm", "clock"),
+    ] {
+        a.l.query = q.into();
+        a.l.search();
+        assert_eq!(a.l.entry(a.l.listed[0]).id, id, "{q}");
+    }
+}
+
+#[test]
+fn locked_away_apps_say_nothing() {
+    let mut a = launcher(412, 892, 0, &[("hidden", serde_json::json!(["files"]))]);
+    let note = |id| Note {
+        id,
+        app: "Files".into(),
+        from: "files".into(),
+        title: "Secret".into(),
+        body: "Very".into(),
+        opens: true,
+        urgent: false,
+    };
+    a.l.note(note(1));
+    assert_eq!(a.l.shade.notes[0].title, "Secret");
+    a.l.cfg.all.insert("hideLock".into(), true.into());
+    a.l.cfg
+        .all
+        .insert("notifiers".into(), serde_json::json!([]));
+    a.l.note(note(2));
+    let n = &a.l.shade.notes[0];
+    assert_eq!((n.title.as_str(), n.app.as_str()), ("Notification", ""));
+    assert!(!n.body.contains("Very") && n.from.is_empty());
+    // Its name isn't kept for the settings either.
+    assert!(a.l.cfg.list("notifiers").is_empty());
+    // Nor is its card among the recent apps.
+    a.l.recents.list.push(("@files".into(), Surface::new(4, 4)));
+    a.l.recents.list.push(("@clock".into(), Surface::new(4, 4)));
+    a.l.open_recents();
+    let left: Vec<_> = a.l.recents.list.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(left, ["@clock"]);
+}
+
+#[test]
 fn corners_from_square_to_round() {
     use crate::draw::round;
     let menu = |much: f32| {
@@ -5335,4 +5632,1009 @@ fn the_account_scrolls_with_the_settings() {
     a.press(r.middle().0, r.middle().1);
     a.wait(1.0);
     assert_eq!(a.l.front(), Some("@prefs"));
+}
+
+/// With the finger alone: out of the dock and back, from the home screen and from the app list.
+#[test]
+fn icons_are_dragged_into_the_dock() {
+    for (w, h) in [(412, 892), (320, 568), (1280, 800)] {
+        let set = [
+            ("dock", serde_json::json!(["phone", "messages"])),
+            ("home", serde_json::json!(["clock", "files"])),
+        ];
+        let mut a = launcher(w, h, 0, &set);
+        a.wait(1.0);
+        let drag = |a: &mut Hand, from: (f32, f32), to: (f32, f32)| {
+            a.down(from.0, from.1);
+            a.wait(0.7);
+            a.to(from, to, 0.3);
+            a.up(to.0, to.1);
+            a.wait(1.0);
+        };
+        let middle = |r: Rect| (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+        let end = |a: &Hand| (w as f32 - 4.0, middle(a.l.d.dock).1);
+        // One of the home screen.
+        let (from, to) = (a.icon("clock"), end(&a));
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), ["phone", "messages", "clock"], "{w}");
+        assert_eq!(a.l.cfg.list("home"), ["files"]);
+        assert!(a.l.over == Over::None && a.l.carried.is_none());
+        // To another place in the dock.
+        let (from, to) = (middle(a.l.dock_cell(2)), middle(a.l.dock_cell(0)));
+        drag(&mut a, from, (to.0 - 8.0, to.1));
+        assert_eq!(a.l.dock(), ["clock", "phone", "messages"], "{w}");
+        assert_eq!(a.l.cfg.list("home"), ["files"]);
+        // Out of it, onto the page, and the menu can bring it back.
+        let from = middle(a.l.dock_cell(1));
+        let to = (w as f32 / 2.0, a.l.d.pages.y as f32 + 30.0);
+        a.l.actions();
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), ["clock", "messages"], "{w}");
+        assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+        let saved = a.l.actions();
+        let dock = |x: &Action| matches!(x, Action::Save(k) if k.contains(&"dock"));
+        assert!(saved.iter().any(dock), "{saved:?}");
+        let (x, y) = a.icon("phone");
+        a.down(x, y);
+        a.wait(0.7);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu");
+        };
+        assert!(rows.iter().any(|r| r.1 == Do::ToDock("phone".into())));
+        a.up(x, y);
+        a.l.close_over();
+        a.wait(1.0);
+        // A full dock takes no more, and nothing gets lost.
+        let full = ["clock", "messages", "calculator", "notes", "gallery"];
+        a.l.cfg.all.insert("dock".into(), serde_json::json!(full));
+        a.l.redock();
+        let (from, to) = (a.icon("phone"), end(&a));
+        drag(&mut a, from, to);
+        assert_eq!(a.l.dock(), full);
+        assert!(a.l.cfg.list("home").contains(&"phone".to_string()));
+    }
+}
+
+/// Two taps on the empty home screen: the lock screen comes down, and it is locked from the start.
+#[test]
+fn locking_by_two_taps_moves() {
+    for glass in [true, false] {
+        let (mut a, d) = pinned(&format!("softly{glass}"), 412, 869);
+        a.l.cfg.all.insert("lockGlass".into(), glass.into());
+        a.l.cfg.all.insert("tapToLock".into(), true.into());
+        a.l.cfg.all.insert("home".into(), serde_json::json!([]));
+        a.l.reload();
+        a.wait(1.0);
+        for _ in 0..2 {
+            a.tap(206.0, 300.0);
+            a.wait(0.05);
+        }
+        assert!(a.l.locked() && !a.l.can_screenshot());
+        assert!(
+            a.l.lock.up.x > 100.0,
+            "it is still coming: {}",
+            a.l.lock.up.x
+        );
+        // A finger can't hold it open.
+        a.l.finger(Touch::Down, 0, 206.0, 300.0, a.t);
+        a.wait(0.05);
+        assert_eq!(a.l.lock.up.x, 0.0);
+        a.l.finger(Touch::Up, 0, 206.0, 300.0, a.t);
+        a.wait(1.0);
+        assert!(a.l.locked() && a.l.lock.up.x == 0.0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// "Change icon" shows that app's own page.
+#[test]
+fn changing_an_icon_from_its_menu() {
+    for (w, h) in [(412, 892), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        a.wait(1.0);
+        a.l.run(Do::ChangeIcon("clock".into()));
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        let host = a.l.hosts.all.last().unwrap();
+        assert_eq!(host.view.title, "Icon");
+        assert!(host.view.back);
+    }
+}
+
+/// Set in the clock, it rings over the lock screen, and stops, snoozes or gives up.
+#[test]
+fn an_alarm_rings() {
+    use crate::services::{alarms::Alarm, sounds::ALARM};
+    let host = |a: &Hand| a.l.front().map(str::to_owned);
+    for (w, h) in [(412, 869), (320, 568)] {
+        let (mut a, d) = pinned(&format!("alarm{w}"), w, h);
+        // Its page is behind the tab.
+        a.l.launch("clock");
+        a.wait(1.0);
+        a.press(w as f32 * 0.38, h as f32 - 72.0);
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@alarms"), "{w}");
+        a.l.go(nav::Go::Home);
+        a.wait(1.0);
+        a.l.lock_now();
+        a.l.set_screen(false);
+        a.l.actions();
+        use chrono::Timelike;
+        let now = crate::services::line::now();
+        let alarm = |t: i64| {
+            let t = chrono::DateTime::from_timestamp(t, 0).unwrap();
+            let t = t.with_timezone(&chrono::Local);
+            Alarm {
+                hour: t.hour(),
+                minute: t.minute(),
+                days: 127,
+                ..Default::default()
+            }
+        };
+        a.l.alarms.keep(alarm(now + 3600), now);
+        a.l.alarms_look(now);
+        let at = a.l.alarms.soonest().unwrap();
+        assert!(a.l.actions().contains(&Action::Wake(Some(at))));
+        assert!(a.l.is_dark());
+        a.l.alarms.drop_one(1);
+        // This minute, set a while ago.
+        a.l.alarms.keep(alarm(now), now - 120);
+        a.l.alarms_look(now);
+        assert!(!a.l.is_dark());
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@ring"));
+        assert!(!a.l.locked(), "it shows over the lock screen");
+        assert!(a.l.actions().contains(&Action::Sound(ALARM, true)));
+        // Away from it: the lock screen is still there, and it rings again later.
+        a.l.go(nav::Go::Home);
+        a.wait(1.0);
+        let rings = a.l.alarms.rings().is_some();
+        assert_eq!((a.l.locked(), rings, host(&a)), (true, false, None));
+        a.l.alarms_look(now + 2);
+        assert!(a.l.actions().contains(&Action::Quiet(ALARM)));
+        assert!(a.l.alarms.all[0].next().is_some());
+        // Again, and now somebody stops it.
+        a.l.alarms.keep(alarm(now), now - 120);
+        a.l.alarms_look(now);
+        a.wait(1.0);
+        assert_eq!(host(&a).as_deref(), Some("@ring"));
+        let at = a.l.host_at().unwrap();
+        let (r, down) = a.l.hosts.all[at].tap_at((3, 1)).unwrap();
+        let v = a.l.app_area();
+        assert!(
+            down == 0.0 && r.y + r.h <= v.y + v.h,
+            "{w}x{h}: Stop is cut off: {r:?} {v:?}"
+        );
+        a.press((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+        a.wait(1.0);
+        assert!(a.l.alarms.rings().is_none(), "stopped");
+        assert!(a.l.locked() && host(&a).is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// Both buttons take a picture, whichever is first, and do nothing else.
+#[test]
+fn power_and_volume_down_take_a_picture() {
+    use super::shade::Change;
+    for power_first in [true, false] {
+        let mut a = launcher(412, 840, 0, &[]);
+        a.wait(1.0);
+        a.l.system.volume = Some(0.4);
+        a.l.actions();
+        if power_first {
+            a.l.power_button(true, a.t);
+            a.l.volume_button(-1, a.t + 0.2);
+        } else {
+            a.l.volume_button(-1, a.t);
+            a.l.power_button(true, a.t + 0.2);
+        }
+        assert_eq!(a.l.system.volume, Some(0.4), "{power_first}");
+        assert!(a.l.level_put().is_none(), "no bar in the picture");
+        // Held on: no menu, and the volume stays.
+        a.wait(1.5);
+        assert!(!a.l.lock.menu);
+        a.l.volume_button(0, a.t);
+        a.l.power_button(false, a.t);
+        assert!(!a.l.is_dark());
+        let acts = a.l.actions();
+        let shots = acts.iter().filter(|x| **x == Action::Screenshot).count();
+        assert_eq!(shots, 1);
+        let last = acts.iter().rev().find_map(|x| match x {
+            Action::Change(Change::Volume(v)) => Some(*v),
+            _ => None,
+        });
+        assert!(last.is_none_or(|v| v == 0.4));
+        // One after the other is each of them.
+        a.l.volume_button(-1, a.t);
+        a.l.volume_button(0, a.t + 0.1);
+        a.l.power_button(true, a.t + 1.0);
+        a.l.power_button(false, a.t + 1.1);
+        assert!(a.l.is_dark() && !a.l.actions().contains(&Action::Screenshot));
+    }
+}
+
+#[test]
+fn a_shuffled_pad_types_what_it_shows() {
+    let (mut a, d) = pinned("shuffle", 412, 840);
+    a.l.cfg.all.insert("scramblePin".into(), true.into());
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..6 {
+        a.l.lock_now();
+        a.l.lock_home();
+        a.wait(0.5);
+        let all: String = a.l.lock.order.iter().collect();
+        let mut sorted: Vec<char> = all.chars().collect();
+        sorted.sort();
+        assert_eq!(sorted, ('0'..='9').collect::<Vec<_>>());
+        seen.insert(all);
+        a.l.lock_back_out();
+        a.wait(1.0);
+    }
+    assert!(seen.len() > 3);
+    a.l.lock_home();
+    a.wait(1.0);
+    for c in "1234".chars() {
+        let hit = a.l.lock.hits.iter();
+        let r = hit
+            .clone()
+            .find(|h| h.1 == super::locker::Press::Digit(c))
+            .unwrap()
+            .0;
+        let (x, y) = r.middle();
+        a.press(x, y);
+    }
+    assert_eq!(a.l.lock.typed, "1234");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn it_wakes_by_as_many_taps_as_chosen() {
+    let taps = |n: i32, times: &[f64]| {
+        let mut a = launcher(412, 840, 0, &[("wakeTaps", n.into())]);
+        a.wait(1.0);
+        a.l.set_screen(false);
+        a.wait(1.0);
+        let t = a.t;
+        for at in times {
+            a.l.finger(Touch::Down, 0, 200.0, 400.0, t + at);
+            a.l.finger(Touch::Up, 0, 200.0, 400.0, t + at + 0.05);
+        }
+        !a.l.is_dark()
+    };
+    assert!(!taps(0, &[0.0, 0.2]));
+    assert!(taps(1, &[0.0]));
+    assert!(!taps(2, &[0.0]) && !taps(2, &[0.0, 0.8]));
+    assert!(taps(2, &[0.0, 0.25]) && taps(2, &[0.0, 0.8, 1.0]));
+}
+
+/// The arrow comes with the finger, lights up where letting go goes back, and leaves again.
+#[test]
+fn an_arrow_shows_the_way_back() {
+    let mut a = launcher(412, 840, 0, &[]);
+    a.l.launch("clock");
+    a.wait(1.5);
+    for (from, to) in [(2.0, 1.0), (410.0, -1.0)] {
+        let put = |a: &Hand| a.l.level_put();
+        a.l.finger(Touch::Down, 0, from, 400.0, a.t);
+        assert!(put(&a).is_none());
+        a.l.finger(Touch::Move, 0, from + to * 20.0, 410.0, a.t + 0.05);
+        let little = put(&a).unwrap();
+        assert!(!a.l.moves.edge.unwrap().ready);
+        a.l.finger(Touch::Move, 0, from + to * 90.0, 420.0, a.t + 0.1);
+        let much = put(&a).unwrap();
+        assert!(a.l.moves.edge.unwrap().ready && much.to.w > little.to.w);
+        assert_eq!(much.to.x == 0 || much.to.x < 100, to > 0.0);
+        assert!(a.l.scene().iter().any(|p| p.id == Id::Level));
+        // Back to the edge: it stays in the app.
+        a.l.finger(Touch::Move, 0, from + to * 10.0, 420.0, a.t + 0.2);
+        a.l.finger(Touch::Up, 0, from + to * 10.0, 420.0, a.t + 0.25);
+        a.wait(1.0);
+        assert!(put(&a).is_none());
+        assert_eq!(a.l.front(), Some("@clock"));
+    }
+}
+
+/// Settings asks for a file, Files offers what fits, and the choice arrives.
+#[test]
+fn a_sound_and_a_picture_are_chosen_in_files() {
+    use crate::native::storage::home;
+    let d = home().join("Music");
+    std::fs::create_dir_all(&d).unwrap();
+    for f in ["ding.ogg", "notes.txt"] {
+        std::fs::write(d.join(f), "x").unwrap();
+    }
+    let red = image::RgbImage::from_pixel(300, 200, image::Rgb([200, 30, 30]));
+    red.save(d.join("red.png")).unwrap();
+    let mut a = launcher(412, 840, 0, &[]);
+    let settle = |a: &mut Hand| {
+        a.wait(1.0);
+        while a.l.hosts.all[a.l.host_at().unwrap()].waits() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            a.wait(0.1);
+        }
+    };
+    let rows = |a: &Hand| -> Vec<(String, Option<crate::native::Msg>)> {
+        let v = &a.l.hosts.all[a.l.host_at().unwrap()].view;
+        v.body
+            .iter()
+            .filter_map(|i| match i {
+                crate::native::Item::Row(r) => Some((r.title.clone(), r.msg)),
+                _ => None,
+            })
+            .collect()
+    };
+    let pick = |a: &mut Hand, name: &str| {
+        let m = rows(a)
+            .into_iter()
+            .find(|r| r.0 == name)
+            .unwrap()
+            .1
+            .unwrap();
+        let at = a.l.host_at().unwrap();
+        let r = a.l.hosts.all[at].tap_at(m).unwrap();
+        let (x, y) = r.0.middle();
+        a.press(x, y);
+        settle(a);
+    };
+    a.l.show("files", "choose:sound:Notifications:message-new-sms");
+    settle(&mut a);
+    let has = |a: &Hand, n: &str| rows(a).iter().any(|r| r.0 == n);
+    assert!(has(&a, "ding.ogg") && !has(&a, "notes.txt") && !has(&a, "red.png"));
+    pick(&mut a, "ding.ogg");
+    assert_eq!(a.l.front(), Some("@prefs"));
+    let voice = |a: &Hand| crate::services::sounds::Voice::of(&a.l.cfg, "message-new-sms", true);
+    assert_eq!(voice(&a).file, d.join("ding.ogg").to_string_lossy());
+    // The wallpaper brings its colour along.
+    a.l.show("files", "choose:picture:Colour");
+    settle(&mut a);
+    a.l.show("prefs", &format!("Colour:{}", d.join("red.png").display()));
+    settle(&mut a);
+    assert!(a.l.cfg.str("wallpaper").ends_with("Music/red.png"));
+    // A face is a small square.
+    a.l.show("prefs", &format!("Users:{}", d.join("red.png").display()));
+    settle(&mut a);
+    let face = image::ImageReader::open(home().join(".face"))
+        .unwrap()
+        .with_guessed_format()
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!((face.width(), face.height()), (256, 256));
+    std::fs::remove_file(home().join(".face")).unwrap();
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// What arrived in an app, as it would stand there.
+fn typed_text(a: &mut Hand) -> String {
+    let mut s = String::new();
+    for x in a.l.actions() {
+        match x {
+            Action::Type(Key::Char(c)) => s.push(c),
+            Action::Type(Key::Back) => drop(s.pop()),
+            _ => {}
+        }
+    }
+    s
+}
+fn key_at(a: &Hand, k: Key) -> (f32, f32) {
+    let r = a.l.keys.list.iter().find(|x| x.1 == k).unwrap().0;
+    let (x, y) = r.middle();
+    (x, y + a.l.h as f32 - a.l.keys.up.x)
+}
+fn draw_word(a: &mut Hand, word: &str) {
+    let at: Vec<_> = word.chars().map(|c| key_at(a, Key::Char(c))).collect();
+    a.l.finger(Touch::Down, 0, at[0].0, at[0].1, a.t);
+    for w in at.windows(2) {
+        for i in 1..=5 {
+            a.wait(1.0 / 60.0);
+            let k = i as f32 / 5.0;
+            let (x, y) = (
+                w[0].0 + (w[1].0 - w[0].0) * k,
+                w[0].1 + (w[1].1 - w[0].1) * k,
+            );
+            a.l.finger(Touch::Move, 0, x, y, a.t);
+        }
+    }
+    let (x, y) = at[at.len() - 1];
+    a.l.finger(Touch::Up, 0, x, y, a.t);
+    a.wait(0.1);
+}
+
+#[test]
+fn words_are_offered_and_drawn() {
+    use super::typing::Sort;
+    let mut a = typing_in("always", "swipes");
+    a.l.set_sort(Sort::Plain);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    let press = |a: &mut Hand, k: Key| {
+        let (x, y) = key_at(a, k);
+        a.press(x, y);
+    };
+    "becau".chars().for_each(|c| press(&mut a, Key::Char(c)));
+    assert_eq!(a.l.keys.more.offers[0], "because");
+    press(&mut a, Key::Offer(0));
+    assert_eq!(typed_text(&mut a), "because ");
+    // One drawn after the other: the space comes by itself, and Back takes a whole one.
+    draw_word(&mut a, "hello");
+    draw_word(&mut a, "world");
+    assert_eq!(typed_text(&mut a), "hello world");
+    press(&mut a, Key::Back);
+    draw_word(&mut a, "friend");
+    let s = typed_text(&mut a);
+    assert_eq!(s, "friend", "five letters went before: {s}");
+    // Another choice replaces it.
+    let other = a.l.keys.more.offers[0].clone();
+    press(&mut a, Key::Offer(0));
+    assert!(!other.is_empty());
+    // After a touch in the app nobody knows where the cursor is.
+    "hel".chars().for_each(|c| press(&mut a, Key::Char(c)));
+    assert!(!a.l.keys.more.offers.is_empty());
+    a.press(200.0, 300.0);
+    press(&mut a, Key::Char('l'));
+    assert!(a.l.keys.more.offers.is_empty());
+}
+
+#[test]
+fn passwords_and_terminals_are_left_alone() {
+    use super::typing::Sort;
+    for sort in [Sort::Quiet, Sort::Unknown, Sort::Terminal] {
+        let mut a = typing_in("always", "swipes");
+        a.l.set_sort(sort);
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        let slots = a.l.keys.list.iter().any(|k| matches!(k.1, Key::Offer(_)));
+        assert!(!slots, "{sort:?}");
+        draw_word(&mut a, "hello");
+        let s = typed_text(&mut a);
+        assert!(s.len() < 2, "{sort:?} {s}");
+        let more = a.l.keys.list.iter().any(|k| k.1 == Key::Code(15, 0));
+        assert_eq!(more, sort == Sort::Terminal);
+        if more {
+            for k in [
+                Key::Mod(4),
+                Key::Char('c'),
+                Key::Char('c'),
+                Key::Code(15, 0),
+            ] {
+                let (x, y) = key_at(&a, k);
+                a.press(x, y);
+            }
+            let acts: Vec<_> = a.l.actions();
+            let has = |k| acts.contains(&Action::Type(k));
+            assert!(has(Key::Code(46, 4)) && has(Key::Char('c')) && has(Key::Code(15, 0)));
+        }
+    }
+    // The PIN and the password on the lock screen neither.
+    let (mut a, d) = pinned("quiet", 412, 840);
+    a.l.lock_now();
+    a.l.lock_home();
+    a.l.show_keys(Typing::Lock);
+    a.wait(1.0);
+    assert!(!a.l.predicts());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn only_a_touch_brings_the_keyboard() {
+    let mut a = typing_in("touch", "swipes");
+    a.wait(3.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert_eq!(a.l.keys.up.x, 0.0, "the app asked by itself");
+    a.press(200.0, 300.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert!(a.l.keys.up.x > 0.0);
+    a.l.hide_app_keys();
+    a.wait(3.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert_eq!(a.l.keys.up.x, 0.0);
+}
+
+/// Music goes on without unlocking: its buttons work, its line moves and can be dragged, and it never opens the lock.
+#[test]
+fn what_plays_is_on_the_lock_screen() {
+    use super::locker::Press;
+    for (w, h) in [(320, 568), (412, 869), (900, 500)] {
+        let (mut a, d) = pinned(&format!("song{w}"), w, h);
+        let song = |pos: f64| {
+            Some(Media {
+                title: "Boats".into(),
+                artist: "Example".into(),
+                playing: true,
+                art: None,
+                pos,
+                len: 200.0,
+            })
+        };
+        a.l.lock_now();
+        a.wait(1.0);
+        a.l.set_media(song(50.0));
+        let place = |a: &Hand, p: Press| {
+            let r = a.l.lock.hits.iter().find(|x| x.1 == p).unwrap().0;
+            assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);
+            r
+        };
+        a.l.actions();
+        for what in ["Previous", "PlayPause", "Next"] {
+            let (x, y) = place(&a, Press::Media(what)).middle();
+            a.press(x, y);
+            assert!(a.l.actions().contains(&Action::Play(what)), "{w} {what}");
+        }
+        // Only the line changes by itself.
+        let r = place(&a, Press::Seek);
+        let before = picture(&mut a);
+        a.wait(20.0);
+        let after = picture(&mut a);
+        let mut moved = 0;
+        for y in 0..h {
+            for x in 0..w {
+                if before.at(x, y) != after.at(x, y) {
+                    assert!(r.has(x as f32, y as f32), "{w}: {x} {y}");
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 0);
+        // Dragged to three quarters, with a thumb that also goes up.
+        let y = r.middle().1;
+        let at = |p: f32| r.x as f32 + r.w as f32 * p;
+        a.l.finger(Touch::Down, 0, at(0.3), y, a.t);
+        a.l.finger(Touch::Move, 0, at(0.75), y - 60.0, a.t + 0.1);
+        a.l.finger(Touch::Up, 0, at(0.75), y - 60.0, a.t + 0.2);
+        let to = a.l.actions().into_iter().find_map(|x| match x {
+            Action::Seek(to) => Some(to),
+            _ => None,
+        });
+        assert!((to.unwrap() - 150.0).abs() < 1.0, "{to:?}");
+        assert!(a.l.locked() && !a.l.lock.asking);
+        // Switched off, or over, it is gone.
+        a.l.set_media(None);
+        assert!(!a.l.lock.hits.iter().any(|x| x.1 == Press::Seek));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+/// The converter has no icon any more: the calculator leads there.
+#[test]
+fn the_calculator_opens_the_converter() {
+    for (w, h) in [(320, 568), (869, 412), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        assert!(!a.l.apps.iter().any(|a| a.id == "converter"));
+        a.l.launch("calculator");
+        a.wait(1.0);
+        let (x, y) = a.l.calc.test_units();
+        a.press(x, y);
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@converter"), "{w}");
+    }
+}
+
+/// Pulled from the left it has the notifications, from the right the controls, and a swipe leads across.
+#[test]
+fn notifications_and_controls_apart() {
+    use super::shade::{Item, Side};
+    for (w, h) in [(320, 568), (869, 412), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[("shadeSplit", true.into())]);
+        a.l.set_system(System {
+            wifi: Some(true),
+            volume: Some(0.5),
+            ..Default::default()
+        });
+        let (w, h) = (w as f32, h as f32);
+        let controls = |a: &Hand| a.l.shade.hits.iter().any(|x| x.1 == Item::Wifi);
+        a.pull((w * 0.2, 4.0), (w * 0.2, h * 0.8));
+        a.wait(1.0);
+        assert!(a.l.shade.open.x > 0.99 && a.l.shade.side == Side::Notes && !controls(&a));
+        let at = a.l.shade_at();
+        let (x, y) = (at.x as f32 + at.w as f32 * 0.6, at.y as f32 + 20.0);
+        a.pull((x, y), (x - 120.0, y + 5.0));
+        a.wait(0.5);
+        assert!(a.l.shade.open.x > 0.99 && a.l.shade.side == Side::Controls && controls(&a));
+        // Once more the same way there is nothing.
+        let at = a.l.shade_at();
+        let (x, y) = (at.x as f32 + at.w as f32 * 0.3, at.y as f32 + 20.0);
+        a.pull((x + 120.0, y), (x, y));
+        assert!(a.l.shade.side == Side::Controls);
+        a.pull((x, y), (x + 120.0, y));
+        assert!(a.l.shade.side == Side::Notes && !controls(&a));
+        a.l.shade.open.jump(0.0);
+        a.wait(0.5);
+        a.pull((w * 0.8, 4.0), (w * 0.8, h * 0.8));
+        a.wait(1.0);
+        assert!(a.l.shade.side == Side::Controls && controls(&a));
+    }
+}
+
+/// Without a dock the search bar lies at the bottom and works, the pages are taller, and the dock's apps come back
+/// with it. Edge to edge and a plate stay as they were.
+#[test]
+fn a_home_screen_without_a_dock() {
+    for (w, h) in [(320, 568), (412, 869), (869, 412), (1280, 800)] {
+        let with = launcher(w, h, 0, &[]);
+        let had = with.l.dock();
+        assert!(!had.is_empty());
+        let mut a = launcher(w, h, 0, &[("dockShape", "none".into())]);
+        a.wait(0.5);
+        assert!(a.l.dock().is_empty() && a.l.dock_all().is_empty());
+        assert!(a.l.d.pages.h > with.l.d.pages.h, "{w}");
+        assert!(!a.l.dock_room("notes"));
+        let r = a.l.d.search;
+        assert!(r.y + r.h <= h && a.l.d.pages.y + a.l.d.pages.h <= a.l.d.dots);
+        if r.h > 0 {
+            let (x, y) = r.middle();
+            a.press(x, y);
+            a.wait(1.5);
+            assert!(a.l.keys.to == Typing::Search, "{w}");
+            a.l.typed(Key::Back);
+            a.wait(1.0);
+        }
+        // An app from the list can still be put on the home screen, and nothing falls into a dock.
+        a.l.cfg.all.insert("dockShape".into(), "plate".into());
+        a.l.reload();
+        a.wait(0.5);
+        assert_eq!(a.l.dock(), had);
+    }
+}
+
+/// What an app had drawn where the keyboard now is would show below its new picture among the recent apps.
+#[test]
+fn nothing_old_is_left_under_the_keyboard() {
+    let mut a = launcher(412, 869, 1, &[]);
+    a.wait(0.5);
+    a.l.launch("x0");
+    a.l.window_ready("x0");
+    a.wait(1.0);
+    let paint = |a: &mut Hand, color| {
+        let area = a.l.app_area();
+        a.l.repaint_app(area, |s| s.clear(area, color));
+        area
+    };
+    let whole = paint(&mut a, 0xffff_0000);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    let above = paint(&mut a, 0xff00_ff00);
+    assert!(above.h < whole.h);
+    let s = &a.l.layers[Id::App as usize].s;
+    let at = |y: i32| s.px[(y * s.w + s.w / 2) as usize];
+    assert_eq!(at(above.y + above.h - 1), 0xff00_ff00);
+    assert_eq!(at(above.y + above.h), a.l.background());
+    assert_eq!(at(whole.y + whole.h - 1), a.l.background());
+}
+
+/// Only what is behind the icons goes. They stay a dock, above a wide search bar or alone.
+#[test]
+fn a_dock_of_icons_alone() {
+    for (w, h) in [(320, 568), (412, 869), (869, 412), (1280, 800)] {
+        for search in [true, false] {
+            let set = |shape: &str| [("dockShape", shape.into()), ("showSearch", search.into())];
+            let plate = launcher(w, h, 0, &set("plate"));
+            let mut a = launcher(w, h, 0, &set("float"));
+            a.wait(0.5);
+            assert_eq!(a.l.dock(), plate.l.dock());
+            let (dock, bar, pages) = (a.l.d.dock, a.l.d.search, a.l.d.pages);
+            assert!(pages.y + pages.h <= a.l.d.dots && a.l.d.dots < dock.y);
+            assert!(a.l.d.rows >= 1 && dock.y + dock.h <= h);
+            assert!(search || bar.h == 0);
+            if bar.h > 0 {
+                assert!(bar.y >= dock.y + dock.h && bar.y + bar.h <= h);
+                let (x, y) = bar.middle();
+                assert_eq!(a.l.find(x, y).0, Hit::Search);
+            }
+            let (x, y) = a.l.dock_cell(0).middle();
+            assert_eq!(a.l.find(x, y).0, Hit::Dock(a.l.dock()[0].clone()));
+        }
+    }
+}
+
+#[test]
+fn a_real_keyboard_with_another_layout() {
+    let mut a = launcher(412, 892, 0, &[("hardLayout", "de".into())]);
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.);
+    let mut press = |keys: &[u16]| {
+        for k in keys {
+            a.l.hard_key(*k, 1);
+        }
+        for k in keys.iter().rev() {
+            a.l.hard_key(*k, 0);
+        }
+        a.l.query.clone()
+    };
+    assert_eq!(press(&[21]), "z");
+    // The acute, and what follows it.
+    assert_eq!(press(&[13]), "z");
+    assert_eq!(press(&[18]), "zé");
+    assert_eq!(press(&[42, 12]), "zé?");
+    assert_eq!(press(&[100, 16]), "zé?@");
+    // The logo and the space bar: American, and back.
+    assert_eq!(press(&[125, 57]), "zé?@");
+    assert_eq!(press(&[21]), "zé?@y");
+    press(&[125, 57]);
+    assert_eq!(press(&[21]), "zé?@yz");
+    let told: Vec<_> = (a.l.actions().into_iter())
+        .filter(|a| matches!(a, Action::Board(..)))
+        .collect();
+    let de = Some("de");
+    assert_eq!(told, [Action::Board(de, false), Action::Board(de, true)]);
+    // Chosen in Settings, the server hears of it.
+    a.l.cfg.all.insert("hardLayout".into(), "fr".into());
+    a.l.reload();
+    assert!(a.l.actions().contains(&Action::Board(Some("fr"), true)));
+    assert_eq!(a.l.keys.board.now().unwrap().name, "French");
+}
+
+#[test]
+fn a_film_keeps_the_screen_on() {
+    let mut a = launcher(412, 892, 0, &[("screenTimeout", 30.into())]);
+    a.l.keep_awake(true);
+    a.wait(60.);
+    assert!(!a.l.lock.dark);
+    // Over: the whole time again, from now.
+    a.l.keep_awake(false);
+    a.wait(20.);
+    assert!(!a.l.lock.dark);
+    a.wait(15.);
+    assert!(a.l.lock.dark);
+    // Behind the lock screen nobody sees it.
+    a.l.set_screen(true);
+    a.l.keep_awake(true);
+    assert!(a.l.locked());
+    a.wait(35.);
+    assert!(a.l.lock.dark);
+}
+
+#[test]
+fn another_language_from_settings() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let names = |a: &Hand| a.l.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+    let before = names(&a);
+    a.l.cfg.all.insert("language".into(), "de_DE.UTF-8".into());
+    a.l.reload();
+    let german = names(&a);
+    assert!(german.contains(&"Rechner".into()) && !german.contains(&"Calculator".into()));
+    assert!(german.is_sorted_by_key(|n| n.to_lowercase()));
+    // Found by its name there, and the pages of Settings too.
+    a.l.query = "rechn".into();
+    a.l.search();
+    assert_eq!(a.l.listed.len(), 1);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    assert_eq!(a.prefs().view.title, "Anzeige");
+    // And back.
+    a.l.cfg.all.insert("language".into(), "".into());
+    a.l.reload();
+    assert_eq!(names(&a), before);
+}
+
+#[test]
+fn every_app_on_the_home_screen() {
+    let set = [
+        ("home", serde_json::json!(["calculator", "folder-1"])),
+        ("dock", serde_json::json!(["phone"])),
+        (
+            "folders",
+            serde_json::json!({"folder-1": {"name": "F", "apps": ["files", "notes"]}}),
+        ),
+        ("hidden", serde_json::json!(["mines"])),
+    ];
+    let mut a = launcher(412, 892, 0, &set);
+    let before = (a.l.cfg.list("home"), a.l.placed.clone());
+    a.l.cfg.all.insert("appList".into(), "home".into());
+    a.l.reload();
+    // Each has one place: on a page, in a folder or in the dock.
+    let has = |a: &Hand, id: &str| a.l.placed.iter().filter(|p| p.0 == id).count();
+    for app in a.l.apps.clone() {
+        let elsewhere = ["phone", "files", "notes", "mines"].contains(&&*app.id);
+        assert_eq!(has(&a, &app.id), usize::from(!elsewhere), "{}", app.id);
+    }
+    let (x, y) =
+        a.l.cell(a.l.placed.iter().find(|p| p.0 == "calculator").unwrap().1)
+            .middle();
+    let y = y + a.l.d.pages.y as f32;
+    // An app there can't just be taken away.
+    a.down(x, y);
+    a.wait(0.8);
+    let Over::Menu(rows) = a.l.over.clone() else {
+        panic!("no menu");
+    };
+    assert!(!rows.iter().any(|r| matches!(r.1, Do::Remove(_))));
+    a.up(x, y);
+    a.l.close_over();
+    a.wait(0.5);
+    // A folder can: its apps are beside the others then.
+    a.l.run(Do::Remove("folder-1".into()));
+    assert_eq!((has(&a, "files"), has(&a, "folder-1")), (1, 0));
+    a.l.run(Do::ToDock("files".into()));
+    assert_eq!((has(&a, "files"), a.l.dock().len()), (0, 2));
+    a.l.run(Do::OutOfDock("files".into()));
+    assert_eq!((has(&a, "files"), a.l.dock().len()), (1, 1));
+    // What is new gets a place by itself.
+    let mut all = a.l.apps.clone();
+    all.push(App {
+        id: "new".into(),
+        name: "Newcomer".into(),
+        ..Default::default()
+    });
+    a.l.set_apps(all);
+    assert_eq!(has(&a, "new"), 1);
+    // Up is the search, with nothing to see before something is typed.
+    a.swipe((206.0, 892.0 * 0.55), (206.0, 892.0 * 0.1));
+    a.wait(1.5);
+    assert!(a.l.opened() && a.l.listed.is_empty() && a.l.keys.to == Typing::Search);
+    a.l.query = "newc".into();
+    a.l.search();
+    assert_eq!(a.l.listed.len(), 1);
+    a.l.home();
+    a.wait(1.0);
+    // Changed back, the home screen is the old one, and changed again it is the full one.
+    let full = a.l.cfg.list("home");
+    a.l.cfg.all.insert("appList".into(), "list".into());
+    a.l.reload();
+    assert_eq!((a.l.cfg.list("home"), a.l.placed.clone()), before);
+    a.l.cfg.all.insert("appList".into(), "home".into());
+    a.l.reload();
+    assert_eq!(a.l.cfg.list("home"), full);
+}
+
+#[test]
+fn apps_sorted_by_purpose() {
+    for (w, h) in [(320, 568), (412, 892), (900, 700)] {
+        let mut a = launcher(
+            w,
+            h,
+            0,
+            &[
+                ("appList", "library".into()),
+                ("hidden", serde_json::json!(["mines"])),
+            ],
+        );
+        crate::config::new_group(&mut a.l.cfg.0, "Mine", "weather");
+        let mut all = a.l.apps.clone();
+        for i in 0..5 {
+            all.push(App {
+                id: format!("game-{i}"),
+                name: format!("Game {i}"),
+                shelf: 6,
+                ..Default::default()
+            });
+        }
+        a.l.set_apps(all);
+        a.l.reload();
+        // Every app that isn't hidden is on one shelf, the own folder first.
+        assert_eq!(a.l.shelves[0].name, "Mine");
+        let mut on: Vec<_> = a.l.shelves.iter().flat_map(|s| s.apps.clone()).collect();
+        on.sort();
+        let mut all: Vec<_> = a.l.apps.iter().map(|a| a.id.clone()).collect();
+        all.retain(|a| a != "mines");
+        all.sort();
+        assert_eq!(on, all);
+        let (fw, fh) = (w as f32, h as f32);
+        a.swipe((fw / 2.0, fh * 0.55), (fw / 2.0, fh * 0.1));
+        a.wait(1.0);
+        assert!(a.l.opened());
+        // The cards are beside each other, and inside the screen.
+        for i in 0..a.l.shelves.len() {
+            let c = a.l.shelf_card(i);
+            assert!(c.x >= 0 && c.x + c.w <= w && c.w >= 2 * a.l.d.icon);
+            assert!((0..i).all(|j| a.l.shelf_card(j).clip(&c).empty()));
+        }
+        // A large icon opens its app, the small ones the shelf.
+        let i = a.l.shelves.iter().position(|s| s.apps.len() > 4).unwrap();
+        let c = a.l.shelf_card(i);
+        a.l.roll.x = (c.y - a.l.d.head) as f32;
+        a.l.roll.x = a.l.roll.x.clamp(0.0, a.l.roll.max);
+        let y = c.y as f32 - a.l.roll.x;
+        let (hit, _) = a.l.find(c.x as f32 + 20.0, y + 30.0);
+        assert_eq!(hit, Hit::Drawer(a.l.shelves[i].apps[0].clone()));
+        let (x, y) = (c.x as f32 + c.w as f32 * 0.75, y + c.h as f32 * 0.75);
+        a.tap(x, y);
+        a.wait(0.5);
+        let Over::Folder(id, apps) = a.l.over.clone() else {
+            panic!("no shelf: {:?}", a.l.over);
+        };
+        assert_eq!(
+            (&id, apps.len()),
+            (&a.l.shelves[i].id, a.l.shelves[i].apps.len())
+        );
+        // Held there, an app has the menu of the list.
+        let r = apps[1].0;
+        let (x, y) = (r.x + r.w / 2 + a.l.over_at.x, r.y + r.h / 2 + a.l.over_at.y);
+        a.down(x as f32, y as f32);
+        a.wait(0.8);
+        let Over::Menu(rows) = a.l.over.clone() else {
+            panic!("no menu");
+        };
+        assert!(!rows.iter().any(|r| matches!(r.1, Do::OutOfFolder(..))));
+        a.up(x as f32, y as f32);
+        a.l.close_over();
+        // A search is a list, as always.
+        a.l.query = "calc".into();
+        a.l.search();
+        assert_eq!(a.l.entry(a.l.listed[0]).id, "calculator");
+    }
+}
+
+#[test]
+fn apps_in_the_background() {
+    use crate::services::tray::{Ask, Row, example};
+    let row = |id: i32, on: bool, more: bool| Row {
+        id,
+        text: format!("Row {id}"),
+        on,
+        tick: None,
+        more,
+    };
+    for (w, h) in [(320, 568), (412, 892), (568, 320), (1280, 800)] {
+        let mut a = with_radios(w, h);
+        assert_eq!(in_shade(&a, shade::Item::Tray), None);
+        let (cloud, chat) = (example("Cloud"), example("Chat"));
+        a.l.radio_news(News::Tray(vec![cloud.clone(), chat]));
+        let press = |a: &mut Hand, i| {
+            a.wait(0.6);
+            let (x, y) = in_shade(a, i).unwrap_or_else(|| panic!("{i:?} at {w}x{h}"));
+            a.tap(x, y);
+        };
+        let asked = |a: &mut Hand| {
+            let all: Vec<_> = std::mem::take(&mut a.l.actions);
+            let one = |x| match x {
+                Action::Radio(Radio::Tray(t)) => Some(t),
+                _ => None,
+            };
+            all.into_iter().filter_map(one).next_back()
+        };
+        press(&mut a, shade::Item::Tray);
+        press(&mut a, shade::Item::QuickRow(0));
+        assert_eq!(asked(&mut a), Some(Ask::Rows(cloud.clone(), 0)));
+        // What is for another menu is of no use here.
+        a.l.radio_news(News::Rows("x".into(), 0, vec![row(9, true, false)]));
+        let mut rows: Vec<_> = (1..12).map(|i| row(i, i != 1, i == 2)).collect();
+        rows[3].tick = Some(true);
+        a.l.radio_news(News::Rows(cloud.key.clone(), 0, rows));
+        a.wait(0.6);
+        // Going on with "More", every row can be reached, and each once.
+        let mut seen = 0;
+        for _ in 0..12 {
+            let n = a.l.quick_card().unwrap().0;
+            press(&mut a, shade::Item::QuickRow(n - 1));
+            match asked(&mut a) {
+                Some(Ask::Click(_, id)) => {
+                    assert_eq!(id, 11);
+                    seen = id;
+                    break;
+                }
+                Some(other) => panic!("{other:?}"),
+                None => {}
+            }
+        }
+        assert_eq!(seen, 11, "{w}x{h}");
+        // It is done, and what comes of it is to be seen.
+        a.l.radio_news(News::Done(Ok(())));
+        a.wait(1.0);
+        assert!(a.l.shade.quick.is_none() && a.l.shade.open.x == 0.0);
+    }
+    // A menu in a menu, one that can't be used, and the way back.
+    let mut a = with_radios(412, 892);
+    let cloud = example("Cloud");
+    a.l.radio_news(News::Tray(vec![cloud.clone()]));
+    a.l.tile_held(shade::Item::Tray);
+    a.l.quick_press(shade::Item::QuickRow(0));
+    let rows = vec![row(1, false, false), row(2, true, true)];
+    a.l.radio_news(News::Rows(cloud.key.clone(), 0, rows));
+    a.l.actions.clear();
+    a.l.quick_press(shade::Item::QuickRow(1));
+    assert!(a.l.actions.is_empty());
+    a.l.quick_press(shade::Item::QuickRow(2));
+    let ask = |i| Action::Radio(Radio::Tray(Ask::Rows(cloud.clone(), i)));
+    assert!(a.l.actions.contains(&ask(2)));
+    a.l.actions.clear();
+    a.l.quick_press(shade::Item::QuickMore);
+    assert!(a.l.actions.contains(&ask(0)));
+    // The last one ends: the card goes, and the tile.
+    a.l.radio_news(News::Tray(vec![]));
+    a.wait(1.0);
+    assert!(a.l.shade.quick.is_none() && in_shade(&a, shade::Item::Tray).is_none());
 }

@@ -47,12 +47,13 @@ impl Launcher {
             return;
         };
         let id = match w.id.as_str() {
-            "@call" | "@setup" => return,
+            "@call" | "@ring" | "@setup" => return,
+            "@alarms" => timepiece::ID.to_owned(),
             "@prefs" => settings::PANEL.to_owned(),
             id => id.to_owned(),
         };
         let a = &self.layers[Id::App as usize].s;
-        if (a.w, a.h) != (self.w, self.h) {
+        if (a.w, a.h) != (self.w, self.h) || self.secret(id.trim_start_matches('@')) {
             return;
         }
         let (cw, ch) = self.card_size();
@@ -123,6 +124,10 @@ impl Launcher {
             self.actions.push(Action::Save(vec!["knowsRecents"]));
         }
         self.hide_keys(true);
+        // It may have been hidden since.
+        let mut list = std::mem::take(&mut self.recents.list);
+        list.retain(|(id, _)| !self.secret(id.trim_start_matches('@')));
+        self.recents.list = list;
         let mut fly = None;
         if let Some(w) = &self.window {
             let from = [w.x.x, w.y.x, w.z.x];
@@ -134,7 +139,7 @@ impl Launcher {
             self.uncut();
             self.remember();
             self.cut();
-            if ready && !matches!(self.front(), Some("@call" | "@setup")) {
+            if ready && !matches!(self.front(), Some("@call" | "@ring" | "@setup")) {
                 fly = Some(from);
             }
             self.host_left();

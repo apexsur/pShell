@@ -23,6 +23,9 @@ pub struct Window {
     back: Option<String>,
 }
 
+/// How far in from the edge a swipe goes back.
+pub(super) const BACK: f32 = 40.0;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
     Nothing,
@@ -190,6 +193,9 @@ impl Launcher {
         };
         let made = || match id {
             "call" => part("Call", "call"),
+            "ring" => part("Alarm", "schedule"),
+            "alarms" => part("Alarms", "schedule"),
+            "converter" => part("Converter", "swap_vert"),
             "prefs" => part("Settings", "settings"),
             "setup" => part("Welcome", "smartphone"),
             ASKED => part(QUESTION, "folder"),
@@ -426,9 +432,27 @@ impl Launcher {
         let card = self.card.mend(app);
         paint(&mut app.s);
         app.touch(area);
+        self.under_keys(area);
         if card {
             self.cut();
         }
+    }
+    /// The app drew itself again above the keyboard. What it had where the keyboard is now would be seen when that
+    /// goes and the app is slow, or gets no more turn, as in the list of recent apps.
+    pub fn under_keys(&mut self, drawn: Rect) {
+        let (from, to) = (drawn.y + drawn.h, self.h - self.nav());
+        if self.pane
+            || self.desk.on
+            || self.native_front()
+            || drawn != self.app_area()
+            || from >= to
+        {
+            return;
+        }
+        let (r, back) = (Rect::new(0, from, self.w, to - from), self.background());
+        let app = &mut self.layers[Id::App as usize];
+        app.s.clear(r, back);
+        app.touch(r);
     }
     /// A text field lost the keyboard. Not our search field.
     pub fn hide_app_keys(&mut self) {
@@ -447,12 +471,23 @@ impl Launcher {
             self.draw_frame();
         }
     }
+    /// An app that was in the background has a window again, and somebody waits for it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn bring(&mut self, id: &str) {
+        let here = self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.id == id && !w.leaving);
+        if !here && !self.lock.on && self.untouched() && self.app(id).is_some() {
+            self.launch(id);
+        }
+    }
     /// A window of the portal waits, for choosing a file or the like, and no other app is there to show it on: it
     /// comes to the front like an app. Not over the lock screen, a call or a finger; whoever asks tries again.
     pub fn ask(&mut self) {
         let front = self.window.as_ref().filter(|w| !w.leaving);
         let front = front.map(|w| w.id.clone());
-        let busy = matches!(front.as_deref(), Some("@call" | "@setup" | ASKED));
+        let busy = matches!(front.as_deref(), Some("@call" | "@ring" | "@setup" | ASKED));
         if busy || self.lock.on || !self.untouched() {
             return;
         }
@@ -569,6 +604,9 @@ impl Launcher {
             self.page_there();
             self.dialog_there();
         }
+        if matches!(what, Touch::Up | Touch::Cancel) {
+            self.back_lets_go();
+        }
         if what == Touch::Down && y >= h - nav - 4.0 * self.k {
             self.stamp_list();
             self.stamp_host();
@@ -595,6 +633,10 @@ impl Launcher {
                 self.speed.add(t, x, y);
                 self.last = (x, y);
                 let (dx, up) = (x - self.down.0, self.down.1 - y);
+                if win.zone == Zone::Edge {
+                    let right = self.down.0 > w / 2.0;
+                    return self.back_shows(right, y, if right { -dx } else { dx });
+                }
                 if swipes && win.zone == Zone::Bottom && (up.max(dx.abs()) > slop || win.z.x < 1.0)
                 {
                     let up = (up - slop).max(0.0);
@@ -658,7 +700,7 @@ impl Launcher {
                     {
                         self.teach()
                     }
-                    Zone::Edge if dx.abs() > 40.0 * self.k => {
+                    Zone::Edge if what == Touch::Up && dx.abs() > BACK * self.k => {
                         let id = win.id.clone();
                         self.app_back(&id);
                     }

@@ -32,7 +32,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const RIGHT: u16 = 0x111;
 
@@ -53,6 +53,8 @@ fn ours() -> Option<Media> {
         artist: song.artist.clone(),
         playing: s.playing,
         art: None,
+        pos: s.pos,
+        len: s.len,
     })
 }
 
@@ -73,6 +75,9 @@ struct Shots {
     saving: Option<(bool, std::thread::JoinHandle<io::Result<PathBuf>>)>,
 }
 
+/// How long a window is waited for that is to come to the front by itself.
+const SOON: Duration = Duration::from_secs(8);
+
 struct Session<'a> {
     o: &'a Options,
     screen: Screen,
@@ -90,6 +95,9 @@ struct Session<'a> {
     /// It was started as a desktop, whatever the settings say, and nobody turned that off since.
     as_desktop: bool,
     device: Device,
+    /// The app that was started last, and the one whose window is to come to the front by itself, or any.
+    started: Option<(String, Instant)>,
+    awaits: Option<(Option<String>, Instant)>,
     /// Tells other programs of the shell's looks.
     portal: Option<Portal>,
     inputs: Inputs,
@@ -99,6 +107,7 @@ struct Session<'a> {
     mouse: bool,
     absolute: bool,
     hold: Hold,
+    eye: Option<crate::screen::eye::Eye>,
     spin: Option<Spin>,
     shots: Shots,
     /// The settings file, and when it was last written as far as we know.
@@ -169,6 +178,7 @@ impl<'a> Session<'a> {
         }
         let scale = scale_of(o, &screen);
         let size = display::size(cfg.num("displaySize"), scale, screen.w, screen.h);
+        crate::services::fonts::settle(cfg.str("font"));
         let mut l = Launcher::new(screen.w, screen.h, scale * size, cfg, apps)?;
         // Windows, a taskbar and a mouse, for big screens.
         let as_desktop = o.desktop && !o.greeter;
@@ -210,6 +220,11 @@ impl<'a> Session<'a> {
             }
         }
         let device = Device::new().map_err(|e| e.to_string())?;
+        let eye = crate::screen::eye::watch(device.light.clone());
+        if let Some(eye) = &eye {
+            eye.learned(l.cfg.num("brightBias"));
+            l.set_can_see();
+        }
         if !o.open_settings || !l.open_settings() {
             device.change(Change::Refresh);
         }
@@ -230,6 +245,9 @@ impl<'a> Session<'a> {
         };
         if let Some(a) = &mut apps {
             a.s.set_scale(l.scale(), size != 1.0);
+            if let Action::Board(layout, on) = l.board_told() {
+                a.s.set_board(layout, on);
+            }
         }
         if desktop && let Some(a) = &mut apps {
             a.s.set_desktop(true, l.desk_bar());
@@ -255,6 +273,8 @@ impl<'a> Session<'a> {
             copied: None,
             as_desktop,
             device,
+            started: None,
+            awaits: None,
             portal,
             inputs: Inputs::new(),
             events: vec![],
@@ -262,6 +282,7 @@ impl<'a> Session<'a> {
             mouse: false,
             absolute: false,
             hold: Hold { now, follow },
+            eye,
             spin: None,
             shots: Shots::default(),
             saved: None,
@@ -322,6 +343,7 @@ impl<'a> Session<'a> {
         self.trial_ends(t);
         self.plugged();
         self.turn_along(t);
+        self.look_at_light();
         self.warm_up(t);
         self.hands(t);
         self.demo_steps(t);
@@ -347,6 +369,7 @@ impl<'a> Session<'a> {
                 l.set_status(self.power.battery(t), status::wifi());
             }
             self.slow = t + 10.0;
+            self.remember_bias();
         }
         self.look_at_apps(t);
         if self.written() != self.saved {
@@ -603,6 +626,22 @@ impl<'a> Session<'a> {
         self.warm = (next, t);
     }
 
+    /// The backlight follows the light around, unless the screen is off.
+    fn look_at_light(&mut self) {
+        if let Some(eye) = &self.eye {
+            eye.follow(self.l.cfg.on("autoBright") && !self.l.is_dark());
+        }
+    }
+    /// Keeps what the slider taught it.
+    fn remember_bias(&mut self) {
+        let Some(eye) = &self.eye else { return };
+        let (now, old) = (eye.bias(), self.l.cfg.num("brightBias"));
+        if (now - old).abs() > 0.01 && self.l.cfg.on("autoBright") {
+            self.l.cfg.all.insert("brightBias".into(), now.into());
+            act(&self.l, Action::Save(vec!["brightBias"]), self.o.dry);
+            self.saved = self.written();
+        }
+    }
     /// The device was turned: so is the picture.
     fn turn_along(&mut self, t: f64) {
         let Some(follow) = &self.hold.follow else {
@@ -865,6 +904,7 @@ impl<'a> Session<'a> {
                 if !s.s.has_chip() {
                     s.s.offer_chip(self.screen.for_apps());
                 }
+                self.started = Some((a.id.clone(), Instant::now()));
                 if let Err(e) = s.open(&a) {
                     eprintln!("{}: {e}", a.argv.first().unwrap_or(&a.id));
                     self.l.window_gone(&a.id);
@@ -873,6 +913,7 @@ impl<'a> Session<'a> {
             Action::Finger(what, id, x, y) => s.s.finger(what, id, x, y),
             Action::Type(k) => s.s.typed(k),
             Action::Key(code, v) => s.s.hard_key(code, v),
+            Action::Board(layout, on) => s.s.set_board(layout, on),
             Action::Back => s.s.back(),
             Action::Home => s.s.go_home(),
             Action::Close(id) => s.s.close_app(&id),
@@ -882,16 +923,32 @@ impl<'a> Session<'a> {
     }
 
     fn do_it(&mut self, a: Action) {
-        use crate::services::sounds::Ask;
+        use crate::services::sounds::{Ask, Voice};
         match a {
             Action::Change(Change::Mode(m)) => self.try_mode(m),
             Action::Change(Change::Keep(yes)) => self.end_trial(yes),
-            Action::Change(c) => self.device.change(c),
+            Action::Change(Change::Hear(e)) => {
+                let voice = Voice::of(&self.l.cfg, e, true);
+                let _ = self.device.sounds.send(Ask::Try(e, voice));
+            }
+            Action::Change(c) => {
+                if let (Change::Brightness(v), Some(eye)) = (c, &self.eye) {
+                    eye.corrected(v);
+                }
+                self.device.change(c)
+            }
             Action::Open(p) => system::open_file(&p),
             Action::Run(a) => system::start(&a),
-            Action::Sound(e, loud) => drop(self.device.sounds.send(Ask::Play(e, loud))),
+            Action::Sound(e, loud) => {
+                let voice = Voice::of(&self.l.cfg, e, loud);
+                let _ = self.device.sounds.send(Ask::Play(e, voice));
+            }
             Action::Quiet(e) => drop(self.device.sounds.send(Ask::Stop(e))),
+            Action::Wake(at) => drop(std::thread::spawn(move || {
+                crate::services::alarms::wake(at)
+            })),
             Action::Play(what) => self.play(what),
+            Action::Seek(to) => self.seek(to),
             Action::Scan(on) => self.device.scan(on),
             Action::Screen(on) => self.screen.light(on),
             Action::Phone(o) => drop(self.device.phone.send(o)),
@@ -902,7 +959,14 @@ impl<'a> Session<'a> {
                 }
             }
             Action::NoteOpen(n) => self.device.note(n, true),
-            Action::Radio(r) => self.device.radio(r),
+            Action::Radio(r) => {
+                use crate::services::tray::Ask;
+                if let crate::launcher::Radio::Tray(Ask::Open(_) | Ask::Click(..)) = r {
+                    // The window it may open is wanted.
+                    self.awaits = Some((None, Instant::now()));
+                }
+                self.device.radio(r);
+            }
             Action::NoteGone(n) => self.device.note(n, false),
             a @ Action::Save(_) => {
                 if !self.o.greeter && !self.o.dry {
@@ -925,6 +989,14 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// To another second of the song.
+    fn seek(&mut self, to: f64) {
+        if ours().is_some() {
+            player::seek(to);
+        } else if let Some(p) = self.device.players.clone() {
+            std::thread::spawn(move || p.seek(to));
+        }
+    }
     /// A button of the media controls.
     fn play(&mut self, what: &'static str) {
         if ours().is_some() {
@@ -985,10 +1057,27 @@ impl<'a> Session<'a> {
             match n {
                 News::Carry(t) => l.desk_carry(t),
                 News::Stretch(t, edges) => l.desk_stretch(t, edges),
+                News::Sort(s) => l.set_sort(s),
                 News::Keys(on) if l.desktop() => l.desk_wants_keys(on),
                 _ if l.desktop() => {}
-                News::Ready(a) => l.window_ready(&a),
-                News::Gone(a) => l.window_gone(&a),
+                News::Ready(a) => {
+                    l.window_ready(&a);
+                    let wanted = self
+                        .awaits
+                        .take_if(|w| w.1.elapsed() > SOON || w.0.as_ref().is_none_or(|w| *w == a));
+                    if wanted.is_some_and(|w| w.1.elapsed() <= SOON) {
+                        l.bring(&a);
+                    }
+                }
+                News::Gone(a) => {
+                    // One that was in the background sends a second one away and opens a window itself.
+                    let again = (self.started.as_ref())
+                        .is_some_and(|s| s.0 == a && s.1.elapsed() < Duration::from_secs(3));
+                    if again {
+                        self.awaits = Some((Some(a.clone()), Instant::now()));
+                    }
+                    l.window_gone(&a);
+                }
                 News::Keys(true) => l.show_keys(Typing::App),
                 News::Keys(false) => l.hide_app_keys(),
             }
@@ -997,6 +1086,7 @@ impl<'a> Session<'a> {
             l.ask();
         }
         s.s.set_area(area_of(l));
+        l.keep_awake(s.s.keeps_awake());
         s.s.sweep();
         let live = self.show_live();
         let l = &mut self.l;
@@ -1042,8 +1132,12 @@ impl<'a> Session<'a> {
             {
                 let back = l.background();
                 let layer = &mut l.layers[Id::App as usize];
-                for r in s.s.draw(&mut layer.s, back) {
+                let drawn = s.s.draw(&mut layer.s, back);
+                for &r in &drawn {
                     layer.touch(r);
+                }
+                for r in drawn {
+                    l.under_keys(r);
                 }
                 self.copied = l.front().map(String::from);
                 idle = false;

@@ -21,9 +21,9 @@ pub struct Alarm {
     pub on: bool,
     pub label: String,
     /// It counts from here: when it was switched on, or last rang.
-    since: i64,
+    pub(crate) since: i64,
     /// Snoozed until then.
-    again: Option<i64>,
+    pub(crate) again: Option<i64>,
 }
 
 fn local(t: i64) -> Option<NaiveDateTime> {
@@ -191,7 +191,13 @@ impl Alarms {
             && !(0..RINGS).contains(&(now - since))
         {
             self.ringing = None;
-            news.extend(self.all.iter().find(|a| a.id == id).cloned().map(News::Missed));
+            news.extend(
+                self.all
+                    .iter()
+                    .find(|a| a.id == id)
+                    .cloned()
+                    .map(News::Missed),
+            );
         }
         let mut changed = false;
         for a in &mut self.all {
@@ -288,7 +294,11 @@ mod tests {
     fn when_it_rings() {
         let mut a = Alarms::default();
         a.keep(alarm(7, 0), at(1, 8, 0));
-        assert_eq!(a.soonest(), Some(at(2, 7, 30)), "tomorrow, as today is over");
+        assert_eq!(
+            a.soonest(),
+            Some(at(2, 7, 30)),
+            "tomorrow, as today is over"
+        );
         a.keep(alarm(9, 0b1_0000), at(1, 8, 0));
         assert_eq!(a.all[1].next(), Some(at(5, 9, 30)), "on Friday");
         a.keep(alarm(7, 1), at(1, 7, 30));

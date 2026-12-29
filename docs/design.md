@@ -95,7 +95,8 @@ of the screen to itself.
 `Launcher` of their own (`src/launcher/pane.rs`) that draws into the window.
 
 The server (`src/screen/wl/`) gives apps frames from the shell, unless they draw their own title bar. It supports
-fractional scaling, cursor shapes, dragging between apps, the middle button's clipboard, modal dialogs and activation.
+fractional scaling, cursor shapes, dragging between apps, the middle button's clipboard, modal dialogs, activation and
+keeping the screen on during a film.
 A phone always has a whole scale, so apps draw exactly its pixels.
 
 To see how an app looks and behaves on Linux, without a display:
@@ -115,6 +116,42 @@ it, and that is how the camera goes off.
 The camera (`src/services/camera.rs`) speaks Video4Linux with the driver itself. It takes devices that give finished
 pictures: MJPEG, YUYV, UYVY, NV12 or RGB. Many phones give only the raw data of the sensor, which needs libcamera
 and isn't supported. To try it without one: `modprobe vivid`, then the ignored test `on_a_camera`.
+
+## Music over USB
+
+While Music is open, a computer at the other end of the cable can see the music folder as an MTP media player.
+
+**Is it possible?** Yes, where the device already is a USB gadget with one configuration, in configfs, and the kernel
+has FunctionFS. Orchard's gadget is like that: a network (`ncm.usb0`) and a serial console (`acm.usb0`). Ours is added
+as the third function. A USB stick would need the mass storage function, which wasn't seen there, and would hand over
+a whole file system. An iPod is out: iTunes and Finder want Apple's own protocol and proof of being Apple's.
+
+**Is it safe?** Changing a gadget means unbinding it, so the network over USB, and SSH through it, stops for some
+seconds, at the start and at the end. The network device itself stays meanwhile, with its address. A controller
+may also have too few endpoints, which only shows once the computer has chosen the configuration, and then nothing of
+the gadget would work. So the function counts as added only when the kernel reports it enabled. If that doesn't happen
+within 12 seconds, all is put back.
+
+**Why our own responder?** [uMTP-Responder](https://github.com/viveris/uMTP-Responder) is good, and its licence (GPL-3)
+would do for a program beside ours. But it is made to run as root with a settings file in `/etc`. It can write, rename
+and delete, and we would have to follow the lock, the app and the cable from outside. Debian and
+Alpine have packages of it; we found none for Arch. Ours only reads, has no new dependencies, and runs as the user.
+
+It has three parts:
+
+- `src/bin/pshell-usb/` runs as root and does one thing. D-Bus starts it, polkit lets only somebody logged in at the
+  device use it, and `Start` has no parameters. It makes `ffs.pshell`, writes fixed descriptors, puts the function last
+  in the configuration, and hands over the open endpoints and a socket. It never sees a path or file of the user. When
+  the socket closes, because of the switch or a crash of the shell, or when the connection is gone for 10 seconds (30
+  if there is only silence), it takes the function out and binds the gadget again. What to undo is in
+  `/run/pshell-usb/state`: systemd runs `pshell-usb --restore` after each end, and without systemd the next start does.
+- `src/services/mtp/` speaks MTP. A computer gets numbers, never paths. Each file is opened from the music folder on,
+  name by name, without following links. Hidden files, pipes and devices don't exist for it. A music folder that is or
+  contains the home folder isn't shown. There is no operation that writes: adding songs would need free space, names
+  and half-copied files to be handled, and isn't there yet.
+- `src/services/usb.rs` connects the two and ends it a minute after Music was left. `Launcher::keeps_music` tells it
+  about the lock. While that is on with a PIN or password, there is no storage, and a file on its way stops at the
+  next piece (32 KB). The device's name can still be seen, as with other phones.
 
 ## Limits
 
@@ -139,5 +176,13 @@ in an unlocked session outside setup.
 
     pshell --size 1440x3040 --app-picture files out.png --hand "tap 300,900; wait 1"
 
-`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `recents`, `lock`, `button`, `ring`,
+`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `widgets`, `recents`, `lock`, `button`, `ring`,
 `sms`, `note`, `music`, `wait`.
+
+## Languages
+
+The source is in English. `data/languages` has a file for each other language, with a line for each text: the English
+one, a tab, and the translation. `src/tongue.rs` looks them up in the two places through which all text goes, and says
+how gaps and dates are written. `tools/texts.py` lists the texts, `tools/texts.py de` those that German doesn't have yet,
+and `tools/texts.py --check` finds mistakes in all files. For a new language, add its file and a line in `ALL`.
+What people wrote themselves has to be marked with `tongue::mine`, or drawn with `Letters::own`, so that it stays as it is.

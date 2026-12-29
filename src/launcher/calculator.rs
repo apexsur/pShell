@@ -15,6 +15,9 @@ pub(super) struct Calculator {
     keys: Vec<Rect>,
     held: Option<(i32, usize)>,
     display: Rect,
+    /// The button that opens the converter, and the finger on it.
+    units: Rect,
+    turning: Option<i32>,
 }
 
 struct Parser<'a>(&'a str);
@@ -250,6 +253,7 @@ impl Launcher {
     }
     fn calc_readout(&mut self) {
         let r = self.calc.display;
+        let (d, down) = (self.px(44.0).min(r.h / 3), self.px(6.0));
         let s = &mut self.layers[Id::App as usize].s;
         steel::page(s, r, self.head_fade, &self.theme);
         let expr = &self.calc.expr;
@@ -268,14 +272,14 @@ impl Launcher {
             (hint.as_str(), 22., y + 38. * k, self.theme.text_dim),
         ] {
             let mut size = size * k;
-            let mut line = self.text.line(text, size, Weight::Regular, 1e6);
+            let mut line = self.text.own(text, size, Weight::Regular, 1e6);
             if line.width > r.w as f32 {
                 size = (size * r.w as f32 / line.width).max(18. * k);
                 let mut tail = text;
-                if self.text.line(tail, size, Weight::Regular, 1e6).width <= r.w as f32 {
-                    line = self.text.line(tail, size, Weight::Regular, r.w as f32);
+                if self.text.own(tail, size, Weight::Regular, 1e6).width <= r.w as f32 {
+                    line = self.text.own(tail, size, Weight::Regular, r.w as f32);
                 } else {
-                    while self.text.line(tail, size, Weight::Regular, 1e6).width
+                    while self.text.own(tail, size, Weight::Regular, 1e6).width
                         > r.w as f32 - 22. * k
                         && !tail.is_empty()
                     {
@@ -294,6 +298,12 @@ impl Launcher {
                 0xff000000 | fg,
             );
         }
+        let b = Rect::new(r.x, r.y + down, d, d);
+        steel::frost(s, b, [d as f32 / 2.0; 4], &self.theme, self.k);
+        let g = icons::glyph("swap_vert", d / 2, self.theme.text);
+        let at = (b.x + (d - g.w) / 2, b.y + (d - g.h) / 2);
+        s.draw(&g, g.bounds(), at.0, at.1, 1.0);
+        self.calc.units = b;
         self.drew(Id::App, r);
     }
     /// A key of a keyboard. False when it means nothing here.
@@ -324,6 +334,14 @@ impl Launcher {
         true
     }
     pub(super) fn calc_touch(&mut self, what: Touch, id: i32, x: f32, y: f32) {
+        if what == Touch::Down && self.calc.units.has(x, y) {
+            self.calc.turning = Some(id);
+        } else if self.calc.turning == Some(id) && matches!(what, Touch::Up | Touch::Cancel) {
+            self.calc.turning = None;
+            if what == Touch::Up && self.calc.units.has(x, y) {
+                return self.open_with("converter", self.calc.units, "");
+            }
+        }
         if what == Touch::Down
             && self.calc.held.is_none()
             && let Some(i) = self.calc.keys.iter().position(|r| r.has(x, y))
@@ -376,6 +394,9 @@ fn arithmetic() {
 
 #[cfg(test)]
 impl Calculator {
+    pub(super) fn test_units(&self) -> (f32, f32) {
+        self.units.middle()
+    }
     pub(super) fn test_key(&self, i: usize) -> (f32, f32) {
         self.keys[i].middle()
     }

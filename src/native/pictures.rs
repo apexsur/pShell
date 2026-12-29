@@ -59,6 +59,31 @@ pub fn sized(p: &Path, w: u32, h: u32) -> Option<(Surface, f32)> {
     ))
 }
 
+/// The middle of a picture as a square of 256, for an account.
+pub fn portrait(from: &Path, to: &Path) -> Result<(), String> {
+    let i = open(from).ok_or("This picture can't be opened")?;
+    let i = i.resize_to_fill(256, 256, FilterType::Triangle).to_rgb8();
+    let mut data = std::io::Cursor::new(vec![]);
+    i.write_to(&mut data, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    super::write(to, data.get_ref()).map_err(|e| e.to_string())
+}
+
+/// A round picture, as somebody's face. The last one is kept.
+pub fn round(p: &Path, side: i32) -> Option<std::sync::Arc<Surface>> {
+    type Kept = (PathBuf, Option<std::time::SystemTime>, i32);
+    thread_local!(static LAST: std::cell::RefCell<Option<(Kept, std::sync::Arc<Surface>)>> = const { std::cell::RefCell::new(None) });
+    let key = (p.to_owned(), p.metadata().ok()?.modified().ok(), side);
+    if let Some(s) = LAST.with_borrow(|l| l.as_ref().filter(|l| l.0 == key).map(|l| l.1.clone())) {
+        return Some(s);
+    }
+    let mut s = square(p, side as u32)?;
+    s.cut_corners(s.bounds(), side as f32 / 2.0);
+    let s = std::sync::Arc::new(s);
+    LAST.set(Some((key, s.clone())));
+    Some(s)
+}
+
 /// A small square, from the cache when it is there.
 pub fn square(p: &Path, side: u32) -> Option<Surface> {
     let m = std::fs::metadata(p).ok()?;

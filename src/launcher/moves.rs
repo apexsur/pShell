@@ -25,6 +25,7 @@ pub(crate) struct Moves {
     /// What it is, and how far a finger has pushed it.
     pub(super) what: Peek,
     pub(super) push: (f32, f32),
+    pub(super) edge: Option<Edge>,
     /// The display can enlarge the home screen by itself.
     pub(crate) zooms: bool,
     /// The display puts the layers together itself. It can't enlarge a small one to the whole screen.
@@ -40,6 +41,16 @@ pub(super) enum Peek {
     Note,
     /// That the charger is in, from above as well.
     Charge,
+    /// The arrow of a swipe that goes back.
+    Back,
+}
+/// Where that arrow is.
+#[derive(Clone, Copy)]
+pub(super) struct Edge {
+    pub(super) right: bool,
+    pub(super) y: f32,
+    pub(super) ready: bool,
+    pub(super) held: bool,
 }
 
 impl Default for Moves {
@@ -54,6 +65,7 @@ impl Default for Moves {
             land: None,
             peek: Spring::new(0.0, 18.0, 0.004).bouncy(0.78),
             what: Peek::Level,
+            edge: None,
             push: (0.0, 0.0),
             zooms: true,
             planes: false,

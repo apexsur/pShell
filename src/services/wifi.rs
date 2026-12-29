@@ -30,6 +30,30 @@ impl Net {
     }
 }
 
+/// What a QR code says so that another phone joins: the way every phone's camera reads it.
+pub fn invites(n: &Net, password: &str) -> Vec<u8> {
+    let quoted = |t: &[u8]| -> Vec<u8> {
+        (t.iter())
+            .flat_map(|b| {
+                let sign = b"\\;,:\"".contains(b);
+                sign.then_some(b'\\').into_iter().chain([*b])
+            })
+            .collect()
+    };
+    // Also for WPA3, as its rules ask.
+    let kind: &[u8] = if n.kind == Kind::Open {
+        b"nopass"
+    } else {
+        b"WPA"
+    };
+    let mut out = [b"WIFI:T:", kind, b";S:", &quoted(&n.raw)].concat();
+    if n.kind != Kind::Open {
+        out.extend([b";P:", &quoted(password.as_bytes())[..]].concat());
+    }
+    out.extend(b";;");
+    out
+}
+
 fn kind(flags: u32, wpa: u32, rsn: u32) -> Kind {
     let both = wpa | rsn;
     if both & 0x100 != 0 {
@@ -88,8 +112,13 @@ pub fn forget(_: &Net) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn password(_: &Net) -> Result<String, String> {
+    Ok("correct horse".into())
+}
+
 #[cfg(target_os = "linux")]
-pub use linux::{forget, join, look};
+pub use linux::{forget, join, look, password};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -287,6 +316,28 @@ mod linux {
         .into())
     }
 
+    /// The password that was saved for a network.
+    pub fn password(n: &Net) -> Result<String, String> {
+        if n.kind == Kind::Open {
+            return Ok(String::new());
+        }
+        const PART: &str = "802-11-wireless-security";
+        let b = Connection::system().map_err(|_| "Wi-Fi is not available")?;
+        let p = saved(&b).remove(&n.raw).ok_or("It isn't saved any more")?;
+        let c: HashMap<String, Part> = at(&b, p.as_str(), ".Settings.Connection")
+            .and_then(|c| c.call("GetSecrets", &(PART,)))
+            .map_err(|e| {
+                if denied(&e) {
+                    "You may not read this password"
+                } else {
+                    "Its password couldn't be read"
+                }
+            })?;
+        c.get(PART)
+            .and_then(|c| String::try_from(c.get("psk")?.clone()).ok())
+            .ok_or("There is no password saved for it".into())
+    }
+
     pub fn forget(n: &Net) -> Result<(), String> {
         let b = Connection::system().map_err(|e| e.to_string())?;
         let Some(p) = saved(&b).remove(&n.raw) else {
@@ -307,6 +358,22 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_a_code_says() {
+        let mut n = Net {
+            raw: b"Caf\xc3\xa9; \"up\"".to_vec(),
+            kind: Kind::Sae,
+            strength: 50,
+            active: true,
+            known: true,
+            path: String::new(),
+        };
+        let says = |n: &Net| String::from_utf8(invites(n, "a:b\\c")).unwrap();
+        assert_eq!(says(&n), r#"WIFI:T:WPA;S:Café\; \"up\";P:a\:b\\c;;"#);
+        n.kind = Kind::Open;
+        assert_eq!(says(&n), r#"WIFI:T:nopass;S:Café\; \"up\";;"#);
+    }
+
     #[test]
     fn one_entry_per_network() {
         let n = |name: &str, strength, active, known| Net {

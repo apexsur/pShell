@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const PANEL: &str = "@settings";
 /// Each page: its name in prefs, symbol, title and what it holds.
-pub const PAGES: [(&str, &str, &str, &str); 19] = [
+pub const PAGES: [(&str, &str, &str, &str); 20] = [
     (
         "Network",
         "wifi",
@@ -79,6 +79,12 @@ pub const PAGES: [(&str, &str, &str, &str); 19] = [
     ),
     ("Android", "android", "Android apps", "Waydroid"),
     (
+        "Storage",
+        "storage",
+        "Storage",
+        "What takes up space, and the trash",
+    ),
+    (
         "About",
         "info",
         "About this device",
@@ -86,7 +92,7 @@ pub const PAGES: [(&str, &str, &str, &str); 19] = [
     ),
 ];
 /// Where a new card starts.
-pub const GROUPS: [&str; 6] = ["Display", "Home", "Security", "Keys", "Terminal", "About"];
+pub const GROUPS: [&str; 6] = ["Display", "Home", "Security", "Keys", "Terminal", "Storage"];
 
 /// Whether a search, in lower case, finds a page: by its name, what it holds, or words for what is on it.
 pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
@@ -99,7 +105,7 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Colour" => "accent material theme background corners round radius",
         "Home" => "labels apps rows columns date glance",
         "Display" => {
-            "font scale zoom display size resolution refresh rate hz mode monitor dark theme sleep timeout animations motion"
+            "font family letters scale zoom display size resolution refresh rate hz mode monitor dark theme sleep timeout animations motion"
         }
         "Notifications" => "volume mute dnd",
         "Network" => "wifi cellular internet airplane",
@@ -107,10 +113,12 @@ pub fn finds(page: &str, name: &str, sub: &str, query: &str) -> bool {
         "Keys" => "height borders typing show hide off never physical",
         "Gestures" => "swipe pill edges navigation three buttons home button back",
         "Security" => "security unlock fingerprint password pin",
+        "Storage" => "disk space free full memory card sd usb trash delete clean cache",
         "About" => "reset serial kernel version storage memory",
         _ => "",
     };
-    format!("{page} {name} {sub} {tags}")
+    let (own, more) = (crate::tongue::say(name), crate::tongue::say(sub));
+    format!("{page} {name} {sub} {tags} {own} {more}")
         .to_lowercase()
         .contains(&query)
 }
@@ -136,6 +144,7 @@ pub fn page_colour(page: &str, dark: bool) -> u32 {
         "Language" => 0x2f8fb5,
         "Terminal" => 0x4a4f5a,
         "Android" => 0x3ddc84,
+        "Storage" => 0x5f8f9e,
         _ => 0x7a7f88,
     };
     if dark { mix(c, 0x000000, 0.12) } else { c }
@@ -387,6 +396,7 @@ impl Launcher {
         };
         if home {
             let me = crate::users::people::everyone().into_iter().find(|p| p.me);
+            let picture = me.as_ref().and_then(crate::users::people::face);
             let name = me
                 .map(|p| if p.full.is_empty() { p.name } else { p.full })
                 .or_else(|| std::env::var("USER").ok())
@@ -396,7 +406,12 @@ impl Launcher {
             let d = dp(54.);
             let face = Rect::new(r.x + dp(16.), r.y + (r.h - d) / 2, d, d);
             steel::raised(canvas, face, d as f32 / 2., t, k);
-            let g = icons::glyph("person", dp(30.), t.on_primary);
+            let picture = picture.and_then(|p| crate::native::pictures::round(&p, d));
+            if let Some(p) = &picture {
+                canvas.draw(p, p.bounds(), face.x, face.y, 1.);
+            }
+            let ink = if picture.is_some() { 0 } else { t.on_primary };
+            let g = icons::glyph("person", dp(30.), ink);
             canvas.draw(
                 &g,
                 g.bounds(),

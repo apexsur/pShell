@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=io.github.apexsur.pShell.Usb
+Exec=@LIB@/pshell/pshell-usb
+User=root
+SystemdService=pshell-usb.service

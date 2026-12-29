@@ -208,7 +208,8 @@ impl App for Ring {
                 Item::Gap((cx.size.1 * 0.12).min(110.0)),
                 big(time(t.hour(), t.minute(), cx), 64.0, false),
                 big(if label.is_empty() { "Alarm" } else { label }, 20.0, true),
-                Item::Gap((cx.size.1 * 0.25).min(220.0)),
+                // On a small phone the buttons have to fit below.
+                Item::Gap((cx.size.1 * 0.6 - 240.0).clamp(12.0, 220.0)),
                 Item::Cells {
                     cols: 2,
                     high: 76.0,
@@ -228,7 +229,13 @@ impl App for Ring {
         } else {
             cx.alarms.snooze(now());
         }
-        cx.close();
+        cx.out.push(Out::Close);
+    }
+    /// Nobody came, and it gave up.
+    fn beat(&mut self, cx: &mut Cx) {
+        if cx.alarms.rings().is_none() {
+            cx.out.push(Out::Close);
+        }
     }
     /// Whatever else came in front: it rings again later, rather than being lost.
     fn left(&mut self, cx: &mut Cx) {

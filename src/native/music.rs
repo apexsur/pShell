@@ -4,6 +4,8 @@
 use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Video};
+use crate::services::usb::{self, Able, Now};
+use crate::tongue::mine;
 use std::path::{Path, PathBuf};
 
 const TAB: u16 = 1;
@@ -13,6 +15,7 @@ const CONTROL: u16 = 4;
 const SEEK: u16 = 5;
 const SAVE: u16 = 6;
 const SERVER_AGAIN: u16 = 7;
+const USB: u16 = 8;
 
 const SEARCH: u16 = 1;
 const SERVER: u16 = 2;
@@ -21,6 +24,7 @@ const SERVER: u16 = 2;
 const KINDS: [&str; 7] = ["mp3", "m4a", "aac", "flac", "ogg", "oga", "wav"];
 
 struct Scanned(Vec<Song>);
+struct Opened(Vec<Song>, usize);
 struct Found(Result<Vec<Video>, String>);
 
 #[derive(Default)]
@@ -33,6 +37,51 @@ pub struct Music {
     server: String,
     /// Typing another server.
     changing: bool,
+    /// Whether a computer can see the music here, once that is known.
+    usb: Option<Able>,
+}
+
+/// Closed for good. Without a front for a while it ends as well: see `left`.
+impl Drop for Music {
+    fn drop(&mut self) {
+        if self.usb.is_some() {
+            usb::stop();
+        }
+    }
+}
+
+/// The switch for a computer at the other end of the cable. Nothing where that can't be.
+fn usb_row(able: Option<Able>, (now, why): (Now, String)) -> Option<Row> {
+    let row = Row {
+        glyph: "computer",
+        // Short, because a small phone has no room for more beside the switch.
+        title: "Show over USB".into(),
+        tall: true,
+        ..Default::default()
+    };
+    let cut = "As a music player, for a computer. The USB network, also SSH, stops for some seconds \
+               each time this goes on or off.";
+    Some(match able? {
+        Able::NoPort => return None,
+        Able::NoHelper => Row {
+            sub: "This needs the helper pshell-usb, which isn't installed.".into(),
+            ..row
+        },
+        Able::Yes => Row {
+            sub: match now {
+                Now::Starting => "Connecting… The USB network is back in a moment.".into(),
+                Now::On => "A computer can copy what is in your folder for music. It can't change \
+                            anything, and sees nothing while the screen is locked. This ends when \
+                            you leave Music."
+                    .into(),
+                Now::Off if why.is_empty() => cut.into(),
+                Now::Off => format!("{why} {cut}"),
+            },
+            end: End::Switch(now != Now::Off),
+            msg: Some((USB, 0)),
+            ..row
+        },
+    })
 }
 
 /// The folder for music, as the desktop names it, or ~/Music.
@@ -67,11 +116,7 @@ pub fn scan(dir: &Path) -> Vec<Song> {
             }
             if p.is_dir() && depth < 4 {
                 walk(&p, depth + 1, out);
-            } else if p
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))
-            {
+            } else if plays(&p) {
                 out.push(p);
             }
         }
@@ -79,22 +124,48 @@ pub fn scan(dir: &Path) -> Vec<Song> {
     let mut files = vec![];
     walk(dir, 0, &mut files);
     files.sort();
-    files
+    files.into_iter().map(|p| tune(p, dir)).collect()
+}
+
+/// A file as a song. Right in `dir` it has no artist.
+fn tune(p: PathBuf, dir: &Path) -> Song {
+    Song {
+        title: p
+            .file_stem()
+            .map(|s| s.to_string_lossy().replace('_', " "))
+            .unwrap_or_default(),
+        artist: p
+            .parent()
+            .filter(|d| *d != dir)
+            .and_then(|d| d.file_name())
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        from: From::File(p),
+    }
+}
+
+/// Whether the player can decode it, going by its name.
+pub fn plays(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))
+}
+
+/// A file opened elsewhere, with the others in its folder, so that the next one follows.
+fn beside(file: &Path, music: &Path) -> (Vec<Song>, usize) {
+    let mut all: Vec<PathBuf> = (file.parent().and_then(|d| std::fs::read_dir(d).ok()))
         .into_iter()
-        .map(|p| Song {
-            title: p
-                .file_stem()
-                .map(|s| s.to_string_lossy().replace('_', " "))
-                .unwrap_or_default(),
-            artist: p
-                .parent()
-                .filter(|d| *d != dir)
-                .and_then(|d| d.file_name())
-                .map(|d| d.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            from: From::File(p),
-        })
-        .collect()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p == file || plays(p) && p.is_file())
+        .collect();
+    all.sort();
+    let at = all.iter().position(|p| p == file).unwrap_or_else(|| {
+        all = vec![file.to_owned()];
+        0
+    });
+    (all.into_iter().map(|p| tune(p, music)).collect(), at)
 }
 
 fn song(v: &Video) -> Song {
@@ -169,7 +240,7 @@ impl Music {
             Some(l) => body.extend(l.iter().enumerate().map(|(i, s)| {
                 Item::Row(Row {
                     glyph: "music_note",
-                    title: s.title.clone(),
+                    title: mine(&s.title),
                     sub: s.artist.clone(),
                     msg: Some((MINE, i as i64)),
                     on: now.song().is_some_and(|n| n.from == s.from),
@@ -183,7 +254,7 @@ impl Music {
         if self.server.is_empty() || self.changing {
             body.push(Item::text(
                 "Songs from YouTube come through an Invidious or Piped server, without an account. \
-                 Type the address of one you trust.",
+                 Type the address of one you trust, or several with spaces between them.",
             ));
             body.push(Item::Field {
                 id: SERVER,
@@ -217,7 +288,7 @@ impl Music {
             Some(Ok(l)) => body.extend(l.iter().enumerate().map(|(i, v)| {
                 Item::Row(Row {
                     glyph: "play_arrow",
-                    title: v.title.clone(),
+                    title: mine(&v.title),
                     sub: if v.seconds > 0 {
                         format!("{} · {}", v.author, tube::length(v.seconds))
                     } else {
@@ -232,7 +303,7 @@ impl Music {
             })),
         }
         body.push(Item::Buttons(vec![(
-            format!("Server: {}", self.server.trim_start_matches("https://")),
+            tube::named(&self.server),
             Look::Quiet,
             (SERVER_AGAIN, 0),
         )]));
@@ -250,10 +321,24 @@ impl Music {
 }
 
 impl App for Music {
-    fn opened(&mut self, _: &str, cx: &mut Cx) {
+    fn opened(&mut self, what: &str, cx: &mut Cx) {
         self.server = cx.cfg.str("musicServer").to_string();
         tube::set_server(&self.server);
         cx.work(|| Scanned(scan(&folder())));
+        if !what.is_empty() {
+            let file = PathBuf::from(what);
+            self.tab = 0;
+            cx.work(move || {
+                let (all, at) = beside(&file, &folder());
+                Opened(all, at)
+            });
+        }
+        cx.work(usb::able);
+        usb::in_front(true);
+    }
+
+    fn left(&mut self, _: &mut Cx) {
+        usb::in_front(false);
     }
 
     fn view(&mut self, _: &Cx) -> View {
@@ -267,6 +352,7 @@ impl App for Music {
             ],
         });
         if self.tab == 0 {
+            body.extend(usb_row(self.usb, usb::state()).map(Item::Row));
             self.mine(&mut body);
         } else {
             self.tube(&mut body);
@@ -308,8 +394,9 @@ impl App for Music {
                 }
             }
             SAVE => {
-                let s = self.server.trim().trim_end_matches('/').to_string();
-                if !(s.starts_with("https://") || s.starts_with("http://")) {
+                let s = tube::servers(&self.server).join(" ");
+                let web = |s: &str| s.starts_with("https://") || s.starts_with("http://");
+                if !s.split(' ').all(web) {
                     return;
                 }
                 self.server = s.clone();
@@ -319,6 +406,8 @@ impl App for Music {
                 cx.focus(None);
             }
             SERVER_AGAIN => self.changing = true,
+            USB if usb::state().0 == Now::Off => usb::start(folder()),
+            USB => usb::stop(),
             _ => {}
         }
     }
@@ -358,16 +447,20 @@ impl App for Music {
     fn done(&mut self, r: Done, _: &mut Cx) {
         if let Some(Scanned(l)) = r.downcast_ref() {
             self.mine = Some(l.clone());
+        } else if let Some(Opened(l, at)) = r.downcast_ref() {
+            player::play(l.clone(), *at);
         } else if let Some(Found(f)) = r.downcast_ref() {
             self.searching = false;
             self.found = Some(f.clone());
+        } else if let Some(able) = r.downcast_ref() {
+            self.usb = Some(*able);
         }
     }
 
-    // While something plays, the time moves on.
+    // While something plays, the time moves on. USB may end by itself.
     fn every(&self) -> Option<f64> {
         // From the first song on: the player starts it a moment after the tap.
-        player::started().then_some(0.5)
+        (player::started() || self.usb == Some(Able::Yes)).then_some(0.5)
     }
     fn beat(&mut self, _: &mut Cx) {}
 }
@@ -375,6 +468,23 @@ impl App for Music {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usb_switch() {
+        let row = |able, now, why: &str| usb_row(able, (now, why.into()));
+        assert!(row(None, Now::Off, "").is_none());
+        assert!(row(Some(Able::NoPort), Now::Off, "").is_none());
+        // Without the helper there is nothing to switch, and it says so.
+        let r = row(Some(Able::NoHelper), Now::Off, "").unwrap();
+        assert!(r.msg.is_none() && r.end == End::None && r.sub.contains("isn't installed"));
+        let r = row(Some(Able::Yes), Now::Off, "").unwrap();
+        assert!(r.end == End::Switch(false) && r.sub.contains("SSH"));
+        let r = row(Some(Able::Yes), Now::Off, "No cable.").unwrap();
+        assert!(r.sub.starts_with("No cable. ") && r.sub.contains("SSH"));
+        for now in [Now::Starting, Now::On] {
+            assert!(row(Some(Able::Yes), now, "").unwrap().end == End::Switch(true));
+        }
+    }
 
     #[test]
     fn finds_songs_in_folders() {
@@ -395,6 +505,12 @@ mod tests {
             .map(|s| (s.title.as_str(), s.artist.as_str()))
             .collect();
         assert_eq!(names, [("One song", "Band"), ("Two", "")]);
+        // Opened from Files: its folder is the queue.
+        std::fs::write(d.join("Band/A.ogg"), b"").unwrap();
+        let (l, at) = beside(&d.join("Band/One_song.mp3"), &d);
+        assert_eq!((l.len(), at, l[at].title.as_str()), (2, 1, "One song"));
+        assert_eq!(beside(&d.join("gone/x.mp3"), &d).0.len(), 1);
+        assert!(!plays(Path::new("a.opus")) && plays(Path::new("a.MP3")));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

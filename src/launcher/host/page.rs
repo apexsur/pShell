@@ -549,7 +549,7 @@ impl Launcher {
         let still = !self.settled() || crate::draw::motion::scale() == 0.0;
         let (low, screen) = (self.h - self.keys_height(), self.h - self.nav());
         let h = &mut self.hosts.all[at];
-        let new = {
+        let mut new = {
             let cx = Cx {
                 kit: pshell_kit::app::Cx {
                     cfg: &mut self.cfg,
@@ -562,12 +562,14 @@ impl Launcher {
                     started: 0,
                 },
                 line: &mut self.line,
+                alarms: &mut self.alarms,
                 sys: &self.system,
                 apps: &self.apps,
                 signs: &self.signs,
             };
             h.app.view(&cx)
         };
+        crate::tongue::view(&mut new);
         let (turned, back) = page_changed(&h.view, &new);
         let turned = turned && h.drawn;
         if turned {

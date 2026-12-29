@@ -1,3 +1,5 @@
 # Lets people in the video group change the brightness, switch the screen off and use the torch.
 ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/sh -c 'cd /sys/class/backlight/%k && chgrp video brightness bl_power; chmod g+w brightness bl_power'"
 ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*torch*|*flash*", RUN+="/bin/sh -c 'cd /sys/class/leds/%k && chgrp video brightness && chmod g+w brightness'"
+# And have the device's clock wake it for an alarm.
+ACTION=="add", SUBSYSTEM=="rtc", RUN+="/bin/sh -c 'cd /sys/class/rtc/%k && [ -e wakealarm ] && chgrp video wakealarm && chmod g+w wakealarm'"

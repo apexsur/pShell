@@ -19,17 +19,27 @@ pub struct App {
     pub color: Option<u32>,
     pub argv: Vec<String>,
     pub env: Vec<(&'static str, String)>,
+    /// What it is for: its place in `SHELVES`.
+    pub shelf: usize,
     /// The entry it comes from; empty for our own.
     pub file: PathBuf,
 }
 
-const BUNDLED: [(&str, &str, &str, u32); 20] = [
+/// What else a search finds one of our own by, in small letters.
+pub fn also(id: &str) -> &'static str {
+    match id {
+        "calculator" => "converter units currency",
+        "clock" => "alarm timer stopwatch",
+        _ => "",
+    }
+}
+
+const BUNDLED: [(&str, &str, &str, u32); 19] = [
     ("calendar", "Calendar", "event", 0x1a73e8),
     ("calculator", "Calculator", "calculate", 0x3c7d3f),
     ("camera", "Camera", "photo_camera", 0x455a64),
     ("clock", "Clock", "schedule", 0x3f51b5),
     ("contacts", "Contacts", "group", 0x00838f),
-    ("converter", "Converter", "swap_vert", 0x6d4c41),
     ("editor", "Editor", "edit", 0x546e7a),
     ("files", "Files", "folder", 0x1a73e8),
     ("gallery", "Gallery", "image", 0x0b57d0),
@@ -45,6 +55,16 @@ const BUNDLED: [(&str, &str, &str, u32); 20] = [
     ("weather", "Weather", "light_mode", 0x1e88e5),
     ("settings", "Settings", "settings", 0x5f6368),
 ];
+
+/// Our own apps in the language of the shell.
+pub fn named(all: &mut [App]) {
+    for a in all.iter_mut().filter(|a| a.argv.is_empty()) {
+        if let Some(b) = BUNDLED.iter().find(|b| b.0 == a.id) {
+            a.name = crate::tongue::say(b.1);
+        }
+    }
+    all.sort_by_key(|a| a.name.to_lowercase());
+}
 
 /// The first match wins, so the most specific come first.
 const GLYPHS: &[(&str, &str)] = &[
@@ -71,6 +91,52 @@ const GLYPHS: &[(&str, &str)] = &[
     ("AudioVideo", "video_library"),
     ("Network", "language"),
 ];
+
+/// What the library sorts apps by.
+pub const SHELVES: [&str; 8] = [
+    "Tools",
+    "Social",
+    "Internet",
+    "Music and video",
+    "Pictures",
+    "Office",
+    "Games",
+    "System",
+];
+/// The first of these that an app says it is.
+const SORTS: &[(&str, usize)] = &[
+    ("Game", 6),
+    ("Telephony", 1),
+    ("InstantMessaging", 1),
+    ("Chat", 1),
+    ("Email", 1),
+    ("WebBrowser", 2),
+    ("TerminalEmulator", 7),
+    ("FileManager", 7),
+    ("Settings", 7),
+    ("Graphics", 4),
+    ("Photography", 4),
+    ("Audio", 3),
+    ("Video", 3),
+    ("AudioVideo", 3),
+    ("Music", 3),
+    ("Office", 5),
+    ("Calendar", 5),
+    ("TextEditor", 5),
+    ("Network", 2),
+    ("System", 7),
+];
+fn own_shelf(id: &str) -> usize {
+    match id {
+        "phone" | "messages" | "contacts" => 1,
+        "music" | "flick" | "recorder" => 3,
+        "camera" | "gallery" => 4,
+        "calendar" | "notes" | "tasks" | "editor" => 5,
+        "mines" => 6,
+        "files" | "monitor" | "settings" => 7,
+        _ => 0,
+    }
+}
 
 /// Splits a command the way the desktop entry rules say, without the codes for files (%U and the like).
 fn command(s: &str) -> Option<Vec<String>> {
@@ -157,6 +223,9 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
         color: None,
         argv,
         env: vec![],
+        shelf: (SORTS.iter())
+            .find(|(c, _)| categories.contains(c))
+            .map_or(0, |s| s.1),
         file: PathBuf::new(),
     })
 }
@@ -219,11 +288,15 @@ pub fn all(installed: bool) -> Vec<App> {
             name: name.into(),
             glyph: glyph.into(),
             color: Some(c),
+            shelf: own_shelf(id),
             ..App::default()
         })
         .collect();
     if installed {
-        let lang = var("LC_MESSAGES", var("LANG", String::new()));
+        let lang = match crate::tongue::chosen() {
+            l if l.is_empty() => var("LC_MESSAGES", var("LANG", String::new())),
+            l => l,
+        };
         let lang = lang.split('.').next().unwrap_or("");
         installed_in(&roots(), lang, &mut out);
     }

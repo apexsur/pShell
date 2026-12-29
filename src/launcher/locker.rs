@@ -7,6 +7,9 @@ use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Press {
+    /// A button of what is playing, and the line below it.
+    Media(&'static str),
+    Seek,
     Digit(char),
     Back,
     Enter,
@@ -55,6 +58,45 @@ fn uptime() -> Option<f64> {
 /// Seconds from turning the screen off by the button to sleeping.
 const NAP: f64 = 6.0;
 
+/// How many pixels of the line are lit.
+pub(super) fn line_lit(r: Rect, part: f32, k: f32) -> i32 {
+    let knob = (12.0 * k).round() as i32;
+    knob + ((r.w - knob) as f32 * part).round() as i32
+}
+/// How much of a song is over. Returns how wide it is lit.
+pub(super) fn song_line(
+    s: &mut Surface,
+    r: Rect,
+    part: f32,
+    t: &crate::draw::theme::Theme,
+    k: f32,
+) -> i32 {
+    let (high, knob) = ((4.0 * k).round() as i32, (12.0 * k).round() as i32);
+    let mid = r.y + r.h / 2;
+    let line = Rect::new(r.x, mid - high / 2, r.w, high);
+    s.round(line, high as f32 / 2.0, color(t.text, 0.24));
+    let w = line_lit(r, part, k);
+    let ink = 0xff00_0000 | t.primary;
+    s.round(Rect { w, ..line }, high as f32 / 2.0, ink);
+    let r = Rect::new(r.x + w - knob, mid - knob / 2, knob, knob);
+    s.round(r, knob as f32 / 2.0, ink);
+    w
+}
+
+/// How close together two buttons go down to mean both, in seconds.
+pub(super) const TOGETHER: f64 = 0.4;
+
+/// Another order, which can't be guessed.
+fn shuffle(d: &mut [char]) {
+    use std::hash::{BuildHasher, Hasher};
+    for i in (1..d.len()).rev() {
+        // The standard library seeds each of these from the system.
+        let n = std::hash::RandomState::new().build_hasher().finish();
+        d.swap(i, (n % (i as u64 + 1)) as usize);
+    }
+}
+const DIGITS: [char; 10] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+
 pub(super) struct Locker {
     pub(super) on: bool,
     pub(super) vault: Vault,
@@ -67,6 +109,12 @@ pub(super) struct Locker {
     wrong: bool,
     /// Where the dots for them are, a picture of that, and for how long it has been shaking.
     dots: Rect,
+    /// The line that shows how much of a song is over: where it is, what is below it, and how wide it is lit.
+    line: Option<(Rect, Surface, i32)>,
+    /// A finger on that line, as a part of the song.
+    seek: Option<f32>,
+    /// The digits as they are on the pad.
+    pub(super) order: [char; 10],
     shake: Option<(Surface, f32)>,
     pub(super) hint: String,
     pub(super) busy: Option<Receiver<(Vault, bool, String)>>,
@@ -101,7 +149,9 @@ pub(super) struct Locker {
     seen: f64,
     since: f64,
     nap: Option<f64>,
-    held: Option<f64>,
+    pub(super) held: Option<f64>,
+    /// When a finger last touched it in the dark.
+    tapped: f64,
     was_on: bool,
     woke: f64,
     /// When the device was last back from sleeping.
@@ -142,6 +192,9 @@ impl Locker {
             count: 0,
             wrong: false,
             dots: Rect::default(),
+            line: None,
+            seek: None,
+            order: DIGITS,
             shake: None,
             hint: String::new(),
             busy: None,
@@ -165,6 +218,7 @@ impl Locker {
             since: 0.0,
             nap: None,
             held: None,
+            tapped: -9.0,
             was_on: true,
             woke: -9.0,
             back: -9.0,
@@ -204,6 +258,7 @@ fn the_uptime_counts_sleep() {
 
 /// How high a notification is here.
 const NOTE_HIGH: f32 = 70.0;
+const MEDIA_HIGH: f32 = 108.0;
 
 impl Launcher {
     /// What the lock screen lies on, without the time. `ridge` is where the first blade of our own wallpaper
@@ -254,13 +309,27 @@ impl Launcher {
             .collect()
     }
 
-    /// The call screen is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
+    /// A call or an alarm is the only thing that shows over the lock, and nothing is seen behind it as it comes and goes.
     pub(super) fn locked(&self) -> bool {
         !self.lock.leaves && self.lock_shows()
     }
+    fn over_lock(&self) -> bool {
+        matches!(self.front(), Some("@call" | "@ring"))
+    }
+    /// Locked with a PIN or password: a computer on the USB cable sees no music. Also under a call, and while a swipe
+    /// would still open it.
+    pub(super) fn keeps_music(&self) -> bool {
+        self.lock.on && !self.lock.leaves && self.lock.vault.secure()
+    }
+    fn tell_usb(&self) {
+        // A window of the desktop has no lock of its own.
+        if !self.pane {
+            crate::services::usb::set_locked(self.keeps_music());
+        }
+    }
     /// Also while it leaves.
     fn lock_shows(&self) -> bool {
-        self.lock.on && !(self.front() == Some("@call") && self.settled())
+        self.lock.on && !(self.over_lock() && self.settled())
     }
     /// At the start of the session.
     pub fn lock_at_start(&mut self) {
@@ -272,6 +341,15 @@ impl Launcher {
     pub fn lock_now(&mut self) {
         self.lock.off = None;
         self.lock_up();
+    }
+    /// Locked by hand with the screen on: it comes down over what is there. It is locked from the start.
+    pub(super) fn lock_softly(&mut self) {
+        let open = !self.lock.on;
+        self.lock_now();
+        if open && self.lock_shows() {
+            self.lock.up.jump(self.h as f32 - 1.0);
+            self.lock.up.go(0.0, 0.0);
+        }
     }
     /// The screen goes off, or the device sleeps. What was locked already gets no more time by that.
     fn lock_off(&mut self) {
@@ -308,7 +386,7 @@ impl Launcher {
         // While it leaves, something may have been opened below it already.
         if !self.lock.on || self.lock.leaves {
             self.shade.open.jump(0.0);
-            if self.front() != Some("@call") {
+            if !self.over_lock() {
                 self.hide_keys(true);
             }
             self.close_over();
@@ -319,6 +397,7 @@ impl Launcher {
         (self.lock.again, self.lock.misses) = (0.0, 0);
         self.lock.late = self.lock.busy.is_some();
         self.lock.up.jump(0.0);
+        self.tell_usb();
         self.lock_reset();
     }
     /// Makes this the login screen. It stays until somebody is logged in.
@@ -427,7 +506,11 @@ impl Launcher {
         let shown = self.cfg.str("lockNotesShow").to_owned();
         // Notifications lie at the bottom, above the shortcuts, and the time gives way to them.
         let (card, gap) = (px(NOTE_HIGH), px(8.0));
-        let foot = h - px(118.0);
+        let plays = self.pop.media.is_some() && self.cfg.on("lockMedia") && !asking;
+        let song = if plays { px(MEDIA_HIGH) } else { 0 };
+        let floor = h - px(118.0);
+        // What is playing has its place below them.
+        let foot = floor - if plays { song + gap } else { 0 };
         // The tall one can shrink to half.
         let least = h * if tall && !wide { 36 } else { 46 } / 100;
         let fits = ((foot - least) / (card + gap)).clamp(0, 4) as usize;
@@ -603,6 +686,10 @@ impl Launcher {
             }
         }
         self.lock.hits.clear();
+        self.lock.line = None;
+        if plays {
+            self.draw_song(&mut s, Rect::new(cx, floor - song, cw, song));
+        }
         self.lock.edge = None;
         if asking {
             self.draw_pad(&mut s);
@@ -664,6 +751,103 @@ impl Launcher {
         self.show_fade();
     }
 
+    /// What is playing: its picture and name, then a line with how far it is between the songs before and after.
+    fn draw_song(&mut self, s: &mut Surface, r: Rect) {
+        let Some(m) = self.pop.media.clone() else {
+            return;
+        };
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        s.soft_shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
+        self.glass()(s, r, round::by(24.0 * k), &self.theme, k);
+        let t = self.theme.clone();
+        let d = px(44.0);
+        let art = Rect::new(r.x + px(14.0), r.y + px(12.0), d, d);
+        if let Some(a) = &m.art {
+            let mut a = a.0.covering(d, d);
+            a.cut_corners(a.bounds(), round::by(12.0 * k).min(d as f32 / 2.0));
+            s.draw(&a, a.bounds(), art.x, art.y, 1.0);
+        } else {
+            steel::lit(s, art, [round::by(12.0 * k); 4], &t, k);
+            let g = icons::glyph("music_note", px(24.0), t.on_primary);
+            let at = (art.x + (d - g.w) / 2, art.y + (d - g.h) / 2);
+            s.draw(&g, g.bounds(), at.0, at.1, 1.0);
+        }
+        let play = Rect::new(r.x + r.w - px(14.0) - d, art.y, d, d);
+        let x = (art.x + d + px(12.0)) as f32;
+        let max = play.x as f32 - x - 10.0 * k;
+        let solid = |c: u32| 0xff00_0000 | c;
+        let down = if m.artist.is_empty() { 28.0 } else { 19.0 };
+        let l = self.text.own(&m.title, 15.0 * k, Weight::Medium, max);
+        let y = art.y as f32;
+        self.text.draw(s, &l, x, y + down * k, solid(t.text));
+        let l = self.text.own(&m.artist, 13.0 * k, Weight::Regular, max);
+        self.text.draw(s, &l, x, y + 37.0 * k, solid(t.text_dim));
+        let low = r.y + r.h - px(28.0);
+        let small = px(40.0);
+        let side = |x: i32| Rect::new(x, low - small / 2, small, small);
+        let (first, last) = (side(r.x + px(8.0)), side(r.x + r.w - px(8.0) - small));
+        for (b, glyph, what) in [
+            (first, "skip_previous", "Previous"),
+            (
+                play,
+                if m.playing { "pause" } else { "play_arrow" },
+                "PlayPause",
+            ),
+            (last, "skip_next", "Next"),
+        ] {
+            let press = Press::Media(what);
+            let ink = if what == "PlayPause" {
+                steel::raised(s, b, d as f32 / 2.0, &t, k);
+                t.on_primary
+            } else {
+                if self.lock.lit == Some(press) {
+                    s.round(b, small as f32 / 2.0, color(t.text, 0.16));
+                }
+                t.text
+            };
+            let g = icons::glyph(glyph, px(24.0), ink);
+            let at = (b.x + (b.w - g.w) / 2, b.y + (b.h - g.h) / 2);
+            s.draw(&g, g.bounds(), at.0, at.1, 1.0);
+            self.lock.hits.push((b, press));
+        }
+        if let Some(part) = self.lock.seek.or_else(|| self.song_part()) {
+            let x = first.x + small + px(8.0);
+            let line = Rect::new(x, low - px(12.0), last.x - px(8.0) - x, px(24.0));
+            let mut under = Surface::new(line.w, line.h);
+            under.draw(s, line, 0, 0, 1.0);
+            let lit = song_line(s, line, part, &t, k);
+            self.lock.hits.push((line, Press::Seek));
+            self.lock.line = Some((line, under, lit));
+        }
+    }
+    /// The line again, if it is longer than it was. The rest of the lock screen stays.
+    fn song_goes(&mut self) {
+        let part = self.lock.seek.or_else(|| self.song_part());
+        let (Some(part), Some((r, under, was))) = (part, self.lock.line.take()) else {
+            return;
+        };
+        let k = self.k;
+        if (line_lit(r, part, k) - was).abs() < 1 {
+            self.lock.line = Some((r, under, was));
+            return;
+        }
+        let s = &mut self.layers[Id::Lock as usize].s;
+        for y in 0..r.h {
+            let (to, from) = (((r.y + y) * s.w + r.x) as usize, (y * r.w) as usize);
+            s.px[to..to + r.w as usize].copy_from_slice(&under.px[from..from + r.w as usize]);
+        }
+        let lit = song_line(s, r, part, &self.theme, k);
+        self.drew(Id::Lock, r);
+        self.lock.line = Some((r, under, lit));
+    }
+    fn seek_at(&mut self, x: f32) {
+        if let Some((r, ..)) = &self.lock.line {
+            self.lock.seek = Some(((x - r.x as f32) / r.w as f32).clamp(0.0, 1.0));
+            self.song_goes();
+        }
+    }
+
     /// Whether what is shown is all there: neither the pad nor the time is on its way.
     fn lock_rests(&self) -> bool {
         self.lock.fade.is_none() && self.lock.stretch.is_none()
@@ -675,6 +859,10 @@ impl Launcher {
             self.fade_begin();
         }
         self.lock.asking = true;
+        self.lock.order = DIGITS;
+        if self.cfg.on("scramblePin") {
+            shuffle(&mut self.lock.order);
+        }
         if self.lock.account {
             self.show_keys(Typing::Lock);
         }
@@ -795,7 +983,10 @@ impl Launcher {
             let size = ((a.y + a.h - foot - y - 3 * gap) / 4)
                 .min((a.w - px(48.0) - 2 * gap) / 3)
                 .min(px(76.0));
-            let keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '<', '0', '>'];
+            let d = self.lock.order;
+            let keys = [
+                d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], '<', d[9], '>',
+            ];
             for (i, c) in keys.into_iter().enumerate() {
                 let r = Rect::new(
                     mid - (3 * size + 2 * gap) / 2 + i as i32 % 3 * (size + gap),
@@ -908,13 +1099,32 @@ impl Launcher {
             Touch::Down => {
                 self.still();
                 self.speed.start(self.clock, x, y);
+                // Still on its way down, and no finger may hold it open.
+                if !self.lock.leaves && self.lock.up.x > 0.0 && self.lock_asks() {
+                    self.lock.up.jump(0.0);
+                }
                 self.lock.from = Some((x, y));
                 self.lock.down_at = self.clock;
                 let press = self.lock.hits.iter().find(|h| h.0.has(x, y)).map(|h| h.1);
                 if press.is_some() {
                     self.lock.lit = press;
                     self.draw_lock();
+                    if press == Some(Press::Seek) {
+                        self.seek_at(x);
+                    }
                 }
+            }
+            Touch::Move if self.lock.lit == Some(Press::Seek) => self.seek_at(x),
+            Touch::Up | Touch::Cancel if self.lock.lit == Some(Press::Seek) => {
+                (self.lock.lit, self.lock.from) = (None, None);
+                if let (Some(p), Some(m)) = (self.lock.seek.take(), &mut self.pop.media)
+                    && what == Touch::Up
+                {
+                    m.pos = p as f64 * m.len;
+                    self.pop.told = self.clock;
+                    self.actions.push(Action::Seek(m.pos));
+                }
+                self.draw_lock();
             }
             Touch::Move => {
                 self.speed.add(self.clock, x, y);
@@ -1063,6 +1273,8 @@ impl Launcher {
             return self.draw_lock();
         }
         match p {
+            Press::Media(what) => self.actions.push(Action::Play(what)),
+            Press::Seek => {}
             Press::Who => {
                 self.lock.who = (self.lock.who + 1) % self.lock.people.len();
                 self.lock.typed.clear();
@@ -1081,6 +1293,7 @@ impl Launcher {
             }
             _ if self.lock.busy.is_some() || self.lock.vault.wait() > 0 => {}
             Press::Digit(c) if self.lock.typed.len() < 32 => {
+                self.click();
                 self.lock.hint.clear();
                 self.lock.typed.push(c);
             }
@@ -1198,9 +1411,15 @@ impl Launcher {
         true
     }
     pub(super) fn wakes(&mut self, what: Touch) -> bool {
-        if self.lock.dark && what == Touch::Down && self.cfg.on("tapToWake") {
-            self.set_screen(true);
-            return true; // that touch must not press anything
+        if self.lock.dark && what == Touch::Down {
+            let twice = self.clock - self.lock.tapped < 0.45;
+            self.lock.tapped = self.clock;
+            let taps = self.cfg.num("wakeTaps");
+            if taps == 1.0 || taps > 1.0 && twice {
+                self.lock.tapped = -9.0;
+                self.set_screen(true);
+                return true; // that touch must not press anything
+            }
         }
         !self.touched()
     }
@@ -1221,8 +1440,22 @@ impl Launcher {
             }
         }
     }
+    /// Something rings: the screen comes on, and stays on.
+    pub(super) fn stay_lit(&mut self) {
+        self.set_screen(true);
+        self.lock.seen = self.clock;
+    }
     pub fn is_dark(&self) -> bool {
         self.lock.dark
+    }
+    /// Power and volume down at once: a picture, and nothing of what either does alone.
+    pub(super) fn shot_by_buttons(&mut self) {
+        self.lock.held = None;
+        self.shade.held = 0;
+        if let Some((_, Some(v))) = self.shade.quieter.take() {
+            self.volume_was(v);
+        }
+        self.request_screenshot();
     }
     pub fn power_button(&mut self, down: bool, t: f64) {
         self.clock = t;
@@ -1234,6 +1467,9 @@ impl Launcher {
             self.lock.woke = -9.0;
             self.set_screen(true);
             self.lock.held = Some(t);
+            if self.shade.quieter.is_some_and(|q| t - q.0 < TOGETHER) {
+                self.shot_by_buttons();
+            }
         } else if self.lock.held.take().is_some() && self.lock.was_on {
             self.set_screen(false);
             if self.system.can_sleep && self.cfg.on("powerSleeps") {
@@ -1260,7 +1496,10 @@ impl Launcher {
     pub fn set_can_sleep(&mut self, can: bool) {
         self.system.can_sleep = can;
     }
+    /// An app shows a film, or something else that nobody touches. On the lock screen that counts for nothing.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn keep_awake(&mut self, on: bool) {
+        let on = on && !self.lock.on;
         if self.lock.awake != on {
             (self.lock.awake, self.lock.seen) = (on, self.clock);
         }
@@ -1268,6 +1507,7 @@ impl Launcher {
 
     pub(super) fn lock_tick(&mut self, dt: f32) -> bool {
         let t = self.clock;
+        self.tell_usb();
         if self.lock.seen == 0.0 {
             self.lock.seen = t;
         }
@@ -1285,6 +1525,7 @@ impl Launcher {
             && !self.lock.awake
             && self.line.call.is_none()
             && t - self.lock.seen > limit
+            && !crate::services::usb::copying()
         {
             self.set_screen(false);
         }
@@ -1328,6 +1569,9 @@ impl Launcher {
         }
         if !self.lock.on {
             return false;
+        }
+        if !self.lock.dark && self.lock_rests() && self.lock.up.x == 0.0 {
+            self.song_goes();
         }
         let wait = self.lock.vault.wait();
         if wait != self.lock.waited {

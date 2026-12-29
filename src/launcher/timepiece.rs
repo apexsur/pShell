@@ -4,6 +4,9 @@ use super::*;
 use chrono::Timelike;
 pub(super) const ID: &str = "@clock";
 
+/// Not a page of the clock itself: it opens the list.
+const ALARMS: usize = 3;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Button {
     Tab(usize),
@@ -104,7 +107,66 @@ impl Clock {
         }
     }
 }
+/// What is known about the alarms already.
+#[derive(Default)]
+pub(super) struct Bell {
+    looked: f64,
+    rings: bool,
+    next: Option<i64>,
+}
+/// The sound of an alarm, which goes on until it is stopped.
+const RING: &str = crate::services::sounds::ALARM;
+
 impl Launcher {
+    /// Whether an alarm is due, about once a second.
+    pub(super) fn alarm_tick(&mut self, now: i64) {
+        if (0.0..1.0).contains(&(self.clock - self.bell.looked)) && self.bell.looked > 0.0 {
+            return;
+        }
+        self.bell.looked = self.clock;
+        self.alarms_look(now);
+    }
+    pub(super) fn alarms_look(&mut self, now: i64) {
+        use crate::services::alarms::News;
+        for n in self.alarms.look(now) {
+            match n {
+                News::Rings(_) => {
+                    self.stay_lit();
+                    // Opened again it would be left first, and that snoozes.
+                    if self.front() != Some("@ring") {
+                        self.show("ring", "");
+                    }
+                }
+                News::Missed(a) => {
+                    let time = format!("{}:{:02}", a.hour, a.minute);
+                    let body = if a.label.is_empty() {
+                        time
+                    } else {
+                        format!("{time} · {}", a.label)
+                    };
+                    self.local_note("Clock", "clock", "Missed alarm", &body);
+                }
+            }
+        }
+        let rings = self.alarms.rings().is_some();
+        if rings {
+            self.stay_lit();
+        }
+        if rings != self.bell.rings {
+            self.bell.rings = rings;
+            // It is there to wake somebody: not even Do not disturb keeps it quiet.
+            self.actions.push(if rings {
+                Action::Sound(RING, true)
+            } else {
+                Action::Quiet(RING)
+            });
+        }
+        let next = self.alarms.soonest();
+        if next != self.bell.next {
+            self.bell.next = next;
+            self.actions.push(Action::Wake(next));
+        }
+    }
     #[cfg(target_os = "linux")]
     pub fn clock_wait(&self) -> f64 {
         if self.front() == Some(ID) && self.watch.tab == 2 && self.watch.start.is_some() {
@@ -122,8 +184,8 @@ impl Launcher {
                 id: u32::MAX,
                 app: "Clock".into(),
                 from: "clock".into(),
-                title: "Timer finished".into(),
-                body: duration((self.watch.minutes * 60) as u64),
+                title: crate::tongue::say("Timer finished"),
+                body: crate::tongue::say(&duration((self.watch.minutes * 60) as u64)),
                 opens: false,
             });
             if self.front() == Some(ID) && self.watch.tab == 1 {
@@ -150,6 +212,9 @@ impl Launcher {
         {
             self.watch.held = None;
             if event == Touch::Up && hit == Some((id, b)) {
+                if b == Tab(ALARMS) {
+                    return self.show("alarms", "");
+                }
                 self.watch.press(b, self.clock);
                 self.draw_clock();
             }
@@ -206,12 +271,18 @@ impl Launcher {
             );
             watch.hits.push((r, button));
         };
-        for (i, title) in ["Clock", "Timer", "Stopwatch"].iter().enumerate() {
+        let tabs = [
+            ("Clock", 0),
+            ("Alarm", ALARMS),
+            ("Timer", 1),
+            ("Stopwatch", 2),
+        ];
+        for (at, (title, i)) in tabs.into_iter().enumerate() {
             button(
                 Rect::new(
-                    x + dp(4.) + i as i32 * (w - dp(8.)) / 3,
+                    x + dp(4.) + at as i32 * (w - dp(8.)) / 4,
                     bottom,
-                    (w - dp(8.)) / 3,
+                    (w - dp(8.)) / 4,
                     dp(48.),
                 ),
                 title,

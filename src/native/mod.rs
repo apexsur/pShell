@@ -22,6 +22,7 @@ pub use pshell_kit::app::{
 pub struct Cx<'a> {
     pub kit: pshell_kit::app::Cx<'a>,
     pub line: &'a mut Line,
+    pub alarms: &'a mut crate::services::alarms::Alarms,
     pub sys: &'a crate::launcher::System,
     pub apps: &'a [crate::apps::App],
     /// Pictures of the status bar's signs, by setting and style.
@@ -116,6 +117,7 @@ kit_app! {
 }
 
 pub mod agenda;
+mod alarms;
 mod calendar;
 mod camera;
 mod contacts;
@@ -127,7 +129,7 @@ mod gallery;
 mod mines;
 mod monitor;
 mod music;
-mod notes;
+pub mod notes;
 mod phone;
 pub mod pictures;
 mod prefs;
@@ -140,7 +142,7 @@ pub mod tasks;
 pub mod weather;
 
 #[cfg(test)]
-pub const PREFS: [&str; 21] = prefs::PAGES;
+pub const PREFS: [&str; 27] = prefs::PAGES;
 
 /// The app with this id, if it is one of ours.
 pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
@@ -150,6 +152,8 @@ pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
             Box::<calendar::Calendar>::default() as Box<dyn App>,
         ),
         "call" => ("@call", Box::<phone::Calling>::default()),
+        "alarms" => ("@alarms", Box::<alarms::List>::default()),
+        "ring" => ("@ring", Box::<alarms::Ring>::default()),
         "camera" => ("@camera", Box::<camera::Cam>::default()),
         "contacts" => ("@contacts", Box::<contacts::Contacts>::default()),
         "converter" => ("@converter", Box::<converter::Converter>::default()),

@@ -6,7 +6,9 @@
 use crate::apps::App;
 use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
+use crate::launcher::typing::Sort;
 use crate::launcher::{ASKED, Key, Touch, key_for};
+use crate::services::boards;
 use crate::services::portal;
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
@@ -39,7 +41,7 @@ use wayland_server::protocol::{
     wl_keyboard::{self, WlKeyboard},
     wl_output::{self, WlOutput},
     wl_pointer::{self, WlPointer},
-    wl_region::WlRegion,
+    wl_region::{self, WlRegion},
     wl_seat::{self, WlSeat},
     wl_shm::{self, WlShm},
     wl_shm_pool::{self, WlShmPool},
@@ -178,6 +180,17 @@ struct Pending {
     from: Option<Option<[f64; 4]>>,
     size: Option<Option<(i32, i32)>>,
     geometry: Option<Rect>,
+    takes: Option<Option<Region>>,
+}
+
+/// What an app put together from rectangles: each was added, or taken away again.
+#[derive(Clone, Default)]
+struct Region(Vec<(Rect, bool)>);
+impl Region {
+    fn has(&self, x: f32, y: f32) -> bool {
+        let last = self.0.iter().rev().find(|(r, _)| r.has(x, y));
+        last.is_some_and(|(_, added)| *added)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -215,6 +228,9 @@ struct Surf {
     told: bool,
     /// The part that counts as the window. The rest is shadow.
     geometry: Option<Rect>,
+    /// Where it takes fingers and the mouse, if not everywhere. Firefox draws on a part that takes none, so that they
+    /// go to its window below.
+    takes: Option<Region>,
     parts: Vec<ObjectId>,
     task: u32,
     /// A window of the portal, such as the one for choosing a file. It gets its task when it first draws.
@@ -258,6 +274,8 @@ pub enum News {
     Gone(String),
     /// A text field wants the keyboard, or no longer.
     Keys(bool),
+    /// What kind of field that is.
+    Sort(Sort),
     /// The pointer took hold of a window's own title bar, or of these edges: 1 left, 2 right, 4 top, 8 bottom.
     Carry(u32),
     Stretch(u32, u8),
@@ -306,6 +324,7 @@ struct TextInput {
     enabled: bool,
     wanted: Option<bool>,
     commits: u32,
+    sort: Sort,
 }
 
 pub struct State {
@@ -339,6 +358,9 @@ pub struct State {
     clipboard: Option<Copied>,
     fingers: HashMap<i32, (ObjectId, (f32, f32))>,
     keymap: Option<(OwnedFd, u32)>,
+    /// The layout beside the American one, and which of the two real keyboards write with: 0 is the American one.
+    layout: Option<&'static str>,
+    group: u32,
     /// Keys like Shift that are down on a real keyboard, and Caps Lock.
     mods: (u32, u32),
     /// Several windows at once, each with its own place, instead of one app on the whole screen.
@@ -369,12 +391,24 @@ impl ClientData for Visitor {
     fn disconnected(&self, _: ClientId, _: wayland_server::backend::DisconnectReason) {}
 }
 
-/// The whole US layout, put together by the app's own keyboard library from the files every system has.
-const KEYMAP: &str = "xkb_keymap {\n xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n xkb_types { include \"complete\" };\n xkb_compat { include \"complete\" };\n xkb_symbols { include \"pc+us+inet(evdev)\" };\n};\n";
 const KEY_BACK: u32 = 158;
 const SHIFT: u32 = 42;
+const CTRL: u32 = 29;
+const ALT: u32 = 56;
 
-fn keymap() -> Option<(OwnedFd, u32)> {
+/// The two versions of the protocol have the same numbers, but for the last few: there `terminal` differs, and what is
+/// between a password and that is a date or a time in both.
+fn sort(hint: u32, purpose: u32, terminal: u32) -> Sort {
+    const HIDDEN: u32 = 0x40 | 0x80;
+    match purpose {
+        _ if hint & HIDDEN != 0 => Sort::Quiet,
+        t if t == terminal => Sort::Terminal,
+        2..=4 | 8..=12 => Sort::Quiet,
+        _ => Sort::Plain,
+    }
+}
+
+fn keymap(layout: Option<&str>) -> Option<(OwnedFd, u32)> {
     use std::io::Write;
     use std::os::fd::FromRawFd;
     // SAFETY: the name is a C string, and the result is checked before it is used.
@@ -384,9 +418,10 @@ fn keymap() -> Option<(OwnedFd, u32)> {
     }
     // SAFETY: a new descriptor that nothing else owns.
     let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
-    f.write_all(KEYMAP.as_bytes()).ok()?;
+    let text = boards::keymap(layout.and_then(boards::find));
+    f.write_all(text.as_bytes()).ok()?;
     f.write_all(&[0]).ok()?;
-    Some((f.into(), KEYMAP.len() as u32 + 1))
+    Some((f.into(), text.len() as u32 + 1))
 }
 
 /// The key that makes this character on a US keyboard, and whether with shift.
@@ -467,7 +502,9 @@ impl Server {
             devices: vec![],
             clipboard: None,
             fingers: HashMap::new(),
-            keymap: keymap(),
+            keymap: keymap(None),
+            layout: None,
+            group: 0,
             mods: (0, 0),
             desktop: false,
             bar: 0,
@@ -815,7 +852,7 @@ impl State {
                 .filter(|k| k.id().same_client_as(&s.res.id()))
             {
                 k.enter(serial, &s.res, vec![]);
-                k.modifiers(serial, mods.0, 0, mods.1, 0);
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
             for t in self
                 .texts
@@ -1035,7 +1072,8 @@ impl State {
             } else {
                 Rect::new(0, 0, w, h)
             };
-            r.has(lx, ly).then_some((id, (px as f32, py as f32)))
+            (r.has(lx, ly) && s.takes.as_ref().is_none_or(|t| t.has(lx, ly)))
+                .then_some((id, (px as f32, py as f32)))
         })
     }
 
@@ -1270,7 +1308,8 @@ impl State {
         false
     }
 
-    fn press(&mut self, code: u32, shift: bool) {
+    /// `mods` are Shift, Ctrl and Alt, as the bits 1, 4 and 8.
+    fn press(&mut self, code: u32, mods: u32) {
         let Some(f) = self
             .focus
             .as_ref()
@@ -1280,10 +1319,18 @@ impl State {
             return;
         };
         let t = now();
-        let mods = shift as u32;
+        let with: Vec<u32> = [(1, SHIFT), (4, CTRL), (8, ALT)]
+            .into_iter()
+            .filter(|(bit, _)| mods & bit != 0)
+            .map(|m| m.1)
+            .collect();
         for (what, down) in [(0, true), (1, true), (1, false), (0, false)] {
             let serial = self.serial();
             for k in self.keyboards.iter().filter(|k| k.id().same_client_as(&f)) {
+                // These are the keys of the American layout, whatever a real keyboard has.
+                if (what, down) == (0, true) && self.group != 0 {
+                    k.modifiers(serial, 0, 0, 0, 0);
+                }
                 let state = if down {
                     wl_keyboard::KeyState::Pressed
                 } else {
@@ -1291,10 +1338,38 @@ impl State {
                 };
                 if what == 1 {
                     k.key(serial, t, code, state);
-                } else if shift {
-                    k.key(serial, t, SHIFT, state);
+                } else if mods != 0 {
+                    for m in &with {
+                        k.key(serial, t, *m, state);
+                    }
                     k.modifiers(serial, if down { mods } else { 0 }, 0, 0, 0);
                 }
+                if (what, down) == (0, false) && self.group != 0 {
+                    k.modifiers(serial, self.mods.0, 0, self.mods.1, self.group);
+                }
+            }
+        }
+    }
+
+    /// Another layout for real keyboards. Apps hear of it at once.
+    pub fn set_board(&mut self, layout: Option<&'static str>, on: bool) {
+        if layout != self.layout {
+            self.layout = layout;
+            self.keymap = keymap(layout);
+            if let Some((fd, size)) = &self.keymap {
+                for k in &self.keyboards {
+                    k.keymap(wl_keyboard::KeymapFormat::XkbV1, fd.as_fd(), *size);
+                }
+            }
+        }
+        self.group = (layout.is_some() && on) as u32;
+        let (serial, mods) = (self.serial(), self.mods);
+        let front = (self.focus.as_ref())
+            .and_then(|o| self.surfs.get(o))
+            .map(|s| s.res.id());
+        for k in &self.keyboards {
+            if front.as_ref().is_some_and(|f| k.id().same_client_as(f)) {
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
         }
     }
@@ -1349,19 +1424,20 @@ impl State {
                 },
             );
             if bit != 0 || code == 58 {
-                k.modifiers(serial, mods.0, 0, mods.1, 0);
+                k.modifiers(serial, mods.0, 0, mods.1, self.group);
             }
         }
     }
 
     pub fn back(&mut self) {
-        self.press(KEY_BACK, false);
+        self.press(KEY_BACK, 0);
     }
 
     pub fn typed(&mut self, k: Key) {
         match k {
-            Key::Back => self.press(14, false),
-            Key::Enter => self.press(28, false),
+            Key::Back => self.press(14, 0),
+            Key::Code(code, mods) => self.press(code as u32, mods as u32),
+            Key::Enter => self.press(28, 0),
             Key::Char(c) => {
                 let f = self
                     .focus
@@ -1381,7 +1457,7 @@ impl State {
                         }
                     }
                 } else if let Some((code, shift)) = key_for(c) {
-                    self.press(code, shift);
+                    self.press(code, shift as u32);
                 }
             }
             _ => {}
@@ -1535,6 +1611,9 @@ impl State {
         let turned = s.view != view;
         if p.geometry.is_some() {
             s.geometry = p.geometry;
+        }
+        if let Some(t) = p.takes {
+            s.takes = t;
         }
         let had = s.buffer.is_some();
         if let Some(b) = p.buffer {
@@ -1777,7 +1856,7 @@ macro_rules! ignore {
         fn request(_: &mut State, _: &Client, _: &$i, _: <$i as Resource>::Request, _: &$d, _: &DisplayHandle, _: &mut DataInit<'_, State>) {}
     })* };
 }
-ignore!(WlRegion, (); WlCallback, (); WlOutput, ());
+ignore!(WlCallback, (); WlOutput, ());
 
 impl GlobalDispatch<WlShm, ()> for State {
     fn bind(
@@ -1856,6 +1935,7 @@ impl Dispatch<WlCompositor, ()> for State {
                         view: View::default(),
                         told: false,
                         geometry: None,
+                        takes: None,
                         parts: vec![],
                         task: 0,
                         asks: false,
@@ -1863,8 +1943,49 @@ impl Dispatch<WlCompositor, ()> for State {
                     },
                 );
             }
-            wl_compositor::Request::CreateRegion { id } => drop(init.init(id, ())),
+            wl_compositor::Request::CreateRegion { id } => {
+                init.init(id, Mutex::new(Region::default()));
+            }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlRegion, Mutex<Region>> for State {
+    fn request(
+        _: &mut State,
+        _: &Client,
+        _: &WlRegion,
+        r: wl_region::Request,
+        all: &Mutex<Region>,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, State>,
+    ) {
+        let (x, y, w, h, added) = match r {
+            wl_region::Request::Add {
+                x,
+                y,
+                width,
+                height,
+            } => (x, y, width, height, true),
+            wl_region::Request::Subtract {
+                x,
+                y,
+                width,
+                height,
+            } => (x, y, width, height, false),
+            _ => return,
+        };
+        if let Ok(mut all) = all.lock() {
+            // More than anybody needs. "Everywhere" comes as the largest numbers there are.
+            if all.0.len() < 4096 {
+                let (at, long) = (
+                    |n: i32| n.clamp(-1 << 24, 1 << 24),
+                    |n: i32| n.clamp(0, 1 << 25),
+                );
+                all.0
+                    .push((Rect::new(at(x), at(y), long(w), long(h)), added));
+            }
         }
     }
 }
@@ -1912,6 +2033,12 @@ impl Dispatch<WlSurface, ()> for State {
                 x.pending.frames.push(c);
             }
             wl_surface::Request::SetBufferScale { scale } => x.pending.scale = Some(scale),
+            wl_surface::Request::SetInputRegion { region } => {
+                x.pending.takes = Some(region.and_then(|r| {
+                    let r = r.data::<Mutex<Region>>()?.lock().ok()?;
+                    Some(r.clone())
+                }));
+            }
             _ => {}
         }
     }
@@ -2108,7 +2235,7 @@ impl Dispatch<WlSeat, ()> for State {
                     .filter(|s| s.res.id().same_client_as(&k.id()))
                 {
                     k.enter(st.serial, &s.res, vec![]);
-                    k.modifiers(st.serial, st.mods.0, 0, st.mods.1, 0);
+                    k.modifiers(st.serial, st.mods.0, 0, st.mods.1, st.group);
                 }
                 st.keyboards.push(k);
             }
@@ -2699,6 +2826,7 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for State {
                 enabled: false,
                 wanted: None,
                 commits: 0,
+                sort: Sort::Plain,
             });
         }
     }
@@ -2721,14 +2849,18 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             return;
         };
         match r {
-            zwp_text_input_v3::Request::Enable => t.wanted = Some(true),
+            // Every field says anew what it is.
+            zwp_text_input_v3::Request::Enable => (t.wanted, t.sort) = (Some(true), Sort::Plain),
+            zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
+                t.sort = sort(hint.into(), purpose.into(), 13)
+            }
             zwp_text_input_v3::Request::Disable => t.wanted = Some(false),
             zwp_text_input_v3::Request::Commit => {
                 t.commits = t.commits.wrapping_add(1);
                 if let Some(on) = t.wanted.take() {
                     t.enabled = on;
                     if focused {
-                        st.news.push(News::Keys(on));
+                        st.news.extend([News::Sort(t.sort), News::Keys(on)]);
                     }
                 }
             }
@@ -2765,6 +2897,7 @@ impl Dispatch<ZwpTextInputManagerV2, ()> for State {
                 enabled: false,
                 wanted: None,
                 commits: 0,
+                sort: Sort::Plain,
             });
         }
     }
@@ -2789,7 +2922,7 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
         };
         let mut keys = |on: bool| {
             if focused {
-                st.news.push(News::Keys(on));
+                st.news.extend([News::Sort(t.sort), News::Keys(on)]);
             }
             let state = if on {
                 InputPanelVisibility::Visible
@@ -2801,6 +2934,9 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
         };
         match r {
             Request::Enable { .. } => t.enabled = true,
+            Request::SetContentType { hint, purpose } => {
+                t.sort = sort(hint.into(), purpose.into(), 12)
+            }
             Request::Disable { .. } => {
                 t.enabled = false;
                 keys(false);
@@ -2819,6 +2955,16 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
 mod tests {
     use super::*;
 
+    #[test]
+    fn where_an_app_takes_fingers() {
+        let mut r = Region::default();
+        assert!(!r.has(5.0, 5.0));
+        r.0.push((Rect::new(0, 0, 100, 100), true));
+        r.0.push((Rect::new(20, 20, 40, 40), false));
+        r.0.push((Rect::new(30, 30, 10, 10), true));
+        let at = |x| r.has(x, x);
+        assert!(at(5.0) && !at(25.0) && at(35.0) && !at(50.0) && at(70.0) && !at(100.5));
+    }
     #[test]
     fn keys() {
         assert_eq!(

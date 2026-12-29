@@ -269,7 +269,7 @@ impl Launcher {
         let y = self.roll.x as i32;
         let r = Rect::new(0, y, self.w, self.h);
         let s = &self.layers[Id::Sheet as usize].s;
-        let ids = self.listed.iter().map(|i| self.apps[*i].id.clone());
+        let ids = self.listed.iter().map(|i| self.entry(*i).id.clone());
         Some((ids.collect(), cut(s, r.clip(&s.bounds())), y, self.d.dcols))
     }
     /// It was drawn again: if just one app is gone, the others close the gap.
@@ -277,7 +277,7 @@ impl Launcher {
         let Some((ids, old, y, cols)) = was else {
             return;
         };
-        let now: Vec<_> = self.listed.iter().map(|i| &self.apps[*i].id).collect();
+        let now: Vec<_> = self.listed.iter().map(|i| &self.entry(*i).id).collect();
         let Some(at) = (0..ids.len()).find(|i| now.get(*i) != Some(&&ids[*i])) else {
             return;
         };

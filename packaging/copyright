@@ -16,6 +16,17 @@ Comment: Material Symbols and Material Icons, https://github.com/google/material
  Only the outlines are kept, one per line. They come with pshell-kit,
  https://github.com/apexsur/pshell-kit, which is AGPL-3.0-or-later like the rest.
 
+Files: data/keyboards.txt (built into the program)
+Copyright: the authors of xkeyboard-config
+License: MIT and similar
+Comment: Which key writes what, taken from xkeyboard-config by tools/keyboards.py,
+ https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config. Its notices are in LICENSES/xkeyboard-config.txt.
+
+Files: data/languages/*
+Copyright: pShell contributors
+License: AGPL-3.0-or-later
+Comment: Translated with AI help.
+
 Files: data/icons/*.svg
 Copyright: The LineageOS Project
 License: Apache-2.0

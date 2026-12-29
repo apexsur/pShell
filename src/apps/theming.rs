@@ -495,6 +495,15 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::
         &data.join("themes").join(&name).join("gtk-3.0/gtk.css"),
         &gtk3,
     )?;
+    let mode = if dark { "dark" } else { "light" };
+    put(
+        &data.join("themes").join(&name).join("gtk-4.0/gtk.css"),
+        &format!(
+            "@import url(\"resource:///org/gtk/libgtk/theme/Default/Default-{mode}.css\");\n{}\n{}",
+            defines(s),
+            include_str!("../../data/theming/gtk4-plain.css"),
+        ),
+    )?;
     put(
         &data.join("themes").join(&name).join("index.theme"),
         &format!(
@@ -609,7 +618,7 @@ fn remove_all(c: &Path, data: &Path, id: &str) {
     }
 }
 
-type Wish = (bool, u32, bool, String, bool);
+type Wish = (bool, u32, bool, String, bool, String);
 
 /// Brings other apps in line with the settings, on a thread of its own. Only the latest wish counts.
 pub fn follow(cfg: &crate::config::Config) {
@@ -620,6 +629,7 @@ pub fn follow(cfg: &crate::config::Config) {
         cfg.on("dark"),
         cfg.str("style").to_owned(),
         cfg.on("desktop"),
+        cfg.str("font").to_owned(),
     );
     let mut w = WISH.lock().unwrap_or_else(|e| e.into_inner());
     if w.0.as_ref() == Some(&new) {
@@ -640,8 +650,8 @@ pub fn follow(cfg: &crate::config::Config) {
                 }
                 w.0.clone()
             };
-            if let Some((on, seed, dark, style, desktop)) = &next {
-                apply(*on, *seed, *dark, style, *desktop);
+            if let Some((on, seed, dark, style, desktop, font)) = &next {
+                apply(*on, *seed, *dark, style, *desktop, font);
             }
             done = next;
         }
@@ -651,7 +661,22 @@ const BUTTONS: [&str; 2] = ["org.gnome.desktop.wm.preferences", "button-layout"]
 fn there(c: &Path, id: &str) -> bool {
     c.join("gtk-4.0").join(format!("{id}.css")).exists()
 }
-fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool) {
+/// The same font for other apps. Qt writes one down as its name, size and much that nobody chose.
+fn write_font(c: &Path, font: &str) -> io::Result<()> {
+    let one = |k: &str, v: String| vec![(k.to_owned(), v)];
+    let qt = |weight: &str| format!("\"{font},10,-1,5,{weight},0,0,0,0,0\"");
+    for (v, weight) in [("qt5ct", "50"), ("qt6ct", "400")] {
+        let to = c.join(v).join(format!("{v}.conf"));
+        merge_file(&to, &[("Fonts".into(), one("general", qt(weight)))])?;
+    }
+    let kde = qt("50").replace('"', "");
+    merge_file(
+        &c.join("kdeglobals"),
+        &[("General".into(), one("font", kde))],
+    )?;
+    put(&c.join(ID).join("font"), font)
+}
+fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str) {
     let (c, data) = (
         xdg("XDG_CONFIG_HOME", ".config"),
         xdg("XDG_DATA_HOME", ".local/share"),
@@ -663,6 +688,13 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool) {
         gsettings(&["reset", schema, "gtk-theme"]);
         gsettings(&["reset", schema, "color-scheme"]);
     }
+    let (chosen, key) = (c.join(ID).join("font"), "font-name");
+    if chosen.exists() && (!on || font.is_empty()) {
+        // The user's own files come back, and with them their fonts.
+        remove_all(&c, &data, ID);
+        let _ = std::fs::remove_file(&chosen);
+        gsettings(&["reset", schema, key]);
+    }
     if on {
         if let Err(e) = write_all(
             &c,
@@ -672,6 +704,12 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool) {
             style == "harpia",
         ) {
             eprintln!("colours for other apps: {e}");
+        }
+        if !font.is_empty() {
+            match write_font(&c, font) {
+                Ok(()) => gsettings(&["set", schema, key, &format!("{font} 11")]),
+                Err(e) => eprintln!("font for other apps: {e}"),
+            }
         }
         gsettings(&[
             "set",
@@ -703,6 +741,19 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_for_qt_and_kde() {
+        let c = std::env::temp_dir().join(format!("pshell-fonts-{}", std::process::id()));
+        write_font(&c, "Noto Serif").unwrap();
+        let read = |f: &str| std::fs::read_to_string(c.join(f)).unwrap();
+        assert!(
+            read("qt6ct/qt6ct.conf")
+                .contains("[Fonts]\ngeneral=\"Noto Serif,10,-1,5,400,0,0,0,0,0\"")
+        );
+        assert!(read("kdeglobals").contains("[General]\nfont=Noto Serif,10,"));
+        std::fs::remove_dir_all(c).unwrap();
+    }
 
     #[test]
     fn ini_files_keep_the_rest() {

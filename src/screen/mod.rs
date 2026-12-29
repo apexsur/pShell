@@ -5,6 +5,7 @@
 mod backlight;
 #[cfg(target_os = "linux")]
 mod demo;
+pub mod eye;
 #[cfg(target_os = "linux")]
 mod gpu;
 #[cfg(target_os = "linux")]

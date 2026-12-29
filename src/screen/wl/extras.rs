@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What makes apps feel at home on a desktop: how the pointer looks, dragging things from one window to another,
-//! pasting with the middle button, dialogs that have to be answered first, and apps that bring a window forward.
+//! pasting with the middle button, dialogs that have to be answered first, and apps that bring a window forward or
+//! keep the screen on.
 
 use super::*;
 use wayland_protocols::wp::cursor_shape::v1::server::{
     wp_cursor_shape_device_v1::{self, WpCursorShapeDeviceV1},
     wp_cursor_shape_manager_v1::{self, WpCursorShapeManagerV1},
+};
+use wayland_protocols::wp::idle_inhibit::zv1::server::{
+    zwp_idle_inhibit_manager_v1::{self, ZwpIdleInhibitManagerV1},
+    zwp_idle_inhibitor_v1::{self, ZwpIdleInhibitorV1},
 };
 use wayland_protocols::wp::primary_selection::zv1::server::{
     zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
@@ -28,12 +33,14 @@ pub(super) fn offer(dh: &DisplayHandle) {
     dh.create_global::<State, ZwpPrimarySelectionDeviceManagerV1, ()>(1, ());
     dh.create_global::<State, XdgActivationV1, ()>(1, ());
     dh.create_global::<State, XdgWmDialogV1, ()>(1, ());
+    dh.create_global::<State, ZwpIdleInhibitManagerV1, ()>(1, ());
 }
 bind!(
     WpCursorShapeManagerV1,
     ZwpPrimarySelectionDeviceManagerV1,
     XdgActivationV1,
-    XdgWmDialogV1
+    XdgWmDialogV1,
+    ZwpIdleInhibitManagerV1
 );
 
 type Types = Mutex<Vec<String>>;
@@ -48,6 +55,8 @@ pub(super) struct Extras {
     marks: Vec<ZwpPrimarySelectionDeviceV1>,
     /// Permissions to come to the front, for whoever had it when they asked.
     tokens: Vec<String>,
+    /// The surfaces that want the screen to stay on, as long as they can be seen.
+    awake: Vec<(ZwpIdleInhibitorV1, ObjectId)>,
 }
 
 // --- how the pointer looks ------------------------------------------------
@@ -544,6 +553,42 @@ impl Dispatch<XdgDialogV1, Option<ObjectId>> for State {
         if let Some(s) = on.as_ref().and_then(|o| st.spot(o)) {
             s.modal = matches!(r, xdg_dialog_v1::Request::SetModal);
         }
+    }
+}
+impl State {
+    /// Something in sight, such as a film, wants the screen to stay on.
+    pub fn keeps_awake(&self) -> bool {
+        self.extras.awake.iter().any(|(_, s)| self.seen(s))
+    }
+}
+impl Dispatch<ZwpIdleInhibitManagerV1, ()> for State {
+    fn request(
+        st: &mut State,
+        _: &Client,
+        _: &ZwpIdleInhibitManagerV1,
+        r: zwp_idle_inhibit_manager_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, State>,
+    ) {
+        if let zwp_idle_inhibit_manager_v1::Request::CreateInhibitor { id, surface } = r {
+            st.extras.awake.push((init.init(id, ()), surface.id()));
+        }
+    }
+}
+impl Dispatch<ZwpIdleInhibitorV1, ()> for State {
+    fn request(
+        _: &mut State,
+        _: &Client,
+        _: &ZwpIdleInhibitorV1,
+        _: zwp_idle_inhibitor_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, State>,
+    ) {
+    }
+    fn destroyed(st: &mut State, _: ClientId, i: &ZwpIdleInhibitorV1, _: &()) {
+        st.extras.awake.retain(|(x, _)| x != i);
     }
 }
 impl Dispatch<XdgActivationV1, ()> for State {

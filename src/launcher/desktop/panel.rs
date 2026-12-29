@@ -212,7 +212,11 @@ impl Launcher {
         let hidden = self.cfg.list("hidden");
         let mut all: Vec<&App> = (self.apps.iter())
             .filter(|a| !hidden.contains(&a.id))
-            .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q))
+            .filter(|a| {
+                q.is_empty()
+                    || a.name.to_lowercase().contains(&q)
+                    || (crate::apps::also(&a.id).split(' ')).any(|w| w.starts_with(&q))
+            })
             .collect();
         all.sort_by_key(|a| {
             (

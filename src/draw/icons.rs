@@ -67,8 +67,37 @@ fn file(p: &Path, px: i32, cover: bool) -> Option<Surface> {
     Some(s.resized((s.w as f32 * k) as i32, (s.h as f32 * k) as i32))
 }
 
+/// The icon a running program shows for itself: a file, a name in the folder it brings along, or one of the themes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn of_a_program(name: &str, folder: &str, px: i32) -> Option<Surface> {
+    if name.is_empty() {
+        return None;
+    }
+    let own = (!folder.is_empty() && !name.contains('/')).then(|| {
+        let base = Path::new(folder);
+        let mut dirs = vec![base.to_owned()];
+        for size in ["scalable", "64x64", "48x48", "32x32", "24x24", "22x22"] {
+            for kind in ["apps", "status"] {
+                dirs.push(base.join("hicolor").join(size).join(kind));
+            }
+        }
+        (dirs.iter())
+            .flat_map(|d| ["svg", "png"].map(|e| d.join(format!("{name}.{e}"))))
+            .find(|p| p.is_file())
+    });
+    let there = || {
+        ["apps", "status", "panel", "devices"]
+            .iter()
+            .find_map(|kind| themed_as(name, "", kind))
+    };
+    file(&own.flatten().or_else(there)?, px, false)
+}
+
 /// Finds an icon by name in the icon themes.
 fn themed(name: &str, theme: &str) -> Option<PathBuf> {
+    themed_as(name, theme, "apps")
+}
+fn themed_as(name: &str, theme: &str, kind: &str) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }
@@ -98,8 +127,8 @@ fn themed(name: &str, theme: &str) -> Option<PathBuf> {
                 for ext in ["svg", "png"] {
                     let f = format!("{name}.{ext}");
                     if let Some(p) = [
-                        base.join(size).join("apps").join(&f),
-                        base.join("apps").join(size).join(&f),
+                        base.join(size).join(kind).join(&f),
+                        base.join(kind).join(size).join(&f),
                     ]
                     .into_iter()
                     .find(|p| p.is_file())

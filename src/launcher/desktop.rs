@@ -641,6 +641,7 @@ impl Launcher {
             .map_while(|k| {
                 let h = self.px(match k {
                     widgets::Kind::Clock => 132.0,
+                    k if k.square() => 156.0,
                     widgets::Kind::Agenda | widgets::Kind::Tasks => 156.0,
                     _ => 84.0,
                 });
@@ -1618,7 +1619,7 @@ impl Launcher {
         }
         match code {
             29 | 97 => self.desk.keys.0 = down,
-            56 | 100 => {
+            56 | 100 if !self.keys.board.alt_gr(code) => {
                 self.desk.keys.1 = down;
                 if !down && self.desk.panel == Panel::Tasks && self.desk.view.by_key {
                     // Alt is let go: the one that was chosen comes forward.
@@ -1705,7 +1706,12 @@ impl Launcher {
                 if v == 1 && !modifier {
                     self.hide_app_keys();
                 }
-                self.in_pane(t, |l| l.hard_key(code, v));
+                // The windows type on the same keyboard.
+                let (layout, plain) = (self.keys.board.layout, self.keys.board.plain);
+                self.in_pane(t, |l| {
+                    (l.keys.board.layout, l.keys.board.plain) = (layout, plain);
+                    l.hard_key(code, v);
+                });
             }
             _ if down => self.actions.push(Action::Key(code, v)),
             _ => {}
@@ -1752,13 +1758,14 @@ impl Launcher {
                 }
                 _ => self.desk_min(w.task),
             },
-            (32, _) => self.show_desktop(),                    // D
-            (18, _) => self.desk_open("files", ""),            // E
-            (23, _) => self.desk_open("settings", ""),         // I
+            (57, _) => self.board_other(),             // the space bar
+            (32, _) => self.show_desktop(),            // D
+            (18, _) => self.desk_open("files", ""),    // E
+            (23, _) => self.desk_open("settings", ""), // I
             (30, _) => self.desk_shade(shade::Side::Controls), // A
-            (49, _) => self.desk_shade(shade::Side::Notes),    // N
-            (31, _) => self.desk_show(Panel::All),             // S
-            (38, _) => self.lock_now(),                        // L
+            (49, _) => self.desk_shade(shade::Side::Notes), // N
+            (31, _) => self.desk_show(Panel::All),     // S
+            (38, _) => self.lock_now(),                // L
             (20, _) if self.app(crate::apps::terminal::ID).is_some() => {
                 self.desk_open(crate::apps::terminal::ID, "") // T
             }

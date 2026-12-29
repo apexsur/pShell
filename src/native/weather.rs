@@ -4,6 +4,7 @@
 //! `apps/weather-last.json`, which the widget reads too.
 use super::*;
 use crate::services::tube::{escape, get};
+use crate::tongue::mine;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Mutex;
@@ -324,6 +325,10 @@ pub struct Glance {
     pub words: &'static str,
     pub range: String,
     pub sky: Sky,
+    /// The hours after this one: the hour, the sky and how warm.
+    pub hours: Vec<(u32, Sky, String)>,
+    /// Today and the days after: the date, the sky, the highest and the lowest.
+    pub days: Vec<(String, Sky, String, String)>,
 }
 pub fn glance(dir: &Path) -> Option<Glance> {
     let k = Kept::read(&std::fs::read_to_string(dir.join("apps/weather.json")).ok()?)?;
@@ -351,6 +356,18 @@ pub fn glance(dir: &Path) -> Option<Glance> {
         range: (r.days.first())
             .map_or_else(String::new, |d| format!("{} / {}", deg(d.high), deg(d.low))),
         sky,
+        hours: (r.hours.iter().skip(gone as usize + 1).take(6))
+            .filter_map(|h| {
+                let hour = h.at.get(11..13)?.parse().ok()?;
+                Some((hour, self::sky(h.code, h.day).1, deg(h.warm)))
+            })
+            .collect(),
+        days: (r.days.iter().take(5))
+            .map(|d| {
+                let sky = self::sky(d.code, true).1;
+                (d.date.clone(), sky, deg(d.high), deg(d.low))
+            })
+            .collect(),
     })
 }
 /// Asks again for the widget, on a thread and only when what is there is old. Without a place nobody is asked.
@@ -460,7 +477,7 @@ impl Weather {
         for (i, p) in self.found.iter().enumerate() {
             v.body.push(Item::Row(Row {
                 glyph: "place",
-                title: p.name.clone(),
+                title: mine(&p.name),
                 sub: p.area.clone(),
                 msg: Some((FOUND, i as i64)),
                 ..Default::default()
@@ -480,7 +497,7 @@ impl Weather {
             for (i, p) in self.kept.places.iter().enumerate() {
                 v.body.push(Item::Row(Row {
                     glyph: "place",
-                    title: p.name.clone(),
+                    title: mine(&p.name),
                     sub: p.area.clone(),
                     msg: Some((PLACE, i as i64)),
                     end: End::Buttons(vec![("delete", (DROP, i as i64))]),

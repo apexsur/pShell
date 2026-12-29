@@ -7,6 +7,7 @@
 
 use super::desktop::Win;
 use super::*;
+use crate::tongue;
 use std::ops::{Deref, DerefMut};
 
 /// The fonts, or nothing while somebody else has them.
@@ -15,6 +16,27 @@ pub(super) struct Letters(Option<Box<Text>>);
 impl Letters {
     pub fn new() -> Result<Letters, String> {
         Ok(Letters(Some(Box::new(Text::new()?))))
+    }
+    /// A line of the shell's own text, in its language.
+    pub fn line(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        max: f32,
+    ) -> crate::draw::text::Line {
+        let other = tongue::drawn(text);
+        self.own(other.as_deref().unwrap_or(text), size, weight, max)
+    }
+    /// A line of what somebody wrote, as it is.
+    pub fn own(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        max: f32,
+    ) -> crate::draw::text::Line {
+        Text::line(self, tongue::bare(text), size, weight, max)
     }
 }
 impl Deref for Letters {
@@ -57,7 +79,8 @@ fn size(id: &str) -> Option<(f32, f32)> {
     Some(match id {
         "calculator" => (340.0, 560.0),
         "clock" => (440.0, 660.0),
-        "call" => (380.0, 640.0),
+        "call" | "ring" => (380.0, 640.0),
+        "alarms" => (420.0, 680.0),
         "phone" | "monitor" | "recorder" | "contacts" | "tasks" | "converter" => (420.0, 680.0),
         "mines" => (400.0, 700.0),
         "weather" => (460.0, 760.0),
@@ -80,6 +103,7 @@ impl Launcher {
         swap(&mut self.text, &mut to.text);
         swap(&mut self.cfg, &mut to.cfg);
         swap(&mut self.line, &mut to.line);
+        swap(&mut self.alarms, &mut to.alarms);
         swap(&mut self.apps, &mut to.apps);
         swap(&mut self.system, &mut to.system);
         swap(&mut self.signs, &mut to.signs);
@@ -163,6 +187,8 @@ impl Launcher {
         let name = match own {
             "prefs" => "Settings".into(),
             "call" => "Call".into(),
+            "ring" => "Alarm".into(),
+            "alarms" => "Alarms".into(),
             "setup" => "Welcome".into(),
             _ => self.label(own),
         };

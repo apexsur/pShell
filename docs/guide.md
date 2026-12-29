@@ -23,14 +23,15 @@ The keys a device has always work, whichever is chosen.
 | Swipe up from the bottom of an app | Home |
 | Swipe up from the bottom and pause | Recent apps; swipe a card up to close it |
 | Swipe along the bottom bar | The app before this one |
-| Pull down from the top | Quick settings and notifications |
-| Swipe in from a side, or Esc | Back |
+| Pull down from the top | Quick settings and notifications. **Settings > Quick settings > In two halves** gives notifications the left and controls the right; swipe sideways for the other |
+| Swipe in from a side, or Esc | Back. The arrow lights up where letting go is enough |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
+| Tap the squares at the top of the quick settings | Apps that go on in the background, with their menus. The button is only there while there are any; on a narrow screen it takes the place of the pencil |
 | Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
 | Hold an icon on home, then move | Move it; drop it on another for a folder |
 | Press the power button | Screen off |
 | Hold the power button | Screenshot, lock, sleep, switch user, restart, power off |
-| Press Print Screen | Take a screenshot |
+| Press Print Screen, or power and volume down together | Take a screenshot |
 
 Screenshots go to **Pictures/Screenshots** (using your configured Pictures folder). Tap the saved
 notification to open that image in Gallery. Capture is available in an unlocked session after leaving setup.
@@ -72,8 +73,39 @@ that off.
 ## Apps
 
 Apps that are installed or removed appear and disappear by themselves, within a few seconds. Hold one in the app drawer to
-hide it or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and shows hidden apps again.
-Removing a package asks for your password, and needs `sudo`.
+hide it, to put it in a folder or, if it isn't part of the shell, to remove it. **Settings > Apps** has the same, and
+**Hidden apps** there opens them or shows them again.
+
+Folders come first in the app drawer. Hold one to change its name and what is in it. A search also finds the apps in
+folders.
+
+**Hidden apps > Ask for the lock** wants your PIN or password before it shows which apps are hidden. They also stay out
+of the recent apps, and their notifications only say that there is one. Their files are not encrypted.
+
+Removing a package asks for your password, and needs `sudo` or `doas`.
+
+Hold an icon and drag it to put it elsewhere, also into the dock, out of it and within it. The dock holds five.
+
+## Sounds
+
+**Settings > Sound and notifications** chooses between the sound themes that are installed and pShell's own sounds,
+which are also there where no theme is. Notifications, messages, calls and alarms can each have a file instead: Ogg,
+FLAC, WAV or MP3. The keyboard and the PIN pad can click. Where `feedbackd` runs, it still vibrates.
+
+## Lock screen
+
+What is playing shows above the shortcuts, with its buttons and a line to drag. This works for Music and for every
+player that speaks MPRIS. The other way round, `playerctl`, KDE Connect and headphones can control Music.
+
+**Settings > Lock screen** can shuffle the digits of the PIN pad. **Settings > Display > Wake by touch** turns the
+screen on with one or two taps, on devices whose screen feels touch while it is dark.
+
+**Settings > Users** has a picture for you. It is kept as `~/.face`, and AccountsService gets it too where it is there.
+
+## Files
+
+Files shows your folders, drives and cards wherever they are mounted, and the whole system. **Go to a folder** takes a
+path. It changes only what your account may change.
 
 ## Bluetooth
 
@@ -108,12 +140,15 @@ Its own screenshots do.
 
 ## Home widgets
 
-Hold the wallpaper, choose **Widgets**, then select one: clock, agenda, weather, tasks, battery or music. Hold a
+Hold the wallpaper, choose **Widgets**, then tap one of the pictures: clock, dial clock, weather, agenda, month,
+tasks, now playing, photos, note, battery, or storage and memory. Most show more when they are larger: weather its next
+hours and days, now playing a line to seek with. Hold a
 widget to move, resize or remove it. Drag it by its body to move it, or choose **Resize** and
 drag or tap the new bottom-right cell. Hold a moving widget by a side of the screen to change
 pages. A highlighted rectangle shows a valid destination. Tap outside the grid to cancel.
 
-The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
+The ring before a task ticks it off. Photos takes another of your pictures every hour, and Note shows the first of your
+notes. The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
 the selected event on tap. Weather asks for news now and then while it is shown. Positions and sizes are saved per user. If rotation temporarily
 leaves less room, the widgets fit the available grid and recover their saved layout when you
 rotate back.
@@ -144,6 +179,16 @@ Another one each day** lets them take turns.
 The search in the app drawer and in desktop mode's start menu finds apps. It also calculates, `12 * 3.5`, and converts,
 `5 km in miles`. Enter goes on with the result.
 
+## Wi-Fi for another phone
+
+**Settings > Network** shows a QR code for a saved network with the squares button beside it. Another phone's camera
+joins with it. The code contains the password, so your PIN or password is asked for first, where there is one.
+
+## Automatic brightness
+
+Devices with a light sensor have **Settings > Display > Automatic**. Moving the brightness slider corrects it, and it
+remembers that.
+
 ## Weather, Tasks, Contacts, Editor, Converter and Mines
 
 - **Weather:** the next hours and days for places you look up. The forecast comes from [Open-Meteo](https://open-meteo.com),
@@ -152,8 +197,31 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Contacts:** the same people Phone and Messages know, with an email address and a note. It reads and writes vCards
   (`.vcf`).
 - **Editor:** for text files up to 256 KB. Files opens them in it.
-- **Converter:** length, weight, temperature, volume, area, speed, time, data, energy and pressure.
+- **Clock:** alarms, a timer and a stopwatch. An alarm rings over the lock screen, also with Do not disturb, and
+  snoozes for ten minutes. It wakes a sleeping device if its hardware clock can and your account is in the `video` group.
+- **Converter:** in the Calculator, with the arrows at the top. It knows length, weight, temperature, volume, area, speed, time, data, energy and pressure.
 - **Mines:** the game, in three sizes. Hold a place to put a flag.
+
+## Music on a computer
+
+With the device on a computer's USB port, open **Music** and turn on **Show over USB**. The computer then finds a music
+player with the name of your device and *(pShell)*, and can copy what is in your folder for music. It can't add, change
+or delete anything.
+
+- **The USB network stops for some seconds** each time this goes on or off, and SSH over the same cable with it. Then
+  both come back.
+- It is off until you turn it on, and ends when you turn it off, close Music, stay away from it for a minute, or pull
+  out the cable (after up to half a minute).
+- While the screen is locked with a PIN or password the computer sees nothing, and a copy that is under way stops. The
+  screen stays on by itself while something is copied.
+- Everything in that folder can be seen, also `Recordings` from the Recorder. Hidden files and links can't.
+- Windows and most Linux desktops show such players in their file manager. **macOS doesn't**: it needs an extra program
+  for MTP. It isn't an iPod, so iTunes, Finder and Apple Music don't know it.
+  Copy the files to the computer first, then add them to iTunes.
+
+The switch is only there on devices that can be plugged into a computer. It needs a system that set up USB for that, as
+Orchard does, a kernel with FunctionFS, and polkit. If the network over USB doesn't come back, unplug the cable and plug
+it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device, or restart it.
 
 ## Camera, Recorder and Monitor
 
@@ -170,6 +238,8 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
   you choose or the wallpaper's. Choosing a colour while Harpia is on changes the style to *Tonal*.
 - **Wallpaper and colour > Text on the wallpaper:** *Automatic* writes dark on bright pictures and white on others.
 - **Status bar:** date, network speed, and camera cutout presets (punch holes, notches, islands).
+- **Storage:** how full each drive is, what your folders take up, and buttons to empty the trash and to remove songs
+  kept from the web.
 - **Home:** the dock as a plate, or edge to edge as on phones with a home button.
 - **Lock screen:** clock position and size, notification style, shortcuts in its corners. With
   **Glass** it lifts like a sheet of glass, and the PIN pad follows your finger.
@@ -187,8 +257,24 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Display > Resolution:** for monitors with more than one mode. A new one goes back by itself after 15 seconds unless
   you keep it. Each display remembers its own; *Automatic* is the one it prefers.
 - **Display > Blur:** off by default below 2 GB of memory.
+- **Display > Font:** any font that is installed, for the shell and for GTK and Qt apps. *Automatic* takes Inter,
+  Noto Sans or DejaVu Sans.
+- **Home screen > All apps:** *In a list* is the app drawer. *Sorted by purpose* shows them on cards, your own folders
+  first: a large icon opens its app, the small ones and the name open the card. *On the home screen* gives every app a
+  place on the pages, new ones too, and swiping up searches. Each way keeps its own home screen.
+- **Home screen > Dock:** *Only the icons* takes away what is behind them, with a wide search bar below as on a Pixel.
+  Turn the search bar off as well for the look of One UI. *None* takes the icons away too; they come back with the dock.
+- **Language:** the shell is in English, German, Spanish, French and Portuguese, and other programs use the same
+  language from their next start. A few rare messages are still in English.
+- **Keyboard > Real keyboard:** the layout of a keyboard with a cable or over Bluetooth, with its dead keys and AltGr.
+  *Automatic* takes the one the system was set up with. Super and the space bar change to the American
+  layout and back.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
-  **Show the keyboard** can keep it down while a real one is connected, or never show it. A password on
+  Words to choose from are above the letters, and a word can be drawn from letter to letter without lifting the finger.
+  Neither works for passwords or in terminals, and what is learned stays in `~/.local/share/pshell/words.json`.
+  English comes along; other languages need their hunspell dictionary. Terminals get a row with Esc, Tab, Ctrl, Alt and
+  arrows, and so can every app.
+  **Show the keyboard** can wait until you touch a field, keep it down while a real one is connected, or never show it. A password on
   the lock screen always gets it, and programs other than the shell's own can have it pulled up by hand.
 - **Terminal:** install a newer Arara for yourself, and undo it.
 - `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size, and **Display size** starts from there;
@@ -209,6 +295,7 @@ and the shell hides what's missing:
 | Recorder | `pw-record`, `parecord` or `arecord` |
 | Drawing on the graphics chip, also for apps | Mesa: `libegl1`, `libgles2` and `libgbm1` on Debian |
 | Music | `pw-cat`, `pacat` or `aplay`; `curl` for YouTube |
+| Music on a computer over USB | polkit, and a kernel with FunctionFS |
 | Weather | `curl` |
 | Videos | mpv, Celluloid, VLC, `gst-play-1.0` or `ffplay` |
 | A volume for each app | `pactl` |

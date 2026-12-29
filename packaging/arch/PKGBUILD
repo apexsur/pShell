@@ -1,7 +1,7 @@
 # Maintainer: apexsur <apexsur@users.noreply.github.com>
 # Build and install: makepkg -si
 pkgname=pshell
-pkgver=26.12.8
+pkgver=26.12.9
 pkgrel=1
 pkgdesc='Android-style Material 3 shell for Linux phones and tablets'
 arch=('x86_64' 'aarch64' 'armv7h')
@@ -25,6 +25,7 @@ optdepends=('mesa: drawing on the graphics chip'
 	'noto-fonts-emoji: emoji, in colour'
 	'libpulse: a volume for each app'
 	'mpv: watching videos'
+	'polkit: showing the music folder to a computer over USB'
 	'pipewire-pulse: sound in Android apps'
 	'gst-plugin-pipewire: cameras of phones, with gstreamer, gst-plugins-base and pipewire-libcamera'
 	'waydroid: Android apps')

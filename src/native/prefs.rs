@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The pages of Settings. Most of them are only a table: see [`page`].
 
-use super::storage::bytes;
+use super::storage::{self as disk, bytes};
 use super::*;
 use crate::apps::App as Program;
 use crate::apps::remove::{self, Source};
+use crate::config;
 use crate::display::Mode;
 use crate::draw::signs;
+use crate::draw::surface::Rect;
 use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
 use crate::services::blue::{self, Gadget};
+use crate::services::boards;
+use crate::services::fonts::{self, Family};
 use crate::services::mixer;
+use crate::services::sounds;
 use crate::services::wifi::{self, Kind, Net};
+use crate::tongue;
 use crate::users::lock::{Method, Vault};
 use crate::users::people::{self, Person};
 use std::collections::HashSet;
@@ -32,10 +38,14 @@ enum P {
     /// Setting, title, smallest, largest, step, unit.
     Range(&'static str, &'static str, f32, f32, f32, Unit),
     Light,
+    /// The way to the page with the fonts, and to the one with the layouts of real keyboards.
+    Fonts,
+    Boards,
     /// How large everything is drawn, and the modes of the display.
     Sizes,
     Modes,
     Volume,
+    Sounds,
     Seeds,
     Wallpapers,
     Cutouts,
@@ -145,6 +155,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             &[
                 Head("Brightness"),
                 Light,
+                Switch(
+                    "autoBright",
+                    "light_mode",
+                    "Automatic",
+                    "Follows the light around. Move the slider to correct it.",
+                ),
                 Head("Size"),
                 Sizes,
                 Modes,
@@ -164,12 +180,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Sleep with the power button",
                     "Otherwise it only turns the screen off",
                 ),
-                Switch(
-                    "tapToWake",
-                    "smartphone",
-                    "Touch to wake",
-                    "If the screen still feels touch while it is dark",
+                Pick(
+                    "wakeTaps",
+                    "Wake by touch",
+                    &[("0", "Off"), ("1", "One tap"), ("2", "Two taps")],
                 ),
+                Say("Only where the screen still feels touch while it is dark."),
                 Switch(
                     "autoRotate",
                     "screen_rotation",
@@ -199,6 +215,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Range("nightWarmth", "How warm", 0.1, 1.0, 0.05, Percent),
                 Head("Text and motion"),
                 Range("fontScale", "Text size", 0.8, 1.5, 0.05, Percent),
+                Fonts,
                 Pick(
                     "animScale",
                     "Animations",
@@ -223,6 +240,13 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Play sounds",
                     "Notifications, timers, calls and the charger. Quiet while Do not disturb is on.",
                 ),
+                Switch(
+                    "clicks",
+                    "keyboard",
+                    "Sound when typing",
+                    "On the keyboard and the PIN pad",
+                ),
+                Sounds,
                 Head("Notifications"),
                 Switch("headsUp", "notifications", "Pop up on screen", ""),
                 Switch(
@@ -286,6 +310,18 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Home" => (
             "Home screen",
             &[
+                Pick(
+                    "appList",
+                    "All apps",
+                    &[
+                        ("list", "In a list"),
+                        ("library", "Sorted by purpose"),
+                        ("home", "On the home screen"),
+                    ],
+                ),
+                Say(
+                    "On the home screen, every app has a place on the pages and swiping up searches. Your current pages are kept for when you change back.",
+                ),
                 Head("Grid"),
                 Range("columns", "Columns", 3.0, 8.0, 1.0, Plain),
                 Range("rows", "Rows", 3.0, 8.0, 1.0, Plain),
@@ -302,7 +338,15 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Pick(
                     "dockShape",
                     "Dock",
-                    &[("plate", "A plate"), ("edge", "Edge to edge")],
+                    &[
+                        ("plate", "A plate"),
+                        ("edge", "Edge to edge"),
+                        ("float", "Only the icons"),
+                        ("none", "None"),
+                    ],
+                ),
+                Say(
+                    "With only the icons, or with none, the search bar is wide and at the very bottom.",
                 ),
                 Switch("showGlance", "event", "Time and date", ""),
                 Switch("showSearch", "search", "Search bar", ""),
@@ -399,7 +443,20 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Signs("signalStyle", &signs::CELL),
             ],
         ),
-        "QuickSettings" => ("Quick settings", &[Head("Tiles"), Tiles]),
+        "QuickSettings" => (
+            "Quick settings",
+            &[
+                Head("Pulling it down"),
+                Switch(
+                    "shadeSplit",
+                    "view_list",
+                    "In two halves",
+                    "Pull down on the left for notifications and on the right for controls. Swipe sideways for the other.",
+                ),
+                Head("Tiles"),
+                Tiles,
+            ],
+        ),
         "Keys" => (
             "Keyboard",
             &[
@@ -408,6 +465,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Show the keyboard",
                     &[
                         ("always", "For every text field"),
+                        ("touch", "When I touch one"),
                         ("auto", "Without a real keyboard"),
                         ("never", "Never"),
                     ],
@@ -423,6 +481,35 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 ),
                 Range("kbdHeight", "Height", 0.8, 1.3, 0.05, Percent),
                 Switch("kbdBorders", "keyboard", "Key borders", ""),
+                Pick(
+                    "kbdExtra",
+                    "Esc, Tab, Ctrl, Alt and arrows",
+                    &[
+                        ("terminal", "In terminals"),
+                        ("always", "In every app"),
+                        ("never", "Never"),
+                    ],
+                ),
+                Boards,
+                Head("Words"),
+                Switch(
+                    "kbdWords",
+                    "notes",
+                    "Suggest words",
+                    "Above the letters. Never for passwords or in terminals.",
+                ),
+                Switch(
+                    "kbdSwipe",
+                    "edit",
+                    "Swipe to type",
+                    "Draw a word from letter to letter without lifting the finger",
+                ),
+                Switch(
+                    "kbdLearn",
+                    "star",
+                    "Learn from what I type",
+                    "Only on this device",
+                ),
             ],
         ),
         "Gestures" => (
@@ -572,6 +659,19 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                         ("none", "Hidden"),
                     ],
                 ),
+                Switch(
+                    "lockMedia",
+                    "music_note",
+                    "What is playing",
+                    "With its controls, above the shortcuts",
+                ),
+                Head("PIN pad"),
+                Switch(
+                    "scramblePin",
+                    "lock",
+                    "Shuffle the digits",
+                    "Elsewhere each time, so that nobody learns the PIN from your hand",
+                ),
                 Head("Shortcuts"),
                 Say("Hold a shortcut to use it, without unlocking."),
                 Pick(
@@ -605,6 +705,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             ],
         ),
         "Android" => ("Android apps", &[]),
+        "Storage" => ("Storage", &[]),
+        "Font" => ("Font", &[]),
+        "Hidden" => ("Hidden apps", &[]),
+        "Folder" => ("Folder", &[]),
+        "Widgets" => ("Widgets", &[]),
+        "Layout" => ("Real keyboard", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -650,6 +756,18 @@ const CUTS: u16 = 7;
 const RADIO: u16 = 8;
 const NET: u16 = 9;
 const FORGET: u16 = 10;
+const SHARE: u16 = 90;
+const FONTS: u16 = 91;
+const FONT: u16 = 92;
+const HIDDEN: u16 = 93; // 0 the page, 1 asks for the lock, 2 whether it asks at all
+const LAUNCH: u16 = 94;
+const GROUP: u16 = 95; // a folder for the app; -1 is none
+const NAMED: u16 = 96; // the name is typed
+const MEMBER: u16 = 97; // an app, in the folder or not
+const UNGROUP: u16 = 98;
+const WIDGET: u16 = 99;
+const BOARDS: u16 = 100;
+const BOARD: u16 = 101; // -1 is what the system says, -2 the American one
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -677,6 +795,15 @@ const SIZE: u16 = 34;
 const MODE: u16 = 35; // -1 is the display's own
 const KEEP: u16 = 36; // whether the new mode stays
 /// The search field above that list.
+const SHELF: u16 = 37; // a folder, to look into
+const EMPTY: u16 = 38; // the trash
+const CACHED: u16 = 39; // songs from the web
+const THEME: u16 = 40; // of sounds; -1 is automatic, -2 ours
+const SOUND: u16 = 41; // a file for this event
+const HEAR: u16 = 42;
+const UNSOUND: u16 = 43;
+const FACE: u16 = 44; // 0 chooses a picture, 1 removes it
+const UNLEARN: u16 = 45;
 const FIND: u16 = 9;
 const SETUP: u16 = 60;
 
@@ -685,6 +812,10 @@ enum Ask {
     #[default]
     Nothing,
     Join(Net),
+    /// Its password for another phone: asks for the lock first, then shows it as a picture.
+    Share(Net, Option<Pic>),
+    /// The hidden apps.
+    Reveal,
     Lock(Method),
     Add,
     Remove(Person),
@@ -700,6 +831,8 @@ struct Blues(Option<Vec<Gadget>>);
 struct Blued(Result<(), String>);
 struct From(String, Result<Source, String>);
 struct Joined(Result<(), String>);
+struct Shared(Result<Pic, String>);
+struct Revealed(Result<(), String>);
 /// Whether the account's password can unlock.
 pub(crate) struct Able(pub(crate) Result<(), String>);
 struct Did(Result<(), String>);
@@ -707,6 +840,13 @@ struct Langs(Vec<(String, String)>);
 struct Droid(&'static str, String);
 struct Facts(Vec<Group>, about::Overview);
 struct Papers(Vec<PathBuf>);
+struct Themes(Vec<String>);
+struct Families(Vec<Family>);
+/// The font that lies ready now, or why it doesn't.
+struct Lettered(Result<String, String>);
+struct Face(Option<Pic>);
+struct Faced(Result<(), String>);
+struct Room(disk::Usage);
 struct Term(crate::apps::terminal::State);
 
 #[derive(Default)]
@@ -730,8 +870,18 @@ pub struct Prefs {
     droid: (&'static str, String),
     facts: Vec<Group>,
     overview: about::Overview,
+    /// What takes up space, once that was counted.
+    room: Option<disk::Usage>,
     open: HashSet<&'static str>,
     papers: Vec<PathBuf>,
+    /// The sound themes there are.
+    themes: Vec<String>,
+    /// The fonts there are, once that is known.
+    fonts: Option<Vec<Family>>,
+    /// The lock was opened for the hidden apps, until the page is left.
+    revealed: bool,
+    /// My own picture.
+    face: Option<Pic>,
     small: pictures::Small,
     sure: bool,
     app: String,
@@ -752,7 +902,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 21] = [
+pub const PAGES: [&str; 27] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -771,9 +921,15 @@ pub const PAGES: [&str; 21] = [
     "Language",
     "Terminal",
     "Android",
+    "Storage",
     "About",
     "IconPicker",
     "Icon",
+    "Font",
+    "Hidden",
+    "Folder",
+    "Widgets",
+    "Layout",
 ];
 
 fn press(title: &str, look: Look, m: Msg) -> (String, Look, Msg) {
@@ -790,6 +946,38 @@ fn field(id: u16, hint: &str, text: &str, secret: bool) -> Item {
     }
 }
 
+/// Whether this unlocks the phone. Slow on purpose.
+fn opens(dir: &std::path::Path, secret: &str) -> Result<(), String> {
+    let mut v = Vault::load(dir);
+    if !v.secure() || v.verify(secret, false) {
+        return Ok(());
+    }
+    Err(match v.wait() {
+        0 => "That was wrong".into(),
+        s => format!("Try again in {s} seconds"),
+    })
+}
+
+/// A QR code as a picture: always dark on light, with the light edge that cameras need.
+fn code(text: &[u8]) -> Result<Pic, String> {
+    const DOT: i32 = 10;
+    let c = crate::services::qr::encode(text).ok_or("Its name and password are too long")?;
+    let n = c.size as i32;
+    let mut s = Surface::new((n + 8) * DOT, (n + 8) * DOT);
+    s.clear(s.bounds(), 0xffff_ffff);
+    for y in 0..n {
+        for x in 0..n {
+            if c.dark(x as usize, y as usize) {
+                s.clear(
+                    Rect::new((x + 4) * DOT, (y + 4) * DOT, DOT, DOT),
+                    0xff00_0000,
+                );
+            }
+        }
+    }
+    Ok(Pic(s.into()))
+}
+
 /// A field for a PIN, typed on a number pad.
 fn pin(mut f: Item) -> Item {
     if let Item::Field { digits, .. } = &mut f {
@@ -802,7 +990,13 @@ impl Prefs {
     fn go(&mut self, page: &'static str, cx: &mut Cx) {
         self.blue_rests(page);
         *self = Prefs {
-            from: if page == "IconPicker" {
+            from: if page == "Font" {
+                "Display"
+            } else if page == "Hidden" {
+                "Apps"
+            } else if page == "Layout" {
+                "Keyboard"
+            } else if page == "IconPicker" {
                 "Icons"
             } else if page == "Icon" {
                 "IconPicker"
@@ -837,11 +1031,22 @@ impl Prefs {
             "Notifications" => {
                 self.streams = None;
                 cx.work(|| Streams(mixer::streams()));
+                cx.work(|| Themes(sounds::themes()));
             }
-            "Users" => self.people = people::everyone(),
+            "Users" => {
+                self.people = people::everyone();
+                let me = self.people.iter().find(|p| p.me).cloned();
+                cx.work(move || {
+                    let file = me.as_ref().and_then(people::face);
+                    let s = file.and_then(|f| pictures::square(&f, 144));
+                    Face(s.map(|s| Pic(s.into())))
+                });
+            }
             "Language" => cx.work(|| Langs(languages(&about::run(&["locale", "-a"])))),
             "Android" => self.droid_look(cx),
             "About" => cx.work(|| Facts(about::all(), about::overview())),
+            "Storage" => cx.work(|| Room(disk::usage())),
+            "Font" => cx.work(|| Families(fonts::installed())),
             "Colour" => cx.work(|| Papers(crate::launcher::wallpapers())),
             "Terminal" => cx.work(|| Term(crate::apps::terminal::state())),
             "Security" => {
@@ -948,6 +1153,20 @@ impl Prefs {
             cx.out.push(Out::Reload);
         }
     }
+    /// A file for an event, or what the theme has.
+    fn sound(&mut self, event: &str, file: Option<&std::path::Path>, cx: &mut Cx) {
+        let mut all = cx.cfg.all["soundFiles"].clone();
+        if !all.is_object() {
+            all = serde_json::json!({});
+        }
+        if let Some(m) = all.as_object_mut() {
+            match file {
+                Some(f) => drop(m.insert(event.into(), f.to_string_lossy().into())),
+                None => drop(m.remove(event)),
+            }
+        }
+        self.set("soundFiles", all, cx);
+    }
     fn hide(&mut self, id: &str, on: bool, cx: &mut Cx) {
         crate::config::hide(cx.cfg, id, on);
         cx.out.extend([
@@ -986,6 +1205,7 @@ impl Prefs {
                 Head(t) => Item::Head(t.into()),
                 Say(t) => Item::text(t),
                 Switch("powerSleeps", ..) | Pick("sleepAfter", ..) if !cx.sys.can_sleep => continue,
+                Switch("autoBright", ..) if !cx.sys.can_see => continue,
                 // A tablet decides this by itself.
                 Range("columns" | "drawerColumns", ..) if cx.wide => continue,
                 Switch(k, g, t, s) => Item::switch(g, t, s, c.on(k), (ITEM, i)),
@@ -1022,6 +1242,29 @@ impl Prefs {
                     },
                     None => Item::text("This screen's brightness can't be changed."),
                 },
+                Boards => {
+                    let set = c.str("hardLayout");
+                    let name = |id| boards::find(id).map_or("American", |l| l.name);
+                    Item::row(
+                        "keyboard",
+                        "Real keyboard",
+                        if set.is_empty() {
+                            format!("Automatic: {}", name(boards::system()))
+                        } else {
+                            name(set).into()
+                        },
+                        (BOARDS, 0),
+                    )
+                }
+                Fonts => Item::row(
+                    "draft",
+                    "Font",
+                    match c.str("font") {
+                        "" => "Automatic",
+                        f => f,
+                    },
+                    (FONTS, 0),
+                ),
                 Sizes => {
                     let d = &cx.sys.display;
                     if d.sizes.len() < 2 {
@@ -1066,6 +1309,42 @@ impl Prefs {
                     },
                     None => Item::text("No sound output was found."),
                 },
+                Sounds => {
+                    let now = c.str("soundTheme");
+                    let mut list = vec![
+                        ("Automatic".into(), now.is_empty(), (THEME, -1)),
+                        ("pShell".into(), now == sounds::OWN, (THEME, -2)),
+                    ];
+                    list.extend(self.themes.iter().enumerate().map(|(n, t)| {
+                        let mut name = t.clone();
+                        name[..1].make_ascii_uppercase();
+                        (name, now == t, (THEME, n as i64))
+                    }));
+                    body.push(Item::Chips {
+                        title: "Which sounds".into(),
+                        list,
+                    });
+                    for (n, (event, name, glyph)) in sounds::EVENTS.into_iter().enumerate() {
+                        let n = n as i64;
+                        let file = sounds::Voice::of(c, event, true).file;
+                        let own = std::path::Path::new(&file).file_name();
+                        let mut end = vec![("play_arrow", (HEAR, n))];
+                        if own.is_some() {
+                            end.push(("close", (UNSOUND, n)));
+                        }
+                        body.push(Item::Row(Row {
+                            glyph,
+                            title: name.into(),
+                            sub: own.map_or("From the choice above".into(), |f| {
+                                f.to_string_lossy().into_owned()
+                            }),
+                            msg: Some((SOUND, n)),
+                            end: End::Buttons(end),
+                            ..Default::default()
+                        }));
+                    }
+                    Item::text("Tap one to choose a file: Ogg, FLAC, WAV or MP3.")
+                }
                 Seeds => {
                     let now = (c.str("style") != "harpia").then(|| c.seed());
                     let one = |(n, (name, s)): (usize, &(&str, u32))| {
@@ -1104,6 +1383,12 @@ impl Prefs {
                         glyph: "add",
                         label: "From Gallery".into(),
                         msg: Some((PAPER, -2)),
+                        ..Default::default()
+                    });
+                    list.push(Cell {
+                        glyph: "folder",
+                        label: "From Files".into(),
+                        msg: Some((PAPER, -4)),
                         ..Default::default()
                     });
                     list.extend(self.papers.iter().enumerate().map(|(n, p)| Cell {
@@ -1259,6 +1544,161 @@ impl Prefs {
         ));
     }
 
+    fn hidden_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let (locks, safe) = (cx.cfg.on("hideLock"), self.secure(cx) != Method::Swipe);
+        if locks && safe && !self.revealed {
+            body.push(Item::row(
+                "lock",
+                "Show them",
+                "With what unlocks your phone",
+                (HIDDEN, 1),
+            ));
+            return;
+        }
+        let hidden = cx.cfg.list("hidden");
+        let row = |(i, a): (usize, &Program)| {
+            let i = i as i64;
+            Item::Row(Row {
+                glyph: (GLYPHS.iter().copied())
+                    .find(|g| *g == a.glyph)
+                    .unwrap_or("apps"),
+                title: a.name.clone(),
+                end: End::Buttons(vec![("add", (HIDE, i))]),
+                msg: Some((LAUNCH, i)),
+                ..Default::default()
+            })
+        };
+        let there = cx.apps.iter().enumerate();
+        body.extend(there.filter(|a| hidden.contains(&a.1.id)).map(row));
+        body.push(Item::text(if hidden.is_empty() {
+            "No app is hidden. Hold one in the app list to hide it."
+        } else {
+            "Tap one to open it. The plus puts it back into the app list."
+        }));
+        body.push(Item::switch(
+            "lock",
+            "Ask for the lock",
+            if safe {
+                "Before this page shows them. They also stay out of recent apps, and their notifications don't say what they are."
+            } else {
+                "Set a PIN or password under Lock screen first."
+            },
+            locks && safe,
+            (HIDDEN, 2),
+        ));
+        body.push(Item::text(
+            "This hides them from someone who holds your unlocked phone. Their files are not encrypted.",
+        ));
+    }
+
+    /// For an app: in which folder of the app list it is. For a folder: its name and what is in it.
+    fn folder_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let all = config::groups(cx.cfg);
+        if !self.app.starts_with("folder-") {
+            for (i, (_, name, apps)) in all.iter().enumerate() {
+                let on = apps.contains(&self.app);
+                body.push(Item::Row(Row {
+                    glyph: "folder",
+                    title: name.clone(),
+                    sub: match apps.len() {
+                        1 => "1 app".into(),
+                        n => format!("{n} apps"),
+                    },
+                    on,
+                    msg: Some((GROUP, i as i64)),
+                    ..Default::default()
+                }));
+            }
+            if all.iter().any(|g| g.2.contains(&self.app)) {
+                body.push(Item::row(
+                    "close",
+                    "In no folder",
+                    "Back into the list",
+                    (GROUP, -1),
+                ));
+            }
+            body.push(Item::Head("New folder".into()));
+        }
+        body.push(field(0, "Name", &self.fields[0], false));
+        let own = all.iter().find(|g| g.0 == self.app);
+        let ok = if self.app.starts_with("folder-") {
+            "Rename"
+        } else {
+            "Create"
+        };
+        let mut b = vec![press(ok, Look::Filled, (NAMED, 0))];
+        if own.is_some() {
+            b.insert(0, press("Remove folder", Look::Quiet, (UNGROUP, 0)));
+        }
+        body.push(Item::Buttons(b));
+        if let Some((_, _, apps)) = own {
+            body.push(Item::Head("Apps in it".into()));
+            let hidden = cx.cfg.list("hidden");
+            let there = cx.apps.iter().enumerate();
+            body.extend(there.filter(|a| !hidden.contains(&a.1.id)).map(|(i, a)| {
+                let g = GLYPHS.iter().copied().find(|g| *g == a.glyph);
+                Item::switch(
+                    g.unwrap_or("apps"),
+                    a.name.clone(),
+                    "",
+                    apps.contains(&a.id),
+                    (MEMBER, i as i64),
+                )
+            }));
+        }
+    }
+    /// The folders changed. `ends`: that was all there is to do here.
+    fn regrouped(&mut self, ends: bool, cx: &mut Cx) {
+        cx.out.extend([Out::Save(vec!["folders"]), Out::Reload]);
+        if ends {
+            cx.out.push(Out::Close);
+        }
+    }
+    fn name_folder(&mut self, cx: &mut Cx) {
+        let name = self.fields[0].trim().to_owned();
+        if name.is_empty() {
+            self.note = "Type a name first".into();
+            return;
+        }
+        if self.app.starts_with("folder-") {
+            config::rename_folder(cx.cfg, &self.app, &name);
+        } else {
+            config::new_group(cx.cfg, &name, &self.app);
+        }
+        self.regrouped(true, cx);
+    }
+
+    fn font_page(&self, body: &mut Vec<Item>, cx: &Cx) {
+        let now = cx.cfg.str("font");
+        let row = |name: &str, sub: &str, on: bool, n: i64| {
+            Item::Row(Row {
+                glyph: if on { "check" } else { "draft" },
+                title: name.into(),
+                sub: sub.into(),
+                on,
+                msg: Some((FONT, n)),
+                ..Default::default()
+            })
+        };
+        let auto = "Inter, Noto Sans or DejaVu Sans, whichever is there first";
+        body.push(row("Automatic", auto, now.is_empty(), -1));
+        body.push(Item::Head("Installed".into()));
+        match &self.fonts {
+            None => body.push(Item::text("Looking for fonts…")),
+            Some(l) if l.is_empty() => body.push(Item::text(
+                "None were found. This needs fontconfig, and fonts in ~/.local/share/fonts or from a package.",
+            )),
+            Some(l) => {
+                body.extend((l.iter().enumerate()).map(|(i, f)| {
+                    row(&f.name, "", f.name == now, i as i64)
+                }));
+                body.push(Item::text(
+                    "Programs made with GTK and Qt use it too, from their next start, if they follow the shell's colours.",
+                ));
+            }
+        }
+    }
+
     fn network(&self, body: &mut Vec<Item>, cx: &Cx) {
         let y = cx.sys;
         let mut radio = |g, name, on: Option<bool>, n| {
@@ -1287,7 +1727,11 @@ impl Prefs {
                 // In words: not every font has signs for it.
                 let bars = ["Weak", "Fair", "Good", "Strong"][n.bars() as usize - 1];
                 let end = if n.known {
-                    End::Buttons(vec![("delete", (FORGET, i as i64))])
+                    let mut b = vec![("delete", (FORGET, i as i64))];
+                    if n.kind != Kind::Other {
+                        b.insert(0, ("grid_view", (SHARE, i as i64)));
+                    }
+                    End::Buttons(b)
                 } else {
                     End::Text(bars.into())
                 };
@@ -1383,6 +1827,15 @@ impl Prefs {
         ));
     }
 
+    /// Asks for what unlocks the phone.
+    fn key(&self, cx: &Cx) -> Vec<Item> {
+        let typed = &self.fields[0];
+        match self.secure(cx) {
+            Method::Swipe => vec![],
+            Method::Pin => vec![pin(field(0, "Your PIN", typed, true))],
+            Method::Password => vec![field(0, "Your phone's password", typed, true)],
+        }
+    }
     fn dialog(&self, cx: &Cx) -> Option<Dialog> {
         if let Some(s) = cx.sys.display.left {
             let s = if s == 1 {
@@ -1420,6 +1873,27 @@ impl Prefs {
         let (title, mut body, ok) = match &self.ask {
             Ask::Nothing => return None,
             Ask::Join(n) => (n.name(), vec![field(0, "Password", f(0), true)], "Connect"),
+            Ask::Share(n, Some(pic)) => {
+                let code = Cell {
+                    pic: Some(pic.clone()),
+                    ..Default::default()
+                };
+                return Some(Dialog {
+                    title: n.name(),
+                    body: vec![
+                        Item::Cells {
+                            cols: 1,
+                            high: 0.0,
+                            gap: 0.0,
+                            list: vec![code],
+                        },
+                        Item::text("Point another phone's camera at it to join this network."),
+                        Item::Buttons(vec![press("Done", Look::Filled, (CANCEL, 0))]),
+                    ],
+                });
+            }
+            Ask::Share(n, None) => (format!("Share {}", n.name()), self.key(cx), "Show"),
+            Ask::Reveal => ("Hidden apps".into(), self.key(cx), "Show"),
             Ask::Lock(to) => {
                 let now = self.secure(cx);
                 let mut b = vec![];
@@ -1540,6 +2014,21 @@ impl Prefs {
                 let n = n.clone();
                 cx.work(move || Joined(wifi::join(&n, &f[0])));
             }
+            Ask::Share(_, Some(_)) => return,
+            Ask::Share(n, None) => {
+                let (n, dir) = (n.clone(), cx.cfg.dir().to_owned());
+                cx.work(move || {
+                    Shared(
+                        opens(&dir, &f[0])
+                            .and_then(|()| wifi::password(&n))
+                            .and_then(|p| code(&wifi::invites(&n, &p))),
+                    )
+                });
+            }
+            Ask::Reveal => {
+                let dir = cx.cfg.dir().to_owned();
+                cx.work(move || Revealed(opens(&dir, &f[0])));
+            }
             Ask::Lock(to) => {
                 if *to == Method::Pin && f[1] != f[2] {
                     self.note = "The two PINs differ".into();
@@ -1618,6 +2107,66 @@ impl Prefs {
         }
         body.push(Item::text(
             "Installed Android apps appear among your other apps.",
+        ));
+    }
+
+    fn storage(&self, body: &mut Vec<Item>) {
+        let Some(u) = &self.room else {
+            body.push(Item::text("Counting…"));
+            return;
+        };
+        for (i, d) in u.drives.iter().enumerate() {
+            let used = d.all.saturating_sub(d.free);
+            if i > 0 {
+                body.push(Item::Head(d.name.clone()));
+            }
+            body.push(Item::Hero {
+                top: format!("{} of {} used", bytes(used), bytes(d.all)),
+                name: format!("{} free", bytes(d.free)),
+                sub: if i > 0 {
+                    d.path.to_string_lossy().into_owned()
+                } else {
+                    d.name.clone()
+                },
+            });
+            body.push(Item::Meter(used as f32 / d.all.max(1) as f32));
+        }
+        body.push(Item::Head("In your files".into()));
+        let row = |glyph, title: &str, size: u64, msg| {
+            Item::Row(Row {
+                glyph,
+                title: title.into(),
+                end: End::Text(bytes(size)),
+                msg,
+                ..Default::default()
+            })
+        };
+        for (i, s) in u.shelves.iter().enumerate() {
+            body.push(row(s.glyph, s.name, s.size, Some((SHELF, i as i64))));
+        }
+        body.push(row("folder", "Everything else", u.rest, None));
+        body.push(Item::Head("Free up space".into()));
+        body.push(row("delete", "Trash", u.trash, None));
+        body.push(row("music_note", "Songs from the web", u.songs, None));
+        let mut buttons = vec![];
+        if u.trash > 0 {
+            let (name, look) = if self.sure {
+                ("Delete for good", Look::Danger)
+            } else {
+                ("Empty the trash", Look::Tonal)
+            };
+            buttons.push(press(name, look, (EMPTY, 0)));
+        }
+        if u.songs > 0 {
+            buttons.push(press("Remove songs", Look::Tonal, (CACHED, 0)));
+        }
+        if self.busy {
+            body.push(Item::text("One moment…"));
+        } else if !buttons.is_empty() {
+            body.push(Item::Buttons(buttons));
+        }
+        body.push(Item::text(
+            "Songs from the web are downloaded again when they are played. Programs and the system take the rest.",
         ));
     }
 
@@ -1890,6 +2439,15 @@ fn languages(listed: &str) -> Vec<(String, String)> {
         ))
     };
     let mut all: Vec<_> = listed.split_whitespace().filter_map(one).collect();
+    // The shell's own, which also work where the system can't say what it has, as on Alpine.
+    for (short, id, name, _) in tongue::ALL {
+        if !all.iter().any(|(i, _)| i.split('_').next() == Some(short)) {
+            all.push((id.into(), name.into()));
+        }
+    }
+    if !all.iter().any(|(i, _)| i.starts_with("en")) {
+        all.push(("en_US.UTF-8".into(), "English".into()));
+    }
     all.sort_by(|a, b| a.1.cmp(&b.1));
     all.dedup();
     all
@@ -1915,6 +2473,22 @@ impl App for Prefs {
             .filter(|n| !n.is_empty())
             .or_else(|| std::env::var("USER").ok())
             .unwrap_or_else(|| "You".into());
+        if name == "Icon" {
+            // Straight from the app's menu: going back leads to all icons, not to the list of apps.
+            self.app = about.into();
+            self.go(name, cx);
+            self.from = "Icons";
+            return;
+        }
+        if name == "Folder" {
+            self.app = about.into();
+            self.go(name, cx);
+            let named = cx.cfg.all["folders"]
+                .get(about)
+                .and_then(|f| f["name"].as_str());
+            self.fields[0] = named.unwrap_or_default().into();
+            return;
+        }
         self.go(name, cx);
         if name == "Apps"
             && let Some(a) = cx.apps.iter().find(|a| a.id == about).cloned()
@@ -1923,6 +2497,35 @@ impl App for Prefs {
         }
         if name == "Network" {
             self.wants = about.into();
+        }
+        // Files was asked to choose one, and this is it.
+        let file = PathBuf::from(about.split_once('=').map_or(about, |a| a.1));
+        if !file.is_absolute() {
+            return;
+        }
+        match name {
+            "Notifications" => {
+                let event = about.split('=').next().unwrap_or_default();
+                if let Some(e) = sounds::EVENTS.iter().find(|e| e.0 == event) {
+                    self.sound(e.0, Some(&file), cx);
+                    cx.change(Change::Hear(e.0));
+                }
+            }
+            "Colour" => {
+                if let Some(c) = crate::draw::theme::seed_of(about.as_ref()) {
+                    cx.set("seed", format!("#{c:06x}"));
+                    let today = agenda::now().date().to_string();
+                    cx.set("wallpaperDay", today);
+                    self.set("wallpaper", paper(about.as_ref()), cx);
+                } else {
+                    self.note = "This picture can't be opened".into();
+                }
+            }
+            "Users" => {
+                let file = PathBuf::from(about);
+                cx.work(move || Faced(people::set_face(Some(&file))));
+            }
+            _ => {}
         }
     }
 
@@ -1946,18 +2549,68 @@ impl App for Prefs {
             }
             "Android" => self.android(&mut body),
             "About" => self.about(&mut body, cx),
+            "Storage" => self.storage(&mut body),
+            "Font" => self.font_page(&mut body, cx),
+            "Layout" => {
+                let now = cx.cfg.str("hardLayout");
+                let row = |id: &str, name: &str, sub: &str, n: i64| {
+                    Item::Row(Row {
+                        glyph: if now == id { "check" } else { "keyboard" },
+                        title: name.into(),
+                        sub: sub.into(),
+                        on: now == id,
+                        msg: Some((BOARD, n)),
+                        ..Default::default()
+                    })
+                };
+                let found = boards::find(boards::system()).map_or("American", |l| l.name);
+                body.push(row("", "Automatic", &format!("The system's: {found}"), -1));
+                body.push(row(boards::US, "American", "", -2));
+                let all = boards::all().iter().enumerate();
+                body.extend(all.map(|(i, l)| row(l.id, l.name, "", i as i64)));
+                body.push(Item::text(
+                    "For keyboards with a cable or over Bluetooth. The key with the logo and the space bar change to the American layout and back.",
+                ));
+            }
+            "Hidden" => self.hidden_page(&mut body, cx),
+            "Folder" => self.folder_page(&mut body, cx),
+            "Widgets" => {
+                let one = |(i, (key, title)): (usize, (&str, &str))| Cell {
+                    pic: cx.signs.get(&format!("widget {key}")).cloned(),
+                    label: title.into(),
+                    msg: Some((WIDGET, i as i64)),
+                    ..Default::default()
+                };
+                body.push(Item::Cells {
+                    cols: ((cx.size.0 / 180.0) as i32).clamp(2, 5),
+                    high: 138.0,
+                    gap: 12.0,
+                    list: crate::launcher::gallery().enumerate().map(one).collect(),
+                });
+                body.push(Item::text(
+                    "Tap one to put it on the home screen. Hold it there to move it or make it larger: most show more then.",
+                ));
+            }
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
-                    let end = if p.me {
+                    let end = if p.me && self.face.is_some() {
+                        End::Buttons(vec![("close", (FACE, 1))])
+                    } else if p.me {
                         End::None
                     } else {
                         End::Buttons(vec![("delete", (USER, i as i64))])
                     };
                     Item::Row(Row {
                         glyph: "person",
+                        pic: self.face.clone().filter(|_| p.me),
                         title: p.full.clone(),
-                        sub: if p.me { "You".into() } else { p.name.clone() },
+                        sub: if p.me {
+                            "You · Tap to choose a picture".into()
+                        } else {
+                            p.name.clone()
+                        },
+                        msg: p.me.then_some((FACE, 0)),
                         end,
                         ..Default::default()
                     })
@@ -1983,7 +2636,7 @@ impl App for Prefs {
                         .enumerate()
                         .map(|(i, (id, name))| row(name, now == id, i as i64)),
                 );
-                body.push(Item::text("For apps, from their next start. The shell itself is only in English so far. More languages can be installed with your system's own tools."));
+                body.push(Item::text("Other apps use it from their next start. The shell itself has English, German, Spanish, French and Portuguese."));
             }
             "Notifications" => {
                 // Each app's volume, under the device's.
@@ -2019,6 +2672,15 @@ impl App for Prefs {
                     }));
                 }
             }
+            "Keys" => {
+                body.push(Item::row(
+                    "delete",
+                    "Forget learned words",
+                    "",
+                    (UNLEARN, 0),
+                ));
+                body.push(Item::text("English words come with pShell. For other languages, install their hunspell dictionary; the language is the one in Settings > Language."));
+            }
             "Terminal" => self.term.view(&mut body, TERM, self.busy),
             "Apps" => {
                 let hidden = cx.cfg.list("hidden");
@@ -2026,9 +2688,7 @@ impl App for Prefs {
                     let i = i as i64;
                     let own = a.file.as_os_str().is_empty();
                     let mut end = vec![];
-                    if hidden.contains(&a.id) {
-                        end.push(("add", (HIDE, i)));
-                    } else if a.id != "settings" {
+                    if a.id != "settings" {
                         end.push(("visibility_off", (HIDE, i)));
                     }
                     if !own {
@@ -2050,19 +2710,31 @@ impl App for Prefs {
                     })
                 };
                 let all = || cx.apps.iter().enumerate();
-                if !hidden.is_empty() {
-                    body.push(Item::Head("Hidden".into()));
-                    body.extend(all().filter(|a| hidden.contains(&a.1.id)).map(row));
-                }
+                body.push(Item::row(
+                    "visibility_off",
+                    "Hidden apps",
+                    if cx.cfg.on("hideLock") {
+                        "Behind your lock".into()
+                    } else {
+                        match all().filter(|a| hidden.contains(&a.1.id)).count() {
+                            0 => "None".into(),
+                            n => n.to_string(),
+                        }
+                    },
+                    (HIDDEN, 0),
+                ));
                 body.push(Item::Head("In the app list".into()));
                 body.extend(all().filter(|a| !hidden.contains(&a.1.id)).map(row));
                 body.push(Item::text(
-                    "The crossed-out eye hides an app, the plus shows it again. Hidden apps stay installed.",
+                    "The crossed-out eye hides an app. It stays installed, and is under Hidden apps.",
                 ));
             }
             "IconPicker" => {
                 let custom = &cx.cfg.all["icons"];
-                body.extend(cx.apps.iter().enumerate().map(|(i, a)| {
+                let secret =
+                    |a: &Program| cx.cfg.on("hideLock") && cx.cfg.list("hidden").contains(&a.id);
+                let shown = cx.apps.iter().enumerate().filter(|a| !secret(a.1));
+                body.extend(shown.map(|(i, a)| {
                     let g = GLYPHS
                         .iter()
                         .copied()
@@ -2166,6 +2838,32 @@ impl App for Prefs {
                 }
                 self.set("seed", format!("#{:06x}", SEEDS[at].1), cx);
             }
+            PAPER if n == -4 => cx
+                .out
+                .push(Out::Go("files", "choose:picture:Colour".into())),
+            UNLEARN => {
+                crate::services::words::Learned::forget();
+                cx.change(Change::Forget);
+                self.note = "Forgotten".into();
+            }
+            THEME => {
+                let t = match n {
+                    -1 => String::new(),
+                    -2 => sounds::OWN.into(),
+                    _ => self.themes.get(at).cloned().unwrap_or_default(),
+                };
+                self.set("soundTheme", t, cx);
+                cx.change(Change::Hear(sounds::EVENTS[0].0));
+            }
+            SOUND => {
+                let event = sounds::EVENTS[at].0;
+                let what = format!("choose:sound:Notifications:{event}");
+                cx.out.push(Out::Go("files", what));
+            }
+            HEAR => cx.change(Change::Hear(sounds::EVENTS[at].0)),
+            UNSOUND => self.sound(sounds::EVENTS[at].0, None, cx),
+            FACE if n == 0 => cx.out.push(Out::Go("files", "choose:picture:Users".into())),
+            FACE => cx.work(|| Faced(people::set_face(None))),
             PAPER if n == -2 => cx.out.push(Out::Go("gallery", String::new())),
             PAPER => {
                 let v = if n < 0 {
@@ -2250,6 +2948,82 @@ impl App for Prefs {
                 self.code = None;
                 blue::answer(n == 1);
             }
+            HIDDEN if n == 2 => {
+                if self.secure(cx) != Method::Swipe {
+                    let on = !cx.cfg.on("hideLock");
+                    self.revealed = true; // whoever turned it on sees them already
+                    self.set("hideLock", on, cx);
+                }
+            }
+            HIDDEN => {
+                if n == 0 {
+                    self.go("Hidden", cx);
+                }
+                if cx.cfg.on("hideLock") && self.secure(cx) != Method::Swipe {
+                    self.ask(Ask::Reveal, Some(0), cx);
+                }
+            }
+            LAUNCH => {
+                if let Some(a) = cx.apps.get(at) {
+                    cx.out.push(Out::Go("app", a.id.clone()));
+                }
+            }
+            WIDGET => {
+                if let Some((key, _)) = crate::launcher::gallery().nth(at) {
+                    cx.out.push(Out::Close);
+                    cx.change(Change::Widget(key));
+                }
+            }
+            GROUP => {
+                let all = config::groups(cx.cfg);
+                let to = all.get(at).filter(|_| n >= 0).map(|g| g.0.as_str());
+                config::regroup(cx.cfg, &self.app, to);
+                self.regrouped(true, cx);
+            }
+            NAMED => self.name_folder(cx),
+            UNGROUP => {
+                config::ungroup(cx.cfg, &self.app);
+                self.regrouped(true, cx);
+            }
+            MEMBER => {
+                if let Some(a) = cx.apps.get(at).map(|a| a.id.clone()) {
+                    let all = config::groups(cx.cfg);
+                    let own = all.iter().find(|g| g.0 == self.app);
+                    let out = own.is_some_and(|g| g.2.contains(&a));
+                    let last = out && own.is_some_and(|g| g.2.len() == 1);
+                    config::regroup(cx.cfg, &a, (!out).then_some(self.app.as_str()));
+                    self.regrouped(last, cx);
+                }
+            }
+            BOARDS => self.go("Layout", cx),
+            BOARD => {
+                let id = match n {
+                    -1 => "",
+                    -2 => boards::US,
+                    _ => boards::all().get(at).map_or("", |l| l.id),
+                };
+                self.set("hardLayout", id, cx);
+            }
+            FONTS => self.go("Font", cx),
+            FONT => {
+                let f = (self.fonts.iter().flatten()).nth(n.max(0) as usize);
+                let f = f.filter(|_| n >= 0).cloned();
+                cx.work(move || {
+                    let name = f.as_ref().map_or(String::new(), |f| f.name.clone());
+                    Lettered(fonts::choose(f.as_ref()).map(|()| name))
+                });
+            }
+            SHARE => {
+                if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned()
+                    && !self.busy
+                {
+                    let safe = self.secure(cx) != Method::Swipe;
+                    self.ask(Ask::Share(net, None), safe.then_some(0), cx);
+                    if !safe {
+                        self.act(cx);
+                    }
+                }
+            }
             FORGET => {
                 if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned() {
                     self.note = format!("Forgetting {}", net.name());
@@ -2329,6 +3103,28 @@ impl App for Prefs {
                 self.note = "Settings are as they were at first".into();
             }
             RESET => self.sure = true,
+            SHELF => {
+                if let Some(s) = self.room.as_ref().and_then(|u| u.shelves.get(at)) {
+                    let p = s.path.to_string_lossy().into_owned();
+                    cx.out.push(Out::Go("files", p));
+                }
+            }
+            EMPTY | CACHED if self.busy => {}
+            EMPTY if !self.sure => self.sure = true,
+            EMPTY => {
+                (self.sure, self.busy) = (false, true);
+                cx.work(|| {
+                    disk::empty_trash();
+                    Room(disk::usage())
+                });
+            }
+            CACHED => {
+                (self.sure, self.busy) = (false, true);
+                cx.work(|| {
+                    disk::clear(&crate::services::player::cache());
+                    Room(disk::usage())
+                });
+            }
             HIDE => {
                 if let Some(id) = cx.apps.get(at).map(|a| a.id.clone()) {
                     let on = !cx.cfg.list("hidden").contains(&id);
@@ -2466,6 +3262,9 @@ impl App for Prefs {
             cx.focus(None);
             return;
         }
+        if self.page == "Folder" {
+            return self.name_folder(cx);
+        }
         let order: &[u16] = match self.ask {
             Ask::Lock(Method::Pin) => &[0, 1, 2],
             Ask::Lock(Method::Password) => &[0, 1],
@@ -2487,7 +3286,9 @@ impl App for Prefs {
             // Back from a search first leaves the search.
             self.query.clear();
             cx.focus(None);
-        } else if self.from.is_empty() && self.two_panes(cx) {
+        } else if matches!(self.page, "Folder" | "Widgets")
+            || self.from.is_empty() && self.two_panes(cx)
+        {
             cx.out.push(Out::Close);
         } else if self.from.is_empty() {
             cx.out.push(Out::Go("settings", String::new()));
@@ -2499,6 +3300,7 @@ impl App for Prefs {
     fn left(&mut self, cx: &mut Cx) {
         // Passwords that were typed don't stay.
         (self.ask, self.fields) = (Ask::Nothing, Default::default());
+        self.revealed = false;
         self.fingers.stop();
         self.blue_rests("");
         (self.code, self.joins) = (None, String::new());
@@ -2516,6 +3318,24 @@ impl App for Prefs {
         };
         if let Some(Streams(l)) = r.downcast_ref() {
             self.streams = Some(l.clone());
+        } else if let Some(Families(l)) = r.downcast_ref() {
+            self.fonts = Some(l.clone());
+        } else if let Some(Lettered(r)) = r.downcast_ref() {
+            match r {
+                Ok(name) => self.set("font", name.clone(), cx),
+                Err(e) => self.note = e.clone(),
+            }
+        } else if let Some(Themes(l)) = r.downcast_ref() {
+            self.themes = l.clone();
+        } else if let Some(Face(p)) = r.downcast_ref() {
+            self.face = p.clone();
+        } else if let Some(Faced(r)) = r.downcast_ref() {
+            if let Err(e) = r {
+                self.note = e.clone();
+            }
+            if self.page == "Users" {
+                self.look(cx);
+            }
         } else if let Some(Blues(l)) = r.downcast_ref() {
             self.blues = Some(l.clone().unwrap_or_default());
         } else if let Some(Blued(r)) = r.downcast_ref() {
@@ -2554,6 +3374,25 @@ impl App for Prefs {
             }
             cx.change(Change::Refresh);
             cx.work(|| Nets(wifi::look(false)));
+        } else if let Some(Shared(r)) = r.downcast_ref() {
+            self.busy = false;
+            self.fields = Default::default();
+            match (r, &mut self.ask) {
+                (Ok(p), Ask::Share(_, pic)) => *pic = Some(p.clone()),
+                (Err(e), _) => self.note = e.clone(),
+                _ => {} // closed meanwhile
+            }
+        } else if let Some(Revealed(r)) = r.downcast_ref() {
+            self.busy = false;
+            self.fields = Default::default();
+            match r {
+                Ok(()) if matches!(self.ask, Ask::Reveal) => {
+                    self.ask(Ask::Nothing, None, cx);
+                    self.revealed = true;
+                }
+                Ok(()) => {}
+                Err(e) => self.note = e.clone(),
+            }
         } else if let Some(Able(a)) = r.downcast_ref() {
             self.able = Some(a.clone());
         } else if let Some(Did(r)) = r.downcast_ref() {
@@ -2583,6 +3422,10 @@ impl App for Prefs {
             .or_else(|r| {
                 r.downcast::<Facts>()
                     .map(|f| (self.facts, self.overview) = (f.0, f.1))
+            })
+            .or_else(|r| {
+                r.downcast::<Room>()
+                    .map(|u| (self.busy, self.room) = (false, Some(u.0)))
             })
             .or_else(|r| {
                 r.downcast::<Droid>().map(|d| {
@@ -2644,7 +3487,14 @@ mod tests {
         let l = languages("C\nC.utf8\nPOSIX\nde_DE.utf8\nde_AT\nen_GB.UTF-8\nsr_RS.utf8@latin\n");
         assert_eq!(
             l.iter().map(|l| l.1.as_str()).collect::<Vec<_>>(),
-            ["Deutsch (DE)", "English (GB)", "sr (RS)"]
+            [
+                "Deutsch (DE)",
+                "English (GB)",
+                "Español",
+                "Français",
+                "Português",
+                "sr (RS)"
+            ]
         );
     }
     #[test]

@@ -4,6 +4,7 @@
 use super::moves::Peek;
 use super::*;
 use crate::display::{self, Display};
+use crate::tongue;
 
 /// What the device says about itself. Something it doesn't have is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -19,6 +20,8 @@ pub struct System {
     pub can_sleep: bool,
     /// The colours of the screen can be made warmer.
     pub can_warm: bool,
+    /// There is a sensor for the light around.
+    pub can_see: bool,
     pub torch: Option<bool>,
     /// Said by the session, not by the services.
     pub display: Display,
@@ -36,6 +39,12 @@ pub(super) enum Side {
 /// Something to change about the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// The words the keyboard learned.
+    Forget,
+    /// Puts a widget of this kind on the home screen.
+    Widget(&'static str),
+    /// Plays an event's sound once, as it was chosen.
+    Hear(&'static str),
     Refresh,
     /// Another mode for the display, or its own; then whether to keep it.
     Mode(Option<display::Mode>),
@@ -76,6 +85,8 @@ pub(super) enum Item {
     /// Warm colours.
     Night,
     Desktop,
+    /// Apps in the background.
+    Tray,
     Shot,
     Lock,
     Power,
@@ -123,8 +134,12 @@ pub(super) enum Hold {
     Pull,
     Slide(Item),
     Away(u32),
+    /// Sideways, from notifications to controls or back.
+    Across,
 }
 
+/// How far a finger pulls the arrow until it is all there.
+const BACK_FAR: f32 = 60.0;
 pub(super) const SCREENSHOT_NOTE: u32 = u32::MAX - 1;
 
 pub struct Shade {
@@ -139,6 +154,8 @@ pub struct Shade {
     /// What a slider had when the finger came down on it.
     slid: f32,
     since: f64,
+    /// When volume down went down, and how loud it was until then.
+    pub(super) quieter: Option<(f64, Option<f32>)>,
     /// A screenshot is wanted once it is closed.
     pub(super) shoot: bool,
     /// The wallpaper, blurred and dark, for what lies on it.
@@ -153,10 +170,12 @@ pub struct Shade {
     pub(super) came: HashMap<u32, String>,
     /// The volume is shown until then, after a button was pressed.
     pub level_until: f64,
-    held: i32,
+    pub(super) held: i32,
     again: f64,
     /// The card of a tile that was held.
     pub(super) quick: Option<radio::Quick>,
+    /// The apps with an icon for the background.
+    pub(super) tray: Vec<crate::services::tray::Item>,
     /// What moves over it at the moment.
     pub(super) slip: Option<slip::Slip>,
     /// The tiles as they were drawn, for which look of everything, and those of them that move.
@@ -172,6 +191,7 @@ impl Shade {
             side: Side::Both,
             notes: vec![],
             screenshot: None,
+            quieter: None,
             hits: vec![],
             card: Rect::default(),
             hold: Hold::Nothing,
@@ -188,6 +208,7 @@ impl Shade {
             held: 0,
             again: 0.0,
             quick: None,
+            tray: vec![],
             slip: None,
             shown: vec![],
             drawn: 0,
@@ -226,6 +247,10 @@ impl Launcher {
     pub(super) fn shade_wide(&self) -> bool {
         self.w > self.px(700.0)
     }
+    /// Notifications and controls come down by themselves: from the left and from the right.
+    pub(super) fn shade_split(&self) -> bool {
+        self.desk.on || self.cfg.on("shadeSplit")
+    }
     /// Where its layer is when it is open.
     pub(super) fn shade_at(&self) -> Rect {
         let (w, st) = (self.px(400.0), self.d.status);
@@ -238,7 +263,17 @@ impl Launcher {
             let h = self.h - self.desk_top() - self.taskbar() - 2 * m;
             return Rect::new(x, self.desk_top() + m, w, h);
         }
-        if self.shade_wide() && self.shade_low() {
+        if self.shade_wide() && self.shade_split() {
+            // At the side it was pulled from.
+            let m = self.px(10.0);
+            let x = if self.shade.side == Side::Notes {
+                m
+            } else {
+                self.w - w - m
+            };
+            let h = self.h - st - self.px(if self.shade_low() { 8.0 } else { 40.0 });
+            Rect::new(x, st + self.px(4.0), w, h)
+        } else if self.shade_wide() && self.shade_low() {
             // Controls and notifications beside each other.
             let w = (self.w - self.px(20.0)).min(self.px(760.0));
             Rect::new((self.w - w) / 2, st, w, self.h - st - self.px(8.0))
@@ -446,7 +481,7 @@ impl Launcher {
         // It covers the status bar where it is as wide as the screen, and shows that itself.
         let own = self.shade_all();
         let top = self.shade_top();
-        let beside = self.shade_low();
+        let beside = self.shade_low() && !self.shade_split();
         let w = at.w - 2 * pad;
         let half = (w - px(26.0)) / 2;
         let left = Column {
@@ -464,7 +499,7 @@ impl Launcher {
             .tiles()
             .into_iter()
             .partition(|t| matches!(t.0, Item::Wifi | Item::Bluetooth));
-        let side = if self.desk.on {
+        let side = if self.shade_split() {
             self.shade.side
         } else {
             Side::Both
@@ -646,15 +681,30 @@ impl Launcher {
         let t = &self.theme;
         let d = at.px(42.0);
         let mut x = at.x + at.w;
+        // Apps in the background, as long as there are any. Not for somebody who can't unlock it.
+        let tray = !self.shade.tray.is_empty() && !self.lock.on;
+        let calls = self.shade.tray.iter().any(|a| a.calls);
         for (glyph, item) in [
             ("power_settings_new", Item::Power),
             ("settings", Item::Settings),
+            ("apps", Item::Tray),
             ("edit", Item::Edit),
         ] {
+            // Four are too many for a narrow screen, and the tiles can be chosen in Settings too.
+            let narrow = at.w < at.px(360.0);
+            if (item == Item::Tray && !tray) || (item == Item::Edit && tray && narrow) {
+                continue;
+            }
             x -= d;
             let r = Rect::new(x, y + at.px(8.0), d, d);
-            steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
-            let g = icons::glyph(glyph, at.px(20.0), t.text);
+            let ink = if item == Item::Tray && calls {
+                steel::raised(s, r, d as f32 / 2.0, t, k);
+                t.on_primary
+            } else {
+                steel::frost(s, r, [d as f32 / 2.0; 4], t, k);
+                t.text
+            };
+            let g = icons::glyph(glyph, at.px(20.0), ink);
             s.draw(
                 &g,
                 g.bounds(),
@@ -825,10 +875,10 @@ impl Launcher {
         let x = b.x + d + px(10.0);
         let max = (r.x + r.w - x - px(12.0)) as f32;
         let down = if m.artist.is_empty() { 29.0 } else { 21.0 };
-        let l = self.text.line(&m.title, 15.0 * k, Weight::Medium, max);
+        let l = self.text.own(&m.title, 15.0 * k, Weight::Medium, max);
         self.text
             .draw(s, &l, x as f32, b.y as f32 + down * k, solid(t.text));
-        let l = self.text.line(&m.artist, 13.0 * k, Weight::Regular, max);
+        let l = self.text.own(&m.artist, 13.0 * k, Weight::Regular, max);
         self.text
             .draw(s, &l, x as f32, b.y as f32 + 39.0 * k, solid(t.text_dim));
         let (big, y) = (px(50.0), r.y + r.h - px(14.0) - px(25.0));
@@ -958,7 +1008,7 @@ impl Launcher {
             &n.title
         };
         let max = end - x as f32 - w.width - 8.0 * k;
-        let l = self.text.line(&one(title), 15.0 * k, Weight::Medium, max);
+        let l = self.text.own(&one(title), 15.0 * k, Weight::Medium, max);
         self.text
             .draw(s, &l, x as f32, mid - 4.0 * k, solid(t.text));
         let body = body.map_or_else(|| one(&n.body), str::to_owned);
@@ -989,6 +1039,7 @@ impl Launcher {
     pub fn set_system(&mut self, mut s: System) {
         s.can_sleep |= self.system.can_sleep; // said once, by another service
         s.can_warm |= self.system.can_warm;
+        s.can_see |= self.system.can_see;
         s.display = self.system.display.clone();
         if s != self.system {
             // The finger knows better than a report that is already old.
@@ -1032,11 +1083,25 @@ impl Launcher {
     }
 
     /// A new notification, or a new text for one that is there.
-    pub fn note(&mut self, n: Note) {
+    pub fn note(&mut self, mut n: Note) {
         if self.pane {
             return self.passed.push(pane::Pass::Note(n));
         }
         // Other programs' names are kept, so that Settings can offer to silence them.
+        // That of a hidden app says no more than that there is something.
+        let from = (self.apps.iter()).find(|a| a.id == n.from || a.name == n.app);
+        if from.is_some_and(|a| self.secret(&a.id)) {
+            if self.cfg.list("muted").contains(&n.app) {
+                return self.actions.push(Action::NoteGone(n.id));
+            }
+            n = Note {
+                app: String::new(),
+                from: String::new(),
+                title: tongue::say("Notification"),
+                body: tongue::say("From a hidden app"),
+                ..n
+            };
+        }
         if !n.app.is_empty()
             && !matches!(n.from.as_str(), "prefs" | "clock" | "call" | "screenshot")
         {
@@ -1093,8 +1158,8 @@ impl Launcher {
             id,
             app: app.into(),
             from: from.into(),
-            title: title.into(),
-            body: body.into(),
+            title: tongue::say(title),
+            body: tongue::say(body),
             opens: !from.is_empty(),
             urgent: from == "phone",
         });
@@ -1116,7 +1181,7 @@ impl Launcher {
             id: SCREENSHOT_NOTE,
             app: "Screenshots".into(),
             from: "screenshot".into(),
-            title: title.into(),
+            title: tongue::say(title),
             body,
             opens: true,
             urgent: false,
@@ -1139,14 +1204,14 @@ impl Launcher {
                     ErrorKind::StorageFull => "There is no space left.",
                     _ => "Check that the Pictures folder is writable.",
                 };
-                ("Couldn't save screenshot", reason.into())
+                ("Couldn't save screenshot", tongue::say(reason))
             }
         };
         self.note(Note {
             id: SCREENSHOT_NOTE,
             app: "Screenshots".into(),
             from: "screenshot".into(),
-            title: title.into(),
+            title: tongue::say(title),
             body,
             opens: false,
             urgent: false,
@@ -1195,9 +1260,20 @@ impl Launcher {
         self.mode = Mode::Shade;
         self.grip = Grip::None;
         self.shade.hold = Hold::Pull;
+        if self.shade_split() {
+            let left = self.down.0 < self.w as f32 / 2.0;
+            self.shade_side(if left { Side::Notes } else { Side::Controls });
+        }
         self.draw_shade(); // first: it says how high it is
         self.shade.from = self.shade.open.x - y / self.shade_travel();
         self.actions.push(Action::Change(Change::Refresh));
+    }
+    fn shade_side(&mut self, side: Side) {
+        if self.shade.side != side {
+            self.shade.side = side;
+            self.shade.quick = None;
+            self.shade.soft = None; // it may be somewhere else now
+        }
     }
     /// Where its card is while it is open.
     fn shade_seen(&self) -> Rect {
@@ -1257,6 +1333,9 @@ impl Launcher {
                     self.lift();
                     self.shade.hold = match hit {
                         Some(Item::Note(id)) if dx.abs() > dy.abs() => Hold::Away(id),
+                        _ if dx.abs() > dy.abs() && self.shade_split() && !self.desk.on => {
+                            Hold::Across
+                        }
                         _ => {
                             self.shade.from = self.shade.open.x - y / self.shade_travel();
                             Hold::Pull
@@ -1294,6 +1373,20 @@ impl Launcher {
                             .open
                             .go(open as u8 as f32, vy / self.shade_travel());
                     }
+                    // To the other half, which lies beside it.
+                    Hold::Across if what == Touch::Up => {
+                        let (by, vx) = (x - self.down.0, self.speed.get(t).0);
+                        let flung = vx.abs() > 500.0 * self.k && vx * by > 0.0;
+                        let to = if by > 0.0 {
+                            Side::Notes
+                        } else {
+                            Side::Controls
+                        };
+                        if (flung || by.abs() > 60.0 * self.k) && to != self.shade.side {
+                            self.shade_side(to);
+                            self.draw_shade();
+                        }
+                    }
                     Hold::Away(id) => {
                         let (by, vx) = (x - self.down.0, self.speed.get(t).0);
                         let flung = vx.abs() > 500.0 * self.k && vx * by > 0.0;
@@ -1323,9 +1416,75 @@ impl Launcher {
     pub fn volume_button(&mut self, by: i32, t: f64) {
         self.clock = t;
         self.shade.held = by;
+        if by == -1 {
+            let power = self
+                .lock
+                .held
+                .is_some_and(|h| t - h < super::locker::TOGETHER);
+            self.shade.quieter = Some((t, self.system.volume.filter(|_| !power)));
+            if power {
+                return self.shot_by_buttons();
+            }
+        }
         if by != 0 {
             self.louder(by);
             self.shade.again = t + 0.45;
+        }
+    }
+
+    /// As it was, and its bar is gone at once: it must not be in the picture.
+    pub(super) fn volume_was(&mut self, v: f32) {
+        self.system.volume = Some(v);
+        self.settings_slider(settings::Control::Volume);
+        self.actions.push(Action::Change(Change::Volume(v)));
+        self.shade.level_until = 0.0;
+        self.moves.peek.jump(0.0);
+        self.shade_changed();
+    }
+
+    /// The arrow that follows a finger from the edge. Lit, it goes back.
+    pub(super) fn back_shows(&mut self, right: bool, y: f32, pulled: f32) {
+        let busy = self.moves.peek.x > 0.0 && self.moves.what != Peek::Back;
+        if busy || pulled <= 0.0 && self.moves.edge.is_none() {
+            return;
+        }
+        let ready = pulled > super::window::BACK * self.k;
+        if self
+            .moves
+            .edge
+            .is_none_or(|e| !e.held || (e.right, e.ready) != (right, ready))
+        {
+            let (d, m) = (self.px(44.0), self.px(8.0));
+            let mut s = Surface::new(d + 2 * m, d + 2 * m);
+            let r = Rect::new(m, m, d, d);
+            let round = d as f32 / 2.0;
+            s.soft_shadow(r, round, 7.0 * self.k, self.px(2.0), 0.3);
+            let ink = if ready {
+                steel::raised(&mut s, r, round, &self.theme, self.k);
+                self.theme.on_primary
+            } else {
+                steel::groove(&mut s, r, round, &self.theme, self.k);
+                self.theme.text
+            };
+            let g = icons::glyph("arrow_back", self.px(24.0), ink);
+            s.draw(&g, g.bounds(), m + (d - g.w) / 2, m + (d - g.h) / 2, 1.0);
+            self.layers[Id::Level as usize].set(s);
+        }
+        self.moves.edge = Some(moves::Edge {
+            right,
+            y,
+            ready,
+            held: true,
+        });
+        (self.moves.what, self.moves.push) = (Peek::Back, (0.0, 0.0));
+        // Slower and slower, like something that is stretched.
+        let far = (pulled / (BACK_FAR * self.k)).max(0.0);
+        self.moves.peek.jump((1.0 - (-1.6 * far).exp()).max(0.001));
+        self.shade_changed();
+    }
+    pub(super) fn back_lets_go(&mut self) {
+        if let Some(e) = &mut self.moves.edge {
+            e.held = false;
         }
     }
 
@@ -1399,6 +1558,7 @@ impl Launcher {
             0.0
         };
         (self.moves.what, self.moves.push) = (what, (0.0, 0.0));
+        self.moves.edge = None;
         self.moves.peek = Spring::new(from, 18.0, 0.004).bouncy(0.78);
         self.moves.peek.go(1.0, 0.0);
     }
@@ -1412,6 +1572,7 @@ impl Launcher {
             Peek::Note => self.pop.until > self.clock,
             Peek::Level => self.shade.level_until > self.clock,
             Peek::Charge => self.charge_tick(),
+            Peek::Back => self.moves.edge.is_some_and(|e| e.held),
         };
         if !there && self.moves.peek.to > 0.0 {
             // Away as fast as it came, without swinging.
@@ -1428,6 +1589,17 @@ impl Launcher {
             return None;
         }
         let all = Rect::new(0, 0, self.w, self.h);
+        if self.moves.what == Peek::Back {
+            let e = self.moves.edge?;
+            let out = (b.w as f32 + 8.0 * k) * p;
+            let x = if e.right {
+                self.w as f32 - out
+            } else {
+                out - b.w as f32
+            };
+            let y = (e.y as i32 - b.h / 2).clamp(0, (self.h - b.h).max(0));
+            return moves::seen(Id::Level, b, x.round() as i32, y, all);
+        }
         if self.moves.what != Peek::Level {
             // From above, and wherever a finger pushes it.
             let to = (self.d.status as f32 + (4.0 - pop::RIM) * k) * p - b.h as f32 * (1.0 - p);
@@ -1682,6 +1854,7 @@ impl Launcher {
                 self.shade.shoot = true;
                 return self.shade.open.go(0.0, 0.0);
             }
+            Item::Tray => return self.tile_held(i),
             Item::Lock => return self.lock_now(),
             Item::Power => return self.open_menu(),
             Item::Edit => return self.settings_shortcut("QuickSettings"),

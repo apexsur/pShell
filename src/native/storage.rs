@@ -96,7 +96,10 @@ pub fn listing(folder: &Path, order: Order, hidden: bool, words: &str) -> io::Re
                     name,
                 });
             }
-            if !words.is_empty() && e.file_type().is_ok_and(|t| t.is_dir()) {
+            // Searching everything: what the kernel makes up has no end.
+            let made_up = folder == Path::new("/")
+                && ["/proc", "/sys", "/dev", "/run"].contains(&path.to_str().unwrap_or(""));
+            if !words.is_empty() && !made_up && e.file_type().is_ok_and(|t| t.is_dir()) {
                 waiting.push(path);
             }
         }
@@ -209,7 +212,69 @@ pub fn shelves(home: &Path) -> Vec<(&'static str, &'static str, PathBuf)> {
     .collect()
 }
 
-/// Memory cards and USB drives.
+/// Where other drives are, from the kernel's list of mounts. Those of the system itself are left out.
+fn mounts(info: &str) -> Vec<PathBuf> {
+    const REAL: [&str; 6] = ["cifs", "smb3", "nfs", "nfs4", "fuse.sshfs", "fuse.rclone"];
+    const OURS: [&str; 14] = [
+        "/boot", "/efi", "/usr", "/var", "/etc", "/nix", "/gnu", "/snap", "/sys", "/proc", "/dev",
+        "/tmp", "/opt", "/root",
+    ];
+    let mut out: Vec<PathBuf> = info
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let mut right = right.split(' ');
+            let (kind, from) = (right.next()?, right.next()?);
+            // A space is written as \040.
+            let at = left
+                .split(' ')
+                .nth(4)?
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\134", "\\");
+            let system = at == "/"
+                || at == "/home"
+                || OURS.iter().any(|o| {
+                    at.strip_prefix(o)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                });
+            let real = from.starts_with("/dev/") && !from.starts_with("/dev/loop");
+            ((real || REAL.contains(&kind)) && !system).then(|| at.into())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+#[cfg(test)]
+#[test]
+fn drives_are_found_where_they_are_mounted() {
+    let info = "\
+22 1 179:2 / / rw,relatime shared:1 - ext4 /dev/mmcblk0p2 rw
+30 22 179:1 / /boot rw shared:2 - vfat /dev/mmcblk0p1 rw
+31 22 179:3 / /home rw shared:3 - ext4 /dev/mmcblk0p3 rw
+33 22 0:21 / /run rw shared:5 - tmpfs tmpfs rw
+40 22 8:1 / /mnt/My\\040disk rw shared:9 - ext4 /dev/sda1 rw
+41 22 8:2 / /run/media/me/STICK rw shared:9 - vfat /dev/sdb1 rw
+42 22 7:1 / /snap/core/1 ro shared:9 - squashfs /dev/loop1 ro
+43 22 0:50 / /srv/nas rw shared:9 - nfs4 nas:/all rw
+44 22 8:3 / /usrlocal rw shared:9 - ext4 /dev/sda3 rw";
+    let found: Vec<_> = mounts(info)
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "/mnt/My disk",
+            "/run/media/me/STICK",
+            "/srv/nas",
+            "/usrlocal"
+        ]
+    );
+}
+
+/// Memory cards, USB drives and whatever else is mounted.
 pub fn cards(user: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = ["/media", "/run/media"]
         .iter()
@@ -222,7 +287,11 @@ pub fn cards(user: &str) -> Vec<PathBuf> {
         })
         .filter(|p| device(p).is_ok() && device(p).ok() != p.parent().and_then(|d| device(d).ok()))
         .collect();
+    out.extend(mounts(
+        &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
+    ));
     out.sort();
+    out.dedup();
     out
 }
 fn device(p: &Path) -> io::Result<u64> {
@@ -474,6 +543,132 @@ pub fn trash(p: &Path) -> io::Result<()> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+/// One drive, and how much of it is free.
+#[derive(Clone, Debug)]
+pub struct Drive {
+    pub name: String,
+    pub path: PathBuf,
+    pub free: u64,
+    pub all: u64,
+}
+#[derive(Clone, Debug)]
+pub struct Shelf {
+    pub name: &'static str,
+    pub glyph: &'static str,
+    pub path: PathBuf,
+    pub size: u64,
+}
+/// What takes up space, for the settings.
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    pub drives: Vec<Drive>,
+    pub shelves: Vec<Shelf>,
+    pub trash: u64,
+    /// Songs from the web that are kept.
+    pub songs: u64,
+    /// The rest of the home folder.
+    pub rest: u64,
+}
+
+/// What a folder takes up, without those in `but`. It follows no links and stays on its drive.
+fn size(folder: &Path, but: &[PathBuf]) -> u64 {
+    let Ok(on) = device(folder) else {
+        return 0;
+    };
+    // A file with several names counts once.
+    let mut seen = std::collections::HashSet::new();
+    let mut waiting = vec![folder.to_owned()];
+    let mut sum = 0;
+    while let Some(d) = waiting.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.dev() != on || m.nlink() > 1 && !m.is_dir() && !seen.insert(m.ino()) {
+                continue;
+            }
+            // What it takes on the drive, not how long it says it is.
+            sum += m.blocks() * 512;
+            if m.is_dir() && !but.contains(&e.path()) {
+                waiting.push(e.path());
+            }
+        }
+    }
+    sum
+}
+
+fn trash_dir() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share").join("Trash")
+}
+
+/// Counts everything, which takes a while in a full home folder.
+pub fn usage() -> Usage {
+    let home = home();
+    let drive = |name: &str, path: PathBuf| {
+        let (free, all) = space(&path)?;
+        Some(Drive {
+            name: name.into(),
+            path,
+            free,
+            all,
+        })
+    };
+    let mut drives: Vec<Drive> = drive("This device", home.clone()).into_iter().collect();
+    // Where the home folder has a drive of its own, the system's fills up by itself.
+    if device(Path::new("/")).ok() != device(&home).ok() {
+        drives.extend(drive("System", "/".into()));
+    }
+    let user = home.file_name().unwrap_or_default().to_string_lossy();
+    for c in cards(&user) {
+        let name = c.file_name().unwrap_or_default().to_string_lossy();
+        drives.extend(drive(&name, c.clone()));
+    }
+    let songs = crate::services::player::cache();
+    let mut apart = vec![trash_dir(), songs.clone()];
+    let shelves: Vec<Shelf> = shelves(&home)
+        .into_iter()
+        .map(|(name, glyph, path)| Shelf {
+            name,
+            glyph,
+            size: size(&path, &[]),
+            path,
+        })
+        .collect();
+    apart.extend(shelves.iter().map(|s| s.path.clone()));
+    Usage {
+        drives,
+        trash: size(&trash_dir(), &[]),
+        songs: size(&songs, &[]),
+        rest: size(&home, &apart),
+        shelves,
+    }
+}
+
+/// Deletes what is in a folder, but not the folder. Links go, not what they lead to.
+pub fn clear(folder: &Path) {
+    // Never through a link that somebody put in its place.
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let p = e.path();
+        let r = if e.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
+        if let Err(e) = r {
+            eprintln!("{}: {e}", p.display());
+        }
+    }
+}
+
+/// Deletes for good what is in the home folder's trash.
+pub fn empty_trash() {
+    for part in ["files", "info", "expunged"] {
+        clear(&trash_dir().join(part));
+    }
+    let _ = std::fs::remove_file(trash_dir().join("directorysizes"));
+}
+
 /// Every picture in the usual places, newest first.
 pub fn pictures(home: &Path) -> Vec<Entry> {
     let user = home
@@ -630,4 +825,29 @@ mod own_tests {
         assert!(moved || used == shut.join("pshellmaterial")); // root can always
         std::fs::remove_dir_all(d).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn what_takes_up_space() {
+    let d = std::env::temp_dir().join(format!("pshell-usage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("in/deep")).unwrap();
+    std::fs::create_dir_all(d.join("away")).unwrap();
+    std::fs::write(d.join("in/deep/a"), vec![1; 100_000]).unwrap();
+    std::fs::write(d.join("away/b"), vec![1; 300_000]).unwrap();
+    std::fs::hard_link(d.join("in/deep/a"), d.join("in/twice")).unwrap();
+    std::os::unix::fs::symlink(d.join("away"), d.join("in/link")).unwrap();
+    let n = size(&d.join("in"), &[]);
+    assert!((100_000..200_000).contains(&n), "{n}");
+    let n = size(&d, &[d.join("away")]);
+    assert!((100_000..200_000).contains(&n), "{n}");
+    // Emptied, with what the link leads to still there.
+    clear(&d.join("in"));
+    assert_eq!(std::fs::read_dir(d.join("in")).unwrap().count(), 0);
+    assert!(d.join("away/b").exists());
+    std::os::unix::fs::symlink(d.join("away"), d.join("in2")).unwrap();
+    clear(&d.join("in2"));
+    assert!(d.join("away/b").exists());
+    std::fs::remove_dir_all(d).unwrap();
 }

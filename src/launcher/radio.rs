@@ -4,12 +4,15 @@
 use super::shade::{Item, solid};
 use super::*;
 use crate::services::blue::Gadget;
+use crate::services::tray;
 use crate::services::wifi::{Kind, Net};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Which {
     Wifi,
     Bluetooth,
+    /// Apps in the background.
+    Tray,
 }
 
 /// What the shade wants done, all of which takes a while.
@@ -23,6 +26,7 @@ pub enum Radio {
     Switch(Gadget),
     /// Whether a pairing code is right.
     Answer(bool),
+    Tray(tray::Ask),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +35,9 @@ pub enum News {
     Gadgets(Vec<Gadget>),
     Code(Option<(String, bool)>),
     Done(Result<(), String>),
+    Tray(Vec<tray::Item>),
+    /// A menu, or the part of it below one row.
+    Rows(String, i32, Vec<tray::Row>),
 }
 
 /// The card.
@@ -45,6 +52,12 @@ pub(super) struct Quick {
     /// The row that something is being done with.
     busy: Option<String>,
     note: String,
+    /// The apps in the background, and the one whose menu is open, with the rows on the way down to this part of it.
+    apps: Vec<tray::Item>,
+    at: Option<(tray::Item, Vec<i32>)>,
+    menu: Option<Vec<tray::Row>>,
+    /// How many rows were passed with "More".
+    from: usize,
 }
 
 /// How dark it gets behind the card.
@@ -56,6 +69,7 @@ const MOST: usize = 6;
 
 /// One row: its key, symbol, name, what is below that, and whether it is in use.
 type Line = (String, &'static str, String, String, bool);
+const OPEN: &str = "open";
 
 impl Quick {
     fn rows(&self) -> Vec<Line> {
@@ -87,6 +101,42 @@ impl Quick {
                     )
                 })
                 .collect(),
+            Which::Tray => match &self.at {
+                None => (self.apps.iter())
+                    .map(|a| {
+                        let sub = if a.calls { "Wants attention" } else { "" };
+                        (a.key.clone(), "apps", a.name.clone(), sub.into(), false)
+                    })
+                    .collect(),
+                Some((_, path)) => {
+                    let open = (
+                        OPEN.into(),
+                        "north_east",
+                        "Open".into(),
+                        String::new(),
+                        false,
+                    );
+                    let rows = self.menu.iter().flatten().map(|r| {
+                        let glyph = match r {
+                            r if r.more => "chevron_right",
+                            r if r.tick == Some(true) => "check",
+                            _ => "",
+                        };
+                        (
+                            r.id.to_string(),
+                            glyph,
+                            r.text.clone(),
+                            String::new(),
+                            false,
+                        )
+                    });
+                    path.is_empty()
+                        .then_some(open)
+                        .into_iter()
+                        .chain(rows)
+                        .collect()
+                }
+            },
         };
         if let Some(b) = &self.busy {
             for r in all.iter_mut().filter(|r| r.0 == *b) {
@@ -98,8 +148,35 @@ impl Quick {
     fn page(&self) -> &'static str {
         match self.which {
             Which::Wifi => "Network",
-            Which::Bluetooth => "Bluetooth",
+            _ => "Bluetooth",
         }
+    }
+    /// The rows for so many places. Where there are more, the last one goes on to them.
+    fn part(&self, places: usize) -> (Vec<Line>, bool) {
+        let mut rows = self.rows();
+        if self.which != Which::Tray {
+            rows.truncate(places);
+            return (rows, false);
+        }
+        rows.drain(..self.from.min(rows.len()));
+        let more = rows.len() > places && places > 1;
+        if more {
+            rows.truncate(places - 1);
+            let l = (
+                "".into(),
+                "expand_more",
+                "More".into(),
+                String::new(),
+                false,
+            );
+            rows.push(l);
+        }
+        (rows, more)
+    }
+    /// Whether this row can be used.
+    fn may(&self, key: &str) -> bool {
+        let row = |r: &&tray::Row| r.id.to_string() == key;
+        self.at.is_none() || (self.menu.iter().flatten()).find(row).is_none_or(|r| r.on)
     }
 }
 
@@ -109,6 +186,7 @@ impl Launcher {
             == match which {
                 Which::Wifi => self.system.wifi,
                 Which::Bluetooth => self.system.bluetooth,
+                Which::Tray => Some(true),
             }
     }
 
@@ -121,6 +199,7 @@ impl Launcher {
         let which = match i {
             Item::Wifi if self.system.wifi.is_some() => Which::Wifi,
             Item::Bluetooth if self.system.bluetooth.is_some() => Which::Bluetooth,
+            Item::Tray => Which::Tray,
             Item::Airplane => return self.settings_shortcut("Network"),
             Item::Rotate | Item::Night | Item::Awake => return self.settings_shortcut("Display"),
             Item::Dnd => return self.settings_shortcut("Notifications"),
@@ -140,8 +219,14 @@ impl Launcher {
             code: None,
             busy: None,
             note: String::new(),
+            apps: self.shade.tray.clone(),
+            at: None,
+            menu: None,
+            from: 0,
         });
-        self.actions.push(Action::Radio(Radio::Watch(which)));
+        if which != Which::Tray {
+            self.actions.push(Action::Radio(Radio::Watch(which)));
+        }
         self.quick_grows();
     }
     pub(super) fn quick_shut(&mut self) {
@@ -153,7 +238,97 @@ impl Launcher {
         }
     }
 
+    /// Which apps are in the background.
+    fn tray_news(&mut self, all: Vec<tray::Item>) {
+        let had = std::mem::replace(&mut self.shade.tray, all);
+        let Some(q) = (self.shade.quick.as_mut()).filter(|q| q.which == Which::Tray) else {
+            // The button comes with the first of them and goes with the last.
+            if had.is_empty() != self.shade.tray.is_empty() {
+                self.shade_changed();
+            }
+            return;
+        };
+        q.apps = self.shade.tray.clone();
+        q.from = 0;
+        let gone = (q.at.as_ref()).is_some_and(|a| !q.apps.iter().any(|x| x.key == a.0.key));
+        if gone {
+            (q.at, q.menu, q.busy) = (None, None, None);
+        }
+        if q.apps.is_empty() {
+            self.quick_shut();
+        } else if q.at.is_none() {
+            self.quick_news();
+        }
+    }
+    /// A row of the card with the apps in the background.
+    fn tray_press(&mut self, i: usize) {
+        let places = self.quick_card().map_or(1, |c| c.0);
+        let Some(q) = &mut self.shade.quick else {
+            return;
+        };
+        let (rows, more) = q.part(places);
+        let Some((key, ..)) = rows.get(i).filter(|r| q.may(&r.0)) else {
+            return;
+        };
+        if more && i + 1 == rows.len() {
+            q.from += rows.len() - 1;
+            return self.quick_news();
+        }
+        q.from = 0;
+        let ask = match &mut q.at {
+            None => {
+                let Some(app) = q.apps.iter().find(|a| a.key == *key).cloned() else {
+                    return;
+                };
+                (q.at, q.menu) = (Some((app.clone(), vec![])), None);
+                self.quick_news();
+                tray::Ask::Rows(app, 0)
+            }
+            Some((app, _)) if key == OPEN => {
+                q.busy = Some(key.clone());
+                tray::Ask::Open(app.clone())
+            }
+            Some((app, path)) => {
+                let id = key.parse().unwrap_or(0);
+                let app = app.clone();
+                if (q.menu.iter().flatten()).any(|r| r.id == id && r.more) {
+                    path.push(id);
+                    q.menu = None;
+                    self.quick_news();
+                    tray::Ask::Rows(app, id)
+                } else {
+                    q.busy = Some(key.clone());
+                    tray::Ask::Click(app, id)
+                }
+            }
+        };
+        self.actions.push(Action::Radio(Radio::Tray(ask)));
+        self.shade_changed();
+    }
+    /// From a menu to where it was opened.
+    fn tray_back(&mut self) {
+        let Some(q) = &mut self.shade.quick else {
+            return;
+        };
+        if std::mem::take(&mut q.from) == 0 {
+            let up = q.at.as_mut().and_then(|a| a.1.pop().map(|_| a));
+            q.menu = None;
+            match up {
+                Some((app, path)) => {
+                    let id = path.last().copied().unwrap_or(0);
+                    let ask = tray::Ask::Rows(app.clone(), id);
+                    self.actions.push(Action::Radio(Radio::Tray(ask)));
+                }
+                None => q.at = None,
+            }
+        }
+        self.quick_news();
+    }
+
     pub fn radio_news(&mut self, n: News) {
+        if let News::Tray(all) = n {
+            return self.tray_news(all);
+        }
         let Some(q) = &mut self.shade.quick else {
             return;
         };
@@ -161,6 +336,19 @@ impl Launcher {
             News::Nets(l) if q.nets.as_ref() != Some(&l) => q.nets = Some(l),
             News::Gadgets(l) if q.gadgets.as_ref() != Some(&l) => q.gadgets = Some(l),
             News::Code(c) if q.code != c => q.code = c,
+            News::Rows(key, below, rows) => {
+                let here = q.at.as_ref();
+                let here = here.map(|(a, path)| (&a.key, path.last().copied().unwrap_or(0)));
+                if here != Some((&key, below)) || q.menu.as_ref() == Some(&rows) {
+                    return;
+                }
+                q.menu = Some(rows);
+            }
+            // It did what it was asked for, and what comes of that is below the shade.
+            News::Done(Ok(())) if q.which == Which::Tray => {
+                self.quick_shut();
+                return self.shade.open.go(0.0, 0.0);
+            }
             News::Done(r) => {
                 (q.busy, q.code) = (None, None);
                 q.note = r.err().unwrap_or_default();
@@ -176,6 +364,7 @@ impl Launcher {
         };
         match i {
             Item::QuickShut => return self.quick_shut(),
+            Item::QuickMore if q.which == Which::Tray => return self.tray_back(),
             Item::QuickMore => {
                 let page = q.page();
                 self.quick_shut();
@@ -188,6 +377,7 @@ impl Launcher {
             Item::QuickRow(at) if q.busy.is_none() => {
                 q.note.clear();
                 match q.which {
+                    Which::Tray => return self.tray_press(at),
                     Which::Wifi => {
                         let Some(n) = q.nets.as_ref().and_then(|l| l.get(at)).cloned() else {
                             return;
@@ -226,7 +416,7 @@ impl Launcher {
         let fixed = self.px(HEAD) + self.px(FOOT) + self.px(16.0);
         let most = ((room - fixed) / self.px(ROW)).max(1) as usize;
         let n = if self.radio_on(q.which) && q.code.is_none() {
-            q.rows().len().clamp(1, MOST.min(most))
+            (q.rows().len().saturating_sub(q.from)).clamp(1, MOST.min(most))
         } else {
             1
         };
@@ -301,12 +491,17 @@ impl Launcher {
 
         let on = self.radio_on(q.which);
         let left = card.x + px(20.0);
-        let title = if q.which == Which::Wifi {
-            "Wi-Fi"
-        } else {
-            "Bluetooth"
+        let radio = q.which != Which::Tray;
+        let size = 20.0 * k;
+        let l = match (q.which, &q.at) {
+            (Which::Wifi, _) => self.text.line("Wi-Fi", size, Weight::Strong, w as f32),
+            (Which::Bluetooth, _) => self.text.line("Bluetooth", size, Weight::Strong, w as f32),
+            (_, Some((app, _))) => {
+                let room = (w - px(40.0)) as f32;
+                self.text.own(&app.name, size, Weight::Strong, room)
+            }
+            _ => (self.text).line("In the background", size, Weight::Strong, w as f32),
         };
-        let l = self.text.line(title, 20.0 * k, Weight::Strong, w as f32);
         let mid = card.y + px(HEAD) / 2 + px(4.0);
         self.text
             .draw(s, &l, left as f32, mid as f32 + 7.0 * k, solid(t.text));
@@ -316,26 +511,30 @@ impl Launcher {
             px(52.0),
             px(32.0),
         );
-        steel::switch(s, sw, on, &t, k);
+        if radio {
+            steel::switch(s, sw, on, &t, k);
+        }
         let item = if q.which == Which::Wifi {
             Item::Wifi
         } else {
             Item::Bluetooth
         };
         let around = px(8.0);
-        hits.push((
-            Rect::new(
-                sw.x - around,
-                sw.y - around,
-                sw.w + 2 * around,
-                sw.h + 2 * around,
-            ),
-            item,
-        ));
+        if radio {
+            hits.push((
+                Rect::new(
+                    sw.x - around,
+                    sw.y - around,
+                    sw.w + 2 * around,
+                    sw.h + 2 * around,
+                ),
+                item,
+            ));
+        }
 
         let mut y = card.y + px(HEAD) + px(4.0);
         let room = (w - px(40.0)) as f32;
-        let rows = q.rows();
+        let (rows, more) = q.part(shown);
         let say = if let Some((code, true)) = &q.code {
             Some(format!("Does it show {code} as well?"))
         } else if let Some((code, false)) = &q.code {
@@ -346,10 +545,15 @@ impl Launcher {
             let looked = match q.which {
                 Which::Wifi => q.nets.is_some(),
                 Which::Bluetooth => q.gadgets.is_some(),
+                Which::Tray => q.menu.is_some(),
             };
             Some(
                 if looked {
-                    "Nothing in range"
+                    if radio {
+                        "Nothing in range"
+                    } else {
+                        "Nothing here"
+                    }
                 } else {
                     "Looking around…"
                 }
@@ -364,21 +568,48 @@ impl Launcher {
             self.text.draw(s, &l, left as f32, at, solid(t.text_dim));
             y += px(ROW);
         } else {
-            for (i, (_, glyph, name, sub, used)) in rows.iter().take(shown).enumerate() {
+            for (i, (key, glyph, name, sub, used)) in rows.iter().enumerate() {
                 let r = Rect::new(card.x + px(10.0), y, w - px(20.0), px(ROW));
                 let ink = if *used {
                     let round = round::by(18.0 * k).min(r.h as f32 / 2.0);
                     steel::lit(s, r, [round; 4], &t, k);
                     t.on_primary
-                } else {
+                } else if q.may(key) {
                     t.text
+                } else {
+                    mix(t.text_dim, face, 0.45)
                 };
-                let g = icons::glyph(glyph, px(22.0), ink);
-                s.draw(&g, g.bounds(), r.x + px(14.0), r.y + (r.h - g.h) / 2, 1.0);
+                let app = q.apps.iter().find(|a| q.at.is_none() && a.key == *key);
+                let side = px(26.0);
+                let g = match app.and_then(|a| Some((a.icon.as_ref()?, a.plain))) {
+                    Some((p, plain)) => {
+                        let long = p.0.w.max(p.0.h);
+                        let mut g = (p.0).resized(p.0.w * side / long, p.0.h * side / long);
+                        if plain {
+                            for c in g.px.iter_mut() {
+                                *c = crate::draw::surface::scale(
+                                    solid(ink),
+                                    (*c >> 24) + (*c >> 31),
+                                );
+                            }
+                        }
+                        g
+                    }
+                    None if glyph.is_empty() => Surface::new(1, 1),
+                    None => icons::glyph(glyph, px(22.0), ink),
+                };
+                let x = r.x + px(14.0) + (px(22.0) - g.w) / 2;
+                s.draw(&g, g.bounds(), x, r.y + (r.h - g.h) / 2, 1.0);
                 let x = (r.x + px(50.0)) as f32;
                 let max = (r.w - px(64.0)) as f32;
                 let mid = (r.y + r.h / 2) as f32;
-                let l = self.text.line(name, 16.0 * k, Weight::Medium, max);
+                // Its own words, except for the two rows that are ours.
+                let theirs = !radio && key != OPEN && !(more && i + 1 == rows.len());
+                let l = if theirs {
+                    self.text.own(name, 16.0 * k, Weight::Medium, max)
+                } else {
+                    self.text.line(name, 16.0 * k, Weight::Medium, max)
+                };
                 let up = if sub.is_empty() { 5.5 } else { -2.0 };
                 self.text.draw(s, &l, x, mid + up * k, solid(ink));
                 if !sub.is_empty() {
@@ -403,7 +634,11 @@ impl Launcher {
                 ("No", Item::QuickCode(false)),
             ],
             Some(_) => vec![("Cancel", Item::QuickCode(false))],
-            None => vec![("Done", Item::QuickShut), ("All settings", Item::QuickMore)],
+            None if radio => vec![("Done", Item::QuickShut), ("All settings", Item::QuickMore)],
+            None if q.at.is_some() || q.from > 0 => {
+                vec![("Done", Item::QuickShut), ("Go back", Item::QuickMore)]
+            }
+            None => vec![("Done", Item::QuickShut)],
         };
         for (word, item) in foot {
             let l = self.text.line(word, 15.0 * k, Weight::Medium, room);
