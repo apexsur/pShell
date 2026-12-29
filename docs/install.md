@@ -166,8 +166,7 @@ pShell is early. Before you put it on the only phone you have:
 - **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one screen at a
   time, and no picture under the pointer while something is dragged from one app to another. Apps that
   don't know fractional scaling are drawn larger and made smaller, which is a little softer.
-- **English only**, and real keyboards use the American layout. The touch keyboard has QWERTY, QWERTZ
-  and AZERTY.
+- **Five languages:** English, German, Spanish, French and Portuguese.
 - **Drawing on the graphics chip is new**, and has only been tried on an iPhone 5 and in virtual machines. If the screen stays black or
   looks wrong, add `PSHELL_GPU=0` to `/etc/environment`. Blur and text are still drawn by the
   processor, and so are other apps' windows behind the front one in desktop mode, or when they don't use the chip. The 32-bit ARM package never uses the chip.

@@ -104,7 +104,16 @@ Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python
     tools/dev sanitize address        # and for memory errors; also leak, memory, thread
     tools/dev check                   # what a pull request has to pass, but for packages, Miri and sanitizers
 
-[docs/ci.md](docs/ci.md) says what each check on GitHub is for, and how to run it yourself.
+| Read | To |
+| --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | set up and send your first change |
+| [AGENTS.md](AGENTS.md) | know the rules, for people and AIs alike |
+| [TODO.md](TODO.md) | see what is planned |
+| [docs/design.md](docs/design.md), [docs/decisions](docs/decisions/) | learn how it works, and why it is that way |
+| [docs/testing.md](docs/testing.md), [docs/ci.md](docs/ci.md) | write tests, and know what each check on GitHub is for |
+| [docs/protocols.md](docs/protocols.md) | see which Wayland protocols it has |
+| [ACCESSIBILITY.md](ACCESSIBILITY.md) | make it work for everybody |
+| [SECURITY.md](SECURITY.md) | report a security hole, in private |
 
 Preview without a phone, on Linux or a Mac:
 
