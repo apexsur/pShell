@@ -995,6 +995,7 @@ impl<'a> Session<'a> {
             match n {
                 News::Carry(t) => l.desk_carry(t),
                 News::Stretch(t, edges) => l.desk_stretch(t, edges),
+                News::Sort(s) => l.set_sort(s),
                 News::Keys(on) if l.desktop() => l.desk_wants_keys(on),
                 _ if l.desktop() => {}
                 News::Ready(a) => l.window_ready(&a),

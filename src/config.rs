@@ -43,7 +43,7 @@ fn defaults() -> Map<String, Value> {
         "displaySize": 1.0, "modes": {}, "headsUp": true, "dnd": false, "sounds": true, "soundTheme": "", "soundFiles": {}, "clicks": false, "muted": [], "notifiers": [], "themeApps": true, "island": true,
         "showMobile": true, "showSpeed": false, "language": "", "setupDone": false, "animScale": 1.0,
         "nav": "auto", "navBack": "left", "backEdge": "both", "pill": true, "threeFingers": true, "knowsRecents": false, "autoRotate": true, "blur": true, "desktop": false, "dockRecent": true, "deskLayout": "top", "deskSpaces": 4, "dockHides": false, "deskCards": ["clock", "agenda"], "turned": 0, "kbdShow": "always", "kbdHeight": 1.0, "kbdLayout": "qwerty", "kbdBorders": true,
-        "termSize": 13.0, "termKeys": true, "termColors": true, "termAuto": false,
+        "kbdExtra": "terminal", "kbdWords": true, "kbdSwipe": true, "kbdLearn": true, "termSize": 13.0, "termColors": true, "termAuto": false,
         "tiles": ["wifi","bluetooth","dnd","torch","airplane","rotate","dark","night","awake","shot","lock","desktop"]
     });
     let mut all = v.as_object().cloned().unwrap_or_default();
@@ -144,7 +144,7 @@ impl Config {
 
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 37] = [
+        const UNSEEN: [&str; 38] = [
             "wallpaperDaily",
             "wallpaperDay",
             "nightLight",
@@ -168,6 +168,7 @@ impl Config {
             "soundTheme",
             "soundFiles",
             "clicks",
+            "kbdLearn",
             "muted",
             "notifiers",
             "themeApps",

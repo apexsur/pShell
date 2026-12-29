@@ -36,6 +36,8 @@ pub(super) enum Side {
 /// Something to change about the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// The words the keyboard learned.
+    Forget,
     /// Plays an event's sound once, as it was chosen.
     Hear(&'static str),
     Refresh,

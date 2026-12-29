@@ -25,3 +25,4 @@ pub mod system;
 pub mod tube;
 pub mod usage;
 pub mod wifi;
+pub mod words;

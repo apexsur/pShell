@@ -237,7 +237,8 @@ impl Device {
                         Change::Brightness(_)
                         | Change::Mode(_)
                         | Change::Keep(_)
-                        | Change::Hear(_) => continue,
+                        | Change::Hear(_)
+                        | Change::Forget => continue,
                         Change::Refresh => {}
                     }
                     ask = true;

@@ -219,6 +219,10 @@ impl Launcher {
                         Change::Volume(v) => y.volume = Some(v),
                         Change::Torch(v) => y.torch = Some(v),
                         Change::Keep(_) => y.display.left = None,
+                        Change::Forget => {
+                            self.forget_words();
+                            continue;
+                        }
                         Change::Mode(_) | Change::Refresh | Change::Hear(_) => {}
                     }
                     self.actions.push(Action::Change(*c));
@@ -995,6 +999,18 @@ impl Launcher {
         self.show_keys(Typing::Native);
         self.draw_host();
         self.host_follow(at);
+    }
+
+    /// Whether what is typed in the focused field may be seen.
+    pub(super) fn field_is_plain(&self) -> bool {
+        let Some(h) = self.host_at().map(|at| &self.hosts.all[at]) else {
+            return false;
+        };
+        let body = h.view.body.iter().chain(&h.view.side);
+        body.chain(h.view.dialog.iter().flat_map(|d| &d.body))
+            .any(|i| {
+                matches!(i, Item::Field { id, secret: false, digits: false, .. } if Some(*id) == h.focus)
+            })
     }
 
     /// Scrolls so that the cursor isn't behind the keyboard.

@@ -15,7 +15,24 @@ pub enum Key {
     Emoji,
     /// One kind of emoji.
     Kind(u8),
+    /// Any other key, by the kernel's code, and which of Shift, Ctrl and Alt go with it.
+    Code(u16, u8),
+    /// Ctrl or Alt, for the next key.
+    Mod(u8),
+    /// One of the words above the letters.
+    Offer(u8),
 }
+/// The row above the letters, for terminals and whoever wants it.
+const MORE: [(Key, &str, &str); 8] = [
+    (Key::Code(1, 0), "Esc", ""),
+    (Key::Code(15, 0), "Tab", ""),
+    (Key::Mod(super::typing::CTRL), "Ctrl", ""),
+    (Key::Mod(super::typing::ALT), "Alt", ""),
+    (Key::Code(105, 0), "", "arrow_back"),
+    (Key::Code(108, 0), "", "down"),
+    (Key::Code(103, 0), "", "up"),
+    (Key::Code(106, 0), "", "arrow_forward"),
+];
 
 /// The kernel's codes of the keys that write something, on an American keyboard.
 const ROWS: [(u16, &str, &str); 4] = [
@@ -70,7 +87,7 @@ pub struct Keys {
     /// Pulled up by hand, which counts more than the setting.
     by_hand: bool,
     pub(super) list: Vec<(Rect, Key)>,
-    shift: u8, // 1: for one letter, 2: until pressed again
+    pub(super) shift: u8, // 1: for one letter, 2: until pressed again
     shift_at: f64,
     page: usize,
     /// Shift and Caps Lock of a real keyboard.
@@ -84,6 +101,9 @@ pub struct Keys {
     pub(super) held: Option<(i32, usize, f64)>,
     /// Those others, showing: which key, the letters, where each is, and the one chosen.
     pub(super) alts: Option<(usize, Vec<char>, Vec<Rect>, usize)>,
+    /// How wide a letter is.
+    pub(super) unit: f32,
+    pub(super) more: super::typing::More,
 }
 
 impl Keys {
@@ -102,7 +122,20 @@ impl Keys {
             kind: 0,
             held: None,
             alts: None,
+            unit: 1.0,
+            more: Default::default(),
         }
+    }
+    /// One finger, on a letter.
+    pub(super) fn letters_only(&self) -> bool {
+        let letter =
+            |i: usize| matches!(self.list[i].1, Key::Char(c) if crate::services::words::letter(c));
+        self.page == 0 && self.alts.is_none() && self.down.len() == 1 && letter(self.down[0].1)
+    }
+    /// What they touch isn't typed.
+    pub(super) fn forget_fingers(&mut self) {
+        self.down.clear();
+        self.held = None;
     }
 }
 
@@ -147,6 +180,17 @@ fn letters(layout: &str) -> [&'static str; 3] {
     }
 }
 
+/// A quarter to the right.
+fn turned(s: &Surface) -> Surface {
+    let mut out = Surface::new(s.h, s.w);
+    for y in 0..s.h {
+        for x in 0..s.w {
+            out.px[(x * s.h + s.h - 1 - y) as usize] = s.at(x, y);
+        }
+    }
+    out
+}
+
 const PAGES: [[&str; 3]; 3] = [
     ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
     ["1234567890", "@#$%&-+()", "*\"':;!?"],
@@ -159,15 +203,17 @@ impl Launcher {
             .as_f64()
             .unwrap_or(1.)
             .clamp(0.8, 1.3) as f32;
-        self.px(56. * factor)
-            .min(((self.h - self.d.status - self.nav() - self.px(132.)) / 4).max(self.px(30.)))
+        let (words, more) = self.above_letters();
+        let room = self.h - self.d.status - self.nav() - self.px(132.) - words - more;
+        self.px(56. * factor).min((room / 4).max(self.px(30.)))
     }
 
     pub(super) fn keys_height(&self) -> i32 {
         if self.pane {
             return 0; // the desktop has one for all of them
         }
-        4 * self.key_row() + self.px(8.0) + self.nav()
+        let (words, more) = self.above_letters();
+        4 * self.key_row() + words + more + self.px(8.0) + self.nav()
     }
 
     /// For a field of a window that only takes numbers.
@@ -175,7 +221,7 @@ impl Launcher {
         self.draw_keys();
     }
     /// Draws all keys: when it comes up and when they change.
-    fn draw_keys(&mut self) {
+    pub(super) fn draw_keys(&mut self) {
         if self.pane {
             return;
         }
@@ -188,17 +234,28 @@ impl Launcher {
             self.px(4.0)
         };
         let unit = (w - 2 * side) as f32 / 10.0;
+        self.keys.unit = unit;
         self.keys.list.clear();
+        let (words, more) = self.above_letters();
+        self.keys.more.shape = (words > 0, more > 0);
+        let third = (w - 2 * side) / 3;
+        for slot in 0..if words > 0 { 3 } else { 0 } {
+            // The likeliest is in the middle.
+            let at = [1, 0, 2][slot as usize];
+            let r = Rect::new(side + at * third, 0, third, words);
+            self.keys.list.push((r, Key::Offer(slot)));
+        }
+        let one = (w - 2 * side) / MORE.len() as i32;
+        for (i, k) in MORE.iter().enumerate().filter(|_| more > 0) {
+            let r = Rect::new(side + i as i32 * one, words, one, more);
+            self.keys.list.push((r, k.0));
+        }
+        let top = self.k.round() as i32 * 6 + words + more;
         let mut put = |line: i32, at: &mut f32, wide: f32, k: Key| {
             let x = side + (*at * unit) as i32;
             *at += wide;
             self.keys.list.push((
-                Rect::new(
-                    x,
-                    self.k.round() as i32 * 6 + line * row,
-                    side + (*at * unit) as i32 - x,
-                    row,
-                ),
+                Rect::new(x, top + line * row, side + (*at * unit) as i32 - x, row),
                 k,
             ));
         };
@@ -305,15 +362,19 @@ impl Launcher {
         self.drew(Id::Keys, Rect::new(0, 0, w, h));
     }
 
-    fn draw_key(&mut self, i: usize, pressed: bool) {
+    pub(super) fn draw_key(&mut self, i: usize, pressed: bool) {
         let Some(&(all, key)) = self.keys.list.get(i) else {
             return;
         };
+        if let Key::Offer(slot) = key {
+            return self.draw_offer(all, slot, pressed);
+        }
         let (gx, gy) = (self.px(3.0), self.px(4.0));
         let r = Rect::new(all.x + gx, all.y + gy, all.w - 2 * gx, all.h - 2 * gy);
         let t = self.theme.clone();
         let plain = matches!(key, Key::Char(_));
-        let lit = key == Key::Shift && self.keys.shift > 0 && self.keys.page == 0;
+        let lit = key == Key::Shift && self.keys.shift > 0 && self.keys.page == 0
+            || matches!(key, Key::Mod(m) if self.keys.more.mods & m != 0);
         // Letters are a little brighter than the keys beside them, and what is on is bright steel.
         let bright = key == Key::Enter || lit || pressed && plain;
         let bare = plain && !pressed && !self.cfg.on("kbdBorders");
@@ -333,6 +394,11 @@ impl Launcher {
                 },
             ),
             Key::Shift => (if self.keys.page == 1 { "=\\<" } else { "?123" }.into(), ""),
+            Key::Code(..) | Key::Mod(_) => MORE
+                .iter()
+                .find(|m| m.0 == key)
+                .map_or((String::new(), ""), |m| (m.1.into(), m.2)),
+            Key::Offer(_) => return,
             Key::Back => (String::new(), "backspace"),
             Key::Hide => (String::new(), "keyboard_hide"),
             Key::Emoji => (String::new(), "insert_emoticon"),
@@ -421,13 +487,50 @@ impl Launcher {
                 0xff00_0000 | ink,
             );
         } else if !glyph.is_empty() {
-            let g = icons::glyph(glyph, (22.0 * self.k) as i32, ink);
+            let size = (22.0 * self.k) as i32;
+            let g = match glyph {
+                "up" => turned(&icons::glyph("arrow_back", size, ink)),
+                "down" => turned(&icons::glyph("arrow_forward", size, ink)),
+                g => icons::glyph(g, size, ink),
+            };
             s.draw(
                 &g,
                 g.bounds(),
                 r.x + (r.w - g.w) / 2,
                 r.y + (r.h - g.h) / 2,
                 1.0,
+            );
+        }
+        self.drew(Id::Keys, all);
+    }
+
+    /// A word to choose, or its empty place.
+    fn draw_offer(&mut self, all: Rect, slot: u8, pressed: bool) {
+        let s = &mut self.layers[Id::Keys as usize].s;
+        s.clear(all, 0xff00_0000 | self.theme.surface);
+        if let Some(f) = &self.keys_back {
+            s.draw(f, all, all.x, all.y, 1.0);
+        }
+        if let Some(word) = self.keys.more.offers.get(slot as usize) {
+            let (k, ink) = (self.k, self.theme.text);
+            if pressed {
+                let r = Rect::new(all.x + 2, all.y + 2, all.w - 4, all.h - 4);
+                s.round(r, round::by(9.0 * k), color(ink, 0.14));
+            }
+            let (weight, ink) = if slot == 0 {
+                (Weight::Medium, ink)
+            } else {
+                (Weight::Regular, self.theme.text_dim)
+            };
+            let l = self
+                .text
+                .line(word, 16.0 * k, weight, all.w as f32 - 12.0 * k);
+            self.text.draw(
+                s,
+                &l,
+                all.x as f32 + (all.w as f32 - l.width) / 2.0,
+                all.y as f32 + all.h as f32 / 2.0 + 6.0 * k,
+                0xff00_0000 | ink,
             );
         }
         self.drew(Id::Keys, all);
@@ -483,6 +586,11 @@ impl Launcher {
             self.keys.digits = false;
         }
         let was = std::mem::replace(&mut self.keys.to, to);
+        if was != to || to == Typing::Native {
+            self.words_end();
+        }
+        self.finger_asks();
+        self.words_come();
         self.raise_keys(was != to);
         if to == Typing::Search {
             self.draw_field();
@@ -500,6 +608,7 @@ impl Launcher {
             || match &*self.cfg.str("kbdShow") {
                 "never" => false,
                 "auto" => self.desk.touch,
+                "touch" => self.keys.to != Typing::App || self.keys.more.by_finger,
                 _ => true,
             }
     }
@@ -519,6 +628,11 @@ impl Launcher {
         if !self.pane && !self.keys_wanted() {
             self.keys.down.clear();
             return self.keys.up.go(0.0, 0.0);
+        }
+        let (words, more) = self.above_letters();
+        let other = self.keys.more.shape != (words > 0, more > 0) && self.keys.up.to > 0.0;
+        if other {
+            self.draw_keys();
         }
         if fresh || self.keys.up.to == 0.0 {
             (self.keys.page, self.keys.shift) = (0, 0);
@@ -542,6 +656,8 @@ impl Launcher {
         }
         let was = std::mem::replace(&mut self.keys.to, Typing::Nobody);
         self.keys.down.clear();
+        self.words_end();
+        self.keys.more.sort = Default::default();
         if at_once {
             self.keys.up.jump(0.0);
         } else {
@@ -558,15 +674,14 @@ impl Launcher {
     pub(super) fn keys_touch(&mut self, what: Touch, id: i32, x: f32, y: f32) {
         let y = y - (self.h as f32 - self.keys.up.x);
         match what {
+            Touch::Down if self.draws_word() => {}
             Touch::Down => {
                 let Some(i) = self.keys.list.iter().position(|k| k.0.has(x, y)) else {
                     return;
                 };
-                let again = if self.keys.list[i].1 == Key::Back {
-                    self.clock + 0.4
-                } else {
-                    f64::MAX
-                };
+                self.trail_from(x, y);
+                let repeats = matches!(self.keys.list[i].1, Key::Back | Key::Code(103..=108, _));
+                let again = if repeats { self.clock + 0.4 } else { f64::MAX };
                 // Two thumbs: the first key counts as soon as the second goes down; letters behind it go.
                 if self.keys.alts.take().is_some() {
                     self.keys.down.clear();
@@ -587,11 +702,14 @@ impl Launcher {
                 };
                 self.draw_key(i, true);
                 self.click();
-                if again < f64::MAX {
-                    self.typed(Key::Back);
+                if repeats {
+                    self.strike(self.keys.list[i].1);
                 }
             }
             Touch::Move => {
+                if self.trail_goes(id, x, y) {
+                    return;
+                }
                 if let Some((key, _, boxes, pick)) = &self.keys.alts
                     && self.keys.down.iter().any(|d| d.0 == id && d.1 == *key)
                 {
@@ -605,6 +723,9 @@ impl Launcher {
                 }
             }
             Touch::Up => {
+                if self.trail_ends(id, true) {
+                    return;
+                }
                 if self.keys.held.is_some_and(|h| h.0 == id) {
                     self.keys.held = None;
                 }
@@ -618,7 +739,7 @@ impl Launcher {
                     self.keys.down.retain(|d| d.1 != key);
                     let c = self.cased(list[pick]);
                     self.draw_keys();
-                    self.typed(Key::Char(c));
+                    self.strike(Key::Char(c));
                     if self.keys.shift == 1 {
                         self.keys.shift = 0;
                         self.draw_keys();
@@ -631,6 +752,7 @@ impl Launcher {
                 }
             }
             Touch::Cancel => {
+                self.trail_ends(id, false);
                 self.keys.held = None;
                 if self.keys.alts.take().is_some() {
                     self.draw_keys();
@@ -648,7 +770,10 @@ impl Launcher {
             return;
         };
         match key {
-            Key::Back => {} // already did it
+            Key::Back | Key::Code(103..=108, _) => {} // already did it
+            Key::Code(..) => self.strike(key),
+            Key::Mod(m) => self.turn_mod(m),
+            Key::Offer(n) => self.take_offer(n),
             Key::Shift if self.keys.page > 0 => {
                 self.keys.page = 3 - self.keys.page;
                 self.draw_keys();
@@ -680,13 +805,13 @@ impl Launcher {
             }
             Key::Char(c) => {
                 let c = self.cased(c);
-                self.typed(Key::Char(c));
+                self.strike(Key::Char(c));
                 if self.keys.shift == 1 && self.keys.page == 0 {
                     self.keys.shift = 0;
                     self.draw_keys();
                 }
             }
-            Key::Enter => self.typed(Key::Enter),
+            Key::Enter => self.strike(Key::Enter),
         }
     }
 
@@ -864,18 +989,22 @@ impl Launcher {
     /// True while something moves or a key repeats.
     pub(super) fn keys_tick(&mut self, dt: f32) -> bool {
         self.keys.up.step(dt);
-        let mut again = false;
+        let mut again = None;
         for i in 0..self.keys.down.len() {
             if self.clock >= self.keys.down[i].2 {
                 self.keys.down[i].2 = self.clock + 0.05;
-                again = true;
+                again = self.keys.list.get(self.keys.down[i].1).map(|k| k.1);
             }
         }
-        if again {
-            self.typed(Key::Back);
+        if let Some(k) = again {
+            self.strike(k);
         }
         // Twice a second at most, and not while a key is held.
-        if self.frost_stale && self.clock - self.frost_at > 0.5 && self.keys.down.is_empty() {
+        if self.frost_stale
+            && self.clock - self.frost_at > 0.5
+            && self.keys.down.is_empty()
+            && !self.draws_word()
+        {
             self.frost_stale = false;
             self.keys_back = None;
             self.draw_keys();

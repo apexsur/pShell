@@ -417,6 +417,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     "Show the keyboard",
                     &[
                         ("always", "For every text field"),
+                        ("touch", "When I touch one"),
                         ("auto", "Without a real keyboard"),
                         ("never", "Never"),
                     ],
@@ -432,6 +433,34 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 ),
                 Range("kbdHeight", "Height", 0.8, 1.3, 0.05, Percent),
                 Switch("kbdBorders", "keyboard", "Key borders", ""),
+                Pick(
+                    "kbdExtra",
+                    "Esc, Tab, Ctrl, Alt and arrows",
+                    &[
+                        ("terminal", "In terminals"),
+                        ("always", "In every app"),
+                        ("never", "Never"),
+                    ],
+                ),
+                Head("Words"),
+                Switch(
+                    "kbdWords",
+                    "notes",
+                    "Suggest words",
+                    "Above the letters. Never for passwords or in terminals.",
+                ),
+                Switch(
+                    "kbdSwipe",
+                    "edit",
+                    "Swipe to type",
+                    "Draw a word from letter to letter without lifting the finger",
+                ),
+                Switch(
+                    "kbdLearn",
+                    "star",
+                    "Learn from what I type",
+                    "Only on this device",
+                ),
             ],
         ),
         "Gestures" => (
@@ -702,6 +731,7 @@ const SOUND: u16 = 41; // a file for this event
 const HEAR: u16 = 42;
 const UNSOUND: u16 = 43;
 const FACE: u16 = 44; // 0 chooses a picture, 1 removes it
+const UNLEARN: u16 = 45;
 const FIND: u16 = 9;
 const SETUP: u16 = 60;
 
@@ -2226,6 +2256,15 @@ impl App for Prefs {
                     }));
                 }
             }
+            "Keys" => {
+                body.push(Item::row(
+                    "delete",
+                    "Forget learned words",
+                    "",
+                    (UNLEARN, 0),
+                ));
+                body.push(Item::text("English words come with pShell. For other languages, install their hunspell dictionary; the language is the one in Settings > Language."));
+            }
             "Terminal" => self.term.view(&mut body, TERM, self.busy),
             "Apps" => {
                 let hidden = cx.cfg.list("hidden");
@@ -2376,6 +2415,11 @@ impl App for Prefs {
             PAPER if n == -4 => cx
                 .out
                 .push(Out::Go("files", "choose:picture:Colour".into())),
+            UNLEARN => {
+                crate::services::words::Learned::forget();
+                cx.change(Change::Forget);
+                self.note = "Forgotten".into();
+            }
             THEME => {
                 let t = match n {
                     -1 => String::new(),

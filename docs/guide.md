@@ -212,7 +212,11 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
   you keep it. Each display remembers its own; *Automatic* is the one it prefers.
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Keyboard:** QWERTY, QWERTZ or AZERTY; hold a key for accents and numbers; an emoji page.
-  **Show the keyboard** can keep it down while a real one is connected, or never show it. A password on
+  Words to choose from are above the letters, and a word can be drawn from letter to letter without lifting the finger.
+  Neither works for passwords or in terminals, and what is learned stays in `~/.local/share/pshell/words.json`.
+  English comes along; other languages need their hunspell dictionary. Terminals get a row with Esc, Tab, Ctrl, Alt and
+  arrows, and so can every app.
+  **Show the keyboard** can wait until you touch a field, keep it down while a real one is connected, or never show it. A password on
   the lock screen always gets it, and programs other than the shell's own can have it pulled up by hand.
 - **Terminal:** install a newer Arara for yourself, and undo it.
 - `PSHELL_SCALE=2` in `/etc/environment` overrides the automatic size, and **Display size** starts from there;

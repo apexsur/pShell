@@ -5707,3 +5707,132 @@ fn a_sound_and_a_picture_are_chosen_in_files() {
     std::fs::remove_file(home().join(".face")).unwrap();
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// What arrived in an app, as it would stand there.
+fn typed_text(a: &mut Hand) -> String {
+    let mut s = String::new();
+    for x in a.l.actions() {
+        match x {
+            Action::Type(Key::Char(c)) => s.push(c),
+            Action::Type(Key::Back) => drop(s.pop()),
+            _ => {}
+        }
+    }
+    s
+}
+fn key_at(a: &Hand, k: Key) -> (f32, f32) {
+    let r = a.l.keys.list.iter().find(|x| x.1 == k).unwrap().0;
+    let (x, y) = r.middle();
+    (x, y + a.l.h as f32 - a.l.keys.up.x)
+}
+fn draw_word(a: &mut Hand, word: &str) {
+    let at: Vec<_> = word.chars().map(|c| key_at(a, Key::Char(c))).collect();
+    a.l.finger(Touch::Down, 0, at[0].0, at[0].1, a.t);
+    for w in at.windows(2) {
+        for i in 1..=5 {
+            a.wait(1.0 / 60.0);
+            let k = i as f32 / 5.0;
+            let (x, y) = (
+                w[0].0 + (w[1].0 - w[0].0) * k,
+                w[0].1 + (w[1].1 - w[0].1) * k,
+            );
+            a.l.finger(Touch::Move, 0, x, y, a.t);
+        }
+    }
+    let (x, y) = at[at.len() - 1];
+    a.l.finger(Touch::Up, 0, x, y, a.t);
+    a.wait(0.1);
+}
+
+#[test]
+fn words_are_offered_and_drawn() {
+    use super::typing::Sort;
+    let mut a = typing_in("always", "swipes");
+    a.l.set_sort(Sort::Plain);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    let press = |a: &mut Hand, k: Key| {
+        let (x, y) = key_at(a, k);
+        a.press(x, y);
+    };
+    "becau".chars().for_each(|c| press(&mut a, Key::Char(c)));
+    assert_eq!(a.l.keys.more.offers[0], "because");
+    press(&mut a, Key::Offer(0));
+    assert_eq!(typed_text(&mut a), "because ");
+    // One drawn after the other: the space comes by itself, and Back takes a whole one.
+    draw_word(&mut a, "hello");
+    draw_word(&mut a, "world");
+    assert_eq!(typed_text(&mut a), "hello world");
+    press(&mut a, Key::Back);
+    draw_word(&mut a, "friend");
+    let s = typed_text(&mut a);
+    assert_eq!(s, "friend", "five letters went before: {s}");
+    // Another choice replaces it.
+    let other = a.l.keys.more.offers[0].clone();
+    press(&mut a, Key::Offer(0));
+    assert!(!other.is_empty());
+    // After a touch in the app nobody knows where the cursor is.
+    "hel".chars().for_each(|c| press(&mut a, Key::Char(c)));
+    assert!(!a.l.keys.more.offers.is_empty());
+    a.press(200.0, 300.0);
+    press(&mut a, Key::Char('l'));
+    assert!(a.l.keys.more.offers.is_empty());
+}
+
+#[test]
+fn passwords_and_terminals_are_left_alone() {
+    use super::typing::Sort;
+    for sort in [Sort::Quiet, Sort::Unknown, Sort::Terminal] {
+        let mut a = typing_in("always", "swipes");
+        a.l.set_sort(sort);
+        a.l.show_keys(Typing::App);
+        a.wait(1.0);
+        let slots = a.l.keys.list.iter().any(|k| matches!(k.1, Key::Offer(_)));
+        assert!(!slots, "{sort:?}");
+        draw_word(&mut a, "hello");
+        let s = typed_text(&mut a);
+        assert!(s.len() < 2, "{sort:?} {s}");
+        let more = a.l.keys.list.iter().any(|k| k.1 == Key::Code(15, 0));
+        assert_eq!(more, sort == Sort::Terminal);
+        if more {
+            for k in [
+                Key::Mod(4),
+                Key::Char('c'),
+                Key::Char('c'),
+                Key::Code(15, 0),
+            ] {
+                let (x, y) = key_at(&a, k);
+                a.press(x, y);
+            }
+            let acts: Vec<_> = a.l.actions();
+            let has = |k| acts.contains(&Action::Type(k));
+            assert!(has(Key::Code(46, 4)) && has(Key::Char('c')) && has(Key::Code(15, 0)));
+        }
+    }
+    // The PIN and the password on the lock screen neither.
+    let (mut a, d) = pinned("quiet", 412, 840);
+    a.l.lock_now();
+    a.l.lock_home();
+    a.l.show_keys(Typing::Lock);
+    a.wait(1.0);
+    assert!(!a.l.predicts());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn only_a_touch_brings_the_keyboard() {
+    let mut a = typing_in("touch", "swipes");
+    a.wait(3.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert_eq!(a.l.keys.up.x, 0.0, "the app asked by itself");
+    a.press(200.0, 300.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert!(a.l.keys.up.x > 0.0);
+    a.l.hide_app_keys();
+    a.wait(3.0);
+    a.l.show_keys(Typing::App);
+    a.wait(1.0);
+    assert_eq!(a.l.keys.up.x, 0.0);
+}

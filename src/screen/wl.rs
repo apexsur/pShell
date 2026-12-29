@@ -6,6 +6,7 @@
 use crate::apps::App;
 use crate::draw::fit::{Scale, over};
 use crate::draw::surface::{Rect, Surface};
+use crate::launcher::typing::Sort;
 use crate::launcher::{ASKED, Key, Touch, key_for};
 use crate::services::portal;
 use std::collections::HashMap;
@@ -258,6 +259,8 @@ pub enum News {
     Gone(String),
     /// A text field wants the keyboard, or no longer.
     Keys(bool),
+    /// What kind of field that is.
+    Sort(Sort),
     /// The pointer took hold of a window's own title bar, or of these edges: 1 left, 2 right, 4 top, 8 bottom.
     Carry(u32),
     Stretch(u32, u8),
@@ -306,6 +309,7 @@ struct TextInput {
     enabled: bool,
     wanted: Option<bool>,
     commits: u32,
+    sort: Sort,
 }
 
 pub struct State {
@@ -373,6 +377,20 @@ impl ClientData for Visitor {
 const KEYMAP: &str = "xkb_keymap {\n xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n xkb_types { include \"complete\" };\n xkb_compat { include \"complete\" };\n xkb_symbols { include \"pc+us+inet(evdev)\" };\n};\n";
 const KEY_BACK: u32 = 158;
 const SHIFT: u32 = 42;
+const CTRL: u32 = 29;
+const ALT: u32 = 56;
+
+/// The two versions of the protocol have the same numbers, but for the last few: there `terminal` differs, and what is
+/// between a password and that is a date or a time in both.
+fn sort(hint: u32, purpose: u32, terminal: u32) -> Sort {
+    const HIDDEN: u32 = 0x40 | 0x80;
+    match purpose {
+        _ if hint & HIDDEN != 0 => Sort::Quiet,
+        t if t == terminal => Sort::Terminal,
+        2..=4 | 8..=12 => Sort::Quiet,
+        _ => Sort::Plain,
+    }
+}
 
 fn keymap() -> Option<(OwnedFd, u32)> {
     use std::io::Write;
@@ -1270,7 +1288,8 @@ impl State {
         false
     }
 
-    fn press(&mut self, code: u32, shift: bool) {
+    /// `mods` are Shift, Ctrl and Alt, as the bits 1, 4 and 8.
+    fn press(&mut self, code: u32, mods: u32) {
         let Some(f) = self
             .focus
             .as_ref()
@@ -1280,7 +1299,11 @@ impl State {
             return;
         };
         let t = now();
-        let mods = shift as u32;
+        let with: Vec<u32> = [(1, SHIFT), (4, CTRL), (8, ALT)]
+            .into_iter()
+            .filter(|(bit, _)| mods & bit != 0)
+            .map(|m| m.1)
+            .collect();
         for (what, down) in [(0, true), (1, true), (1, false), (0, false)] {
             let serial = self.serial();
             for k in self.keyboards.iter().filter(|k| k.id().same_client_as(&f)) {
@@ -1291,8 +1314,10 @@ impl State {
                 };
                 if what == 1 {
                     k.key(serial, t, code, state);
-                } else if shift {
-                    k.key(serial, t, SHIFT, state);
+                } else if mods != 0 {
+                    for m in &with {
+                        k.key(serial, t, *m, state);
+                    }
                     k.modifiers(serial, if down { mods } else { 0 }, 0, 0, 0);
                 }
             }
@@ -1355,13 +1380,14 @@ impl State {
     }
 
     pub fn back(&mut self) {
-        self.press(KEY_BACK, false);
+        self.press(KEY_BACK, 0);
     }
 
     pub fn typed(&mut self, k: Key) {
         match k {
-            Key::Back => self.press(14, false),
-            Key::Enter => self.press(28, false),
+            Key::Back => self.press(14, 0),
+            Key::Code(code, mods) => self.press(code as u32, mods as u32),
+            Key::Enter => self.press(28, 0),
             Key::Char(c) => {
                 let f = self
                     .focus
@@ -1381,7 +1407,7 @@ impl State {
                         }
                     }
                 } else if let Some((code, shift)) = key_for(c) {
-                    self.press(code, shift);
+                    self.press(code, shift as u32);
                 }
             }
             _ => {}
@@ -2699,6 +2725,7 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for State {
                 enabled: false,
                 wanted: None,
                 commits: 0,
+                sort: Sort::Plain,
             });
         }
     }
@@ -2721,14 +2748,18 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             return;
         };
         match r {
-            zwp_text_input_v3::Request::Enable => t.wanted = Some(true),
+            // Every field says anew what it is.
+            zwp_text_input_v3::Request::Enable => (t.wanted, t.sort) = (Some(true), Sort::Plain),
+            zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
+                t.sort = sort(hint.into(), purpose.into(), 13)
+            }
             zwp_text_input_v3::Request::Disable => t.wanted = Some(false),
             zwp_text_input_v3::Request::Commit => {
                 t.commits = t.commits.wrapping_add(1);
                 if let Some(on) = t.wanted.take() {
                     t.enabled = on;
                     if focused {
-                        st.news.push(News::Keys(on));
+                        st.news.extend([News::Sort(t.sort), News::Keys(on)]);
                     }
                 }
             }
@@ -2765,6 +2796,7 @@ impl Dispatch<ZwpTextInputManagerV2, ()> for State {
                 enabled: false,
                 wanted: None,
                 commits: 0,
+                sort: Sort::Plain,
             });
         }
     }
@@ -2789,7 +2821,7 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
         };
         let mut keys = |on: bool| {
             if focused {
-                st.news.push(News::Keys(on));
+                st.news.extend([News::Sort(t.sort), News::Keys(on)]);
             }
             let state = if on {
                 InputPanelVisibility::Visible
@@ -2801,6 +2833,9 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
         };
         match r {
             Request::Enable { .. } => t.enabled = true,
+            Request::SetContentType { hint, purpose } => {
+                t.sort = sort(hint.into(), purpose.into(), 12)
+            }
             Request::Disable { .. } => {
                 t.enabled = false;
                 keys(false);

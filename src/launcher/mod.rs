@@ -47,6 +47,7 @@ mod shade;
 mod shot;
 mod slip;
 mod timepiece;
+pub mod typing;
 mod widgets;
 mod window;
 #[cfg(target_os = "linux")]
@@ -2763,7 +2764,12 @@ impl Launcher {
                 self.settings_touch(what, id, x, y)
             }
             Owner::App if self.native_front() => self.host_touch(what, id, x, y),
-            Owner::App => self.actions.push(Action::Finger(what, id, x, y)),
+            Owner::App => {
+                if what != Touch::Move {
+                    self.app_touched();
+                }
+                self.actions.push(Action::Finger(what, id, x, y))
+            }
             Owner::Shell => self.touch(what, x, y, t),
         }
     }
