@@ -36,7 +36,7 @@ serde_core 1.0.230
 serde_json 1.0.157
 syn 3.0.10
 zmij 1.0.23
-zvariant_utils 4.2.0
+zvariant_utils 4.2.1
 Used under: MIT
 --------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
@@ -4091,9 +4091,9 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ================================================================================
-zbus 5.19.0
+zbus 5.19.2
 zbus_names 4.3.5
-zvariant 5.15.1
+zvariant 5.15.2
 Used under: MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
