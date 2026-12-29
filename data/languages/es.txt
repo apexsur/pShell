@@ -1085,3 +1085,5 @@ Internet	Internet
 Music and video	Música y vídeo
 Office	Oficina
 Games	Juegos
+Only the icons	Solo los iconos
+With only the icons, or with none, the search bar is wide and at the very bottom.	Solo con los iconos, o sin dock, la barra de búsqueda es ancha y está abajo del todo.

@@ -515,6 +515,11 @@ fn dockless(cfg: &crate::config::Settings) -> bool {
     cfg.str("dockShape") == "none"
 }
 
+/// Its icons without anything behind them, as on a Pixel and with One UI. The search bar is below them.
+fn floating(cfg: &crate::config::Settings) -> bool {
+    cfg.str("dockShape") == "float"
+}
+
 /// The bar the dock is then: from side to side, and down to the edge.
 fn dock_bar(d: &Dims, w: i32, h: i32, k: f32) -> Rect {
     let top = d.dock.y - (8.0 * k).round() as i32;
@@ -975,14 +980,17 @@ impl Launcher {
         let sh = if searching { px(34.0) } else { 0 };
         let sw = px(if roomy { 128.0 } else { 108.0 });
         let search = Rect::new((w - sw) / 2, dock.y - px(18.0) - sh, sw, sh);
-        let (dock, search) = if dockless(cfg) {
+        let (dock, search) = if dockless(cfg) || (floating(cfg) && searching) {
             let foot = h - px(strip.max(10.0) + 12.0);
             let sh = if searching { px(52.0) } else { 0 };
             let sw = (w - 2 * px(24.0)).min(px(560.0));
-            (
-                Rect::new(margin, foot - sh, w - 2 * margin, 0),
-                Rect::new((w - sw) / 2, foot - sh, sw, sh),
-            )
+            let dock = if floating(cfg) {
+                let high = icon + px(20.0);
+                Rect::new(margin, foot - sh - px(4.0) - high, w - 2 * margin, high)
+            } else {
+                Rect::new(margin, foot - sh, w - 2 * margin, 0)
+            };
+            (dock, Rect::new((w - sw) / 2, foot - sh, sw, sh))
         } else {
             (dock, search)
         };
@@ -1006,7 +1014,7 @@ impl Launcher {
             } else {
                 122.0
             });
-        let dots = search.y - px(if searching { 14.0 } else { 8.0 });
+        let dots = search.y.min(dock.y) - px(if searching { 14.0 } else { 8.0 });
         let cols = if roomy {
             ((w - 2 * margin) / px(170.0)).clamp(4, 7)
         } else if wide {
@@ -1318,7 +1326,7 @@ impl Launcher {
             let m = (4.0 * self.k) as i32;
             let r = Rect::new(-m, r.y, w + 2 * m, r.h + m);
             glass(s, r, 0.0, t, self.k);
-        } else if !dock.is_empty() {
+        } else if !dock.is_empty() && !floating(&self.cfg) {
             let n = (dock.len() + self.more.len()) as i32;
             let r = dock_plate(&self.d, n, self.k);
             let radius = round::by(30.0 * self.k).min(r.h as f32 / 2.0);
@@ -1335,7 +1343,7 @@ impl Launcher {
             let r = self.d.search;
             glass(s, r, round::end(r.h), t, self.k);
             // The large one at the bottom starts at the left, as a field does.
-            let large = dockless(&self.cfg);
+            let large = dockless(&self.cfg) || floating(&self.cfg);
             let (glyph, size) = if large { (22.0, 16.0) } else { (16.0, 13.5) };
             let g = icons::glyph("search", (glyph * self.k) as i32, t.text);
             let hint = self

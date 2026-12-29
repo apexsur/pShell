@@ -341,11 +341,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                     &[
                         ("plate", "A plate"),
                         ("edge", "Edge to edge"),
+                        ("float", "Only the icons"),
                         ("none", "None"),
                     ],
                 ),
                 Say(
-                    "Without a dock the search bar is at the bottom, and the pages have more room.",
+                    "With only the icons, or with none, the search bar is wide and at the very bottom.",
                 ),
                 Switch("showGlance", "event", "Time and date", ""),
                 Switch("showSearch", "search", "Search bar", ""),

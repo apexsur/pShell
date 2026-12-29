@@ -1085,3 +1085,5 @@ Internet	Internet
 Music and video	Musik und Video
 Office	Büro
 Games	Spiele
+Only the icons	Nur die Symbole
+With only the icons, or with none, the search bar is wide and at the very bottom.	Nur mit Symbolen oder ganz ohne Dock liegt die Suchleiste breit am unteren Rand.

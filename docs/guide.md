@@ -262,8 +262,8 @@ it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device,
 - **Home screen > All apps:** *In a list* is the app drawer. *Sorted by purpose* shows them on cards, your own folders
   first: a large icon opens its app, the small ones and the name open the card. *On the home screen* gives every app a
   place on the pages, new ones too, and swiping up searches. Each way keeps its own home screen.
-- **Home screen > Dock:** *None* puts a wide search bar at the bottom, as on a Pixel. The apps of the dock come back
-  with it.
+- **Home screen > Dock:** *Only the icons* takes away what is behind them, with a wide search bar below as on a Pixel.
+  Turn the search bar off as well for the look of One UI. *None* takes the icons away too; they come back with the dock.
 - **Language:** the shell is in English, German, Spanish, French and Portuguese, and other programs use the same
   language from their next start. A few rare messages are still in English.
 - **Keyboard > Real keyboard:** the layout of a keyboard with a cable or over Bluetooth, with its dead keys and AltGr.

@@ -1085,3 +1085,5 @@ Internet	Internet
 Music and video	Musique et vidéo
 Office	Bureautique
 Games	Jeux
+Only the icons	Seulement les icônes
+With only the icons, or with none, the search bar is wide and at the very bottom.	Avec seulement les icônes, ou sans dock, la barre de recherche est large et tout en bas.

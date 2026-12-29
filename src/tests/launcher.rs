@@ -6280,6 +6280,31 @@ fn a_home_screen_without_a_dock() {
     }
 }
 
+/// Only what is behind the icons goes. They stay a dock, above a wide search bar or alone.
+#[test]
+fn a_dock_of_icons_alone() {
+    for (w, h) in [(320, 568), (412, 869), (869, 412), (1280, 800)] {
+        for search in [true, false] {
+            let set = |shape: &str| [("dockShape", shape.into()), ("showSearch", search.into())];
+            let plate = launcher(w, h, 0, &set("plate"));
+            let mut a = launcher(w, h, 0, &set("float"));
+            a.wait(0.5);
+            assert_eq!(a.l.dock(), plate.l.dock());
+            let (dock, bar, pages) = (a.l.d.dock, a.l.d.search, a.l.d.pages);
+            assert!(pages.y + pages.h <= a.l.d.dots && a.l.d.dots < dock.y);
+            assert!(a.l.d.rows >= 1 && dock.y + dock.h <= h);
+            assert!(search || bar.h == 0);
+            if bar.h > 0 {
+                assert!(bar.y >= dock.y + dock.h && bar.y + bar.h <= h);
+                let (x, y) = bar.middle();
+                assert_eq!(a.l.find(x, y).0, Hit::Search);
+            }
+            let (x, y) = a.l.dock_cell(0).middle();
+            assert_eq!(a.l.find(x, y).0, Hit::Dock(a.l.dock()[0].clone()));
+        }
+    }
+}
+
 #[test]
 fn a_real_keyboard_with_another_layout() {
     let mut a = launcher(412, 892, 0, &[("hardLayout", "de".into())]);
