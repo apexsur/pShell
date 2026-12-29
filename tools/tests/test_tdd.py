@@ -94,6 +94,29 @@ class Replay(unittest.TestCase):
 		self.commit_empty("fix: two" + WHY)
 		self.assertIn("still fails", "\n".join(self.check()))
 
+	def every_third(self):
+		"""A test that fails each third time, as one that two threads have to meet for."""
+		count = self.top.parent / "count"
+		count.touch()
+		(self.top / "src" / "lib.rs").write_text(
+			"#[test]\nfn meets() {\n"
+			f'\tlet n = std::fs::read("{count}").unwrap().len() + 1;\n'
+			f'\tstd::fs::write("{count}", vec![0; n]).unwrap();\n'
+			"\tassert!(n % 3 != 0);\n}\n"
+		)
+		self.commit("test: meets\n\nFailing-test: meets")
+
+	def test_a_race_that_only_shows_sometimes(self):
+		self.every_third()
+		(self.top / "src" / "lib.rs").write_text("#[test]\nfn meets() {}\n")
+		self.commit("fix: meets" + WHY)
+		self.assertEqual(self.check(), [])
+
+	def test_a_race_that_is_still_there(self):
+		self.every_third()
+		self.commit_empty("fix: meets" + WHY)
+		self.assertIn("still fails", "\n".join(self.check()))
+
 	def test_a_commit_that_does_not_compile(self):
 		(self.top / "src" / "lib.rs").write_text("#[test]\nfn two() { assert_eq!(missing(), 2); }\n")
 		self.commit("test: two\n\nFailing-test: two")
