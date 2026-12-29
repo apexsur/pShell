@@ -5,9 +5,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 arch=${1:-$(uname -m)}
-BIN=$(realpath "${BIN:-$(packaging/build.sh "$arch")}"); export BIN
-HELPER=$(realpath "${HELPER:-$(dirname "$BIN")/pshell-usb}"); export HELPER
-top=$(mktemp -d); trap 'rm -rf "$top"' EXIT
+BIN=$(realpath "${BIN:-$(packaging/build.sh "$arch")}")
+export BIN
+HELPER=$(realpath "${HELPER:-$(dirname "$BIN")/pshell-usb}")
+export HELPER
+top=$(mktemp -d)
+trap 'rm -rf "$top"' EXIT
 mkdir -p dist
 rpmbuild -bb --target "$arch" --define "_topdir $top" --define "_rpmdir $top/out" --define "here $PWD" \
 	--define "version_ $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" packaging/rpm/pshell.spec

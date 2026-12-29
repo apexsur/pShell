@@ -18,20 +18,20 @@ inline float sup(float2 p, float R) { float2 q = abs(p) / R; float n = 4.8; retu
 inline float smn(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 inline float smx(float a, float b, float k) { return -smn(-a, -b, k); }
 inline float tri(float2 p, float2 a, float2 b, float2 c) {
-    float2 e0 = b - a, e1 = c - b, e2 = a - c, v0 = p - a, v1 = p - b, v2 = p - c;
-    float2 q0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0., 1.), q1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0., 1.), q2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0., 1.);
-    float s = sign(e0.x * e2.y - e0.y * e2.x);
-    float2 d = min(min(float2(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)), float2(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))), float2(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
-    return -sqrt(d.x) * sign(d.y);
+	float2 e0 = b - a, e1 = c - b, e2 = a - c, v0 = p - a, v1 = p - b, v2 = p - c;
+	float2 q0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0., 1.), q1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0., 1.), q2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0., 1.);
+	float s = sign(e0.x * e2.y - e0.y * e2.x);
+	float2 d = min(min(float2(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)), float2(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))), float2(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
+	return -sqrt(d.x) * sign(d.y);
 }
 // A telephone's handset, open to the upper right. It is drawn straight and then bent around a point, so that its
 // back is one curve from end to end: `thick` is half of the grip, and the two cups only grow inwards.
 inline float handset(float2 q, float thick, float cup) {
-    float2 t = ro(q - float2(.055, .055), -45.), c = t - float2(0, .62); float R = 1.00;
-    float2 u = float2(abs(atan2(c.x, -c.y)) * R, R - length(c));
-    float grip = rb(u, float2(0, thick), float2(.78, thick), thick * .8), end = rb(u, float2(.78 - cup, .235), float2(cup, .235), .095);
-    // Where both end at the same line the soft joint would bulge, so that line cuts it.
-    return max(smn(grip, end, .15), rb(u, float2(0, .235), float2(.78, .235), .10)) * .86;
+	float2 t = ro(q - float2(.055, .055), -45.), c = t - float2(0, .62); float R = 1.00;
+	float2 u = float2(abs(atan2(c.x, -c.y)) * R, R - length(c));
+	float grip = rb(u, float2(0, thick), float2(.78, thick), thick * .8), end = rb(u, float2(.78 - cup, .235), float2(cup, .235), .095);
+	// Where both end at the same line the soft joint would bulge, so that line cuts it.
+	return max(smn(grip, end, .15), rb(u, float2(0, .235), float2(.78, .235), .10)) * .86;
 }
 // What both the carved and the flat icons have, with the round end `k` thicker or thinner.
 inline float cloud(float2 q) { return smn(smn(length(q - float2(-.24, -.08)) - .27, length(q - float2(.13, .04)) - .36, .06), rb(q, float2(0, -.24), float2(.62, .21), .20), .06); }

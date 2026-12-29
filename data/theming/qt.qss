@@ -1,5 +1,5 @@
 QPushButton { background: {secondaryContainer}; color: {onSecondaryContainer}; border: none;
-  border-radius: 18px; min-height: 36px; padding: 0 20px; }
+	border-radius: 18px; min-height: 36px; padding: 0 20px; }
 QPushButton:pressed { border-radius: 10px; background: {surfaceContainerHighest}; }
 QPushButton:default, QPushButton:checked { background: {primary}; color: {onPrimary}; }
 QPushButton:disabled { background: {surfaceContainerHigh}; color: {outline}; }
@@ -7,13 +7,13 @@ QPushButton:flat { background: transparent; color: {primary}; }
 QToolButton { background: transparent; color: {onSurfaceVariant}; border: none; border-radius: 12px; padding: 6px; }
 QToolButton:hover, QToolButton:checked { background: {secondaryContainer}; color: {onSecondaryContainer}; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: {surfaceContainerHighest}; color: {onSurface};
-  border: 2px solid {surfaceContainerHighest}; border-radius: 12px; min-height: 34px; padding: 0 10px;
-  selection-background-color: {primary}; selection-color: {onPrimary}; }
+	border: 2px solid {surfaceContainerHighest}; border-radius: 12px; min-height: 34px; padding: 0 10px;
+	selection-background-color: {primary}; selection-color: {onPrimary}; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: {primary}; }
 QPlainTextEdit, QTextEdit { background: {surfaceContainerLow}; color: {onSurface}; border: none; border-radius: 12px; padding: 6px; }
 QComboBox::drop-down { border: none; width: 28px; }
 QComboBox QAbstractItemView { background: {surfaceContainer}; color: {onSurface}; border: none;
-  selection-background-color: {secondaryContainer}; selection-color: {onSecondaryContainer}; }
+	selection-background-color: {secondaryContainer}; selection-color: {onSecondaryContainer}; }
 QSlider::groove:horizontal { background: {secondaryContainer}; height: 12px; border-radius: 6px; }
 QSlider::sub-page:horizontal { background: {primary}; border-radius: 6px; }
 QSlider::handle:horizontal { background: {primary}; width: 4px; margin: -10px 0; border-radius: 2px; }
@@ -24,7 +24,7 @@ QCheckBox::indicator { border-radius: 4px; }
 QRadioButton::indicator { border-radius: 10px; }
 QCheckBox::indicator:checked { background: {primary}; border-color: {primary}; image: url("{check}"); }
 QRadioButton::indicator:checked { border-color: {primary}; background: qradialgradient(cx:0.5, cy:0.5, radius:0.5,
-  fx:0.5, fy:0.5, stop:0 {primary}, stop:0.55 {primary}, stop:0.65 transparent); }
+	fx:0.5, fy:0.5, stop:0 {primary}, stop:0.55 {primary}, stop:0.65 transparent); }
 QTabWidget::pane { border: none; border-top: 1px solid {outlineVariant}; }
 QTabBar::tab { background: transparent; color: {onSurfaceVariant}; padding: 10px 16px; border: none; border-bottom: 3px solid transparent; }
 QTabBar::tab:selected { color: {primary}; border-bottom-color: {primary}; }

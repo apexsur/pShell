@@ -6,11 +6,13 @@ set -eu
 cd "$(dirname "$0")/.."
 arch=${1:-$(dpkg --print-architecture)}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
-BIN=${BIN:-$(packaging/build.sh "$arch")}; export BIN
+BIN=${BIN:-$(packaging/build.sh "$arch")}
+export BIN
 # A program that isn't static needs the C library it was built with, or a newer one.
 glibc=$(grep -ao 'GLIBC_2\.[0-9]*' "$BIN" | sed 's/GLIBC_//' | sort -uV | tail -1)
 libc=${glibc:+"libc6 (>= $glibc), libgcc-s1, "}
-root=$(mktemp -d); trap 'rm -rf "$root"' EXIT
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 DESTDIR=$root PREFIX=/usr PAM=common-auth packaging/install.sh
 mkdir "$root/DEBIAN"

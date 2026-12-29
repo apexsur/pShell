@@ -1,0 +1,29 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = tab
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# shfmt reads these.
+[[shell]]
+switch_case_indent = true
+
+# YAML doesn't allow tabs.
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# In a list, Markdown lines text up with spaces.
+[*.md]
+indent_style = unset
+
+# Kept as their authors wrote them, or spaces mean something there.
+[{LICENSE,LICENSES/**,packaging/licences.txt,packaging/copyright,data/protocols/**,data/keyboards.txt}]
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset
+insert_final_newline = unset

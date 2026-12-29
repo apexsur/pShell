@@ -16,13 +16,20 @@ lic=$prefix/${LICENCES:-share/doc/pshell}
 if [ -z "${PAM:-}" ]; then
 	for PAM in common-auth system-auth base-auth; do [ -e "/etc/pam.d/$PAM" ] && break; done
 fi
-account=$PAM; [ "$PAM" = common-auth ] && account=common-account
+account=$PAM
+[ "$PAM" = common-auth ] && account=common-account
 
 umask 022
-put() { mkdir -p "$dest$(dirname "$3")"; sed "s|@BIN@|$prefix/bin|g; s|@LIB@|$prefix/lib|g; s|@AUTH@|$PAM|g; s|@ACCOUNT@|$account|g" "$src/$2" >"$dest$3"; chmod "$1" "$dest$3"; }
+put() {
+	mkdir -p "$dest$(dirname "$3")"
+	sed "s|@BIN@|$prefix/bin|g; s|@LIB@|$prefix/lib|g; s|@AUTH@|$PAM|g; s|@ACCOUNT@|$account|g" "$src/$2" >"$dest$3"
+	chmod "$1" "$dest$3"
+}
 mkdir -p "$dest$prefix/bin" "$dest$share/pshell/wallpapers"
-cp "$bin" "$dest$prefix/bin/pshell"; chmod 755 "$dest$prefix/bin/pshell"
-cp "$src"/data/wallpapers/*.jpg "$dest$share/pshell/wallpapers/"; chmod 644 "$dest$share"/pshell/wallpapers/*
+cp "$bin" "$dest$prefix/bin/pshell"
+chmod 755 "$dest$prefix/bin/pshell"
+cp "$src"/data/wallpapers/*.jpg "$dest$share/pshell/wallpapers/"
+chmod 644 "$dest$share"/pshell/wallpapers/*
 put 755 session/pshell-session "$prefix/bin/pshell-session"
 # greetd's settings on systems from before the rename start it by its old name.
 for old in pshellmaterial pshellmaterial-session; do ln -sf "pshell${old#pshellmaterial}" "$dest$prefix/bin/$old"; done
@@ -35,7 +42,8 @@ put 644 session/90-pshell.rules "$prefix/lib/udev/rules.d/90-pshell.rules"
 if [ -e "$helper" ]; then
 	# The part that needs root. D-Bus and polkit look for these under /usr, not under /usr/local.
 	mkdir -p "$dest$prefix/lib/pshell"
-	cp "$helper" "$dest$prefix/lib/pshell/pshell-usb"; chmod 755 "$dest$prefix/lib/pshell/pshell-usb"
+	cp "$helper" "$dest$prefix/lib/pshell/pshell-usb"
+	chmod 755 "$dest$prefix/lib/pshell/pshell-usb"
 	put 644 session/usb/pshell-usb.service "$prefix/lib/systemd/system/pshell-usb.service"
 	put 644 session/usb/activation.service "$share/dbus-1/system-services/io.github.apexsur.pShell.Usb.service"
 	put 644 session/usb/bus.conf "$share/dbus-1/system.d/io.github.apexsur.pShell.Usb.conf"

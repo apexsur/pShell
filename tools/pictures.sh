@@ -5,41 +5,48 @@
 set -eu
 cd "$(dirname "$0")/.."
 shell=$(realpath "${1:-target/release/pshell}")
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/home/.local/share/applications" "$tmp/home/"{Documents,Downloads,Music,Pictures} "$tmp/bin" docs/pictures
 printf '[Desktop Entry]\nType=Application\nName=Arara\nExec=ara\nIcon=arara\nCategories=System;TerminalEmulator;\n' \
-    > "$tmp/home/.local/share/applications/arara.desktop"
-printf '#!/bin/sh\n' > "$tmp/bin/ara"; chmod +x "$tmp/bin/ara"
+	>"$tmp/home/.local/share/applications/arara.desktop"
+printf '#!/bin/sh\n' >"$tmp/bin/ara"
+chmod +x "$tmp/bin/ara"
 export HOME=$tmp/home USER=Maya PSHELL_STILL=1 PSHELL_WALLPAPERS=$PWD/data/wallpapers PATH=$PATH:$tmp/bin
 unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME XDG_PICTURES_DIR
 base='"setupDone":true,"knowsRecents":true,"blur":true,"home":["calculator","calendar","clock","files","gallery","music","notes","settings"],"dock":["phone","messages","arara"]'
 
 shot() { # name, size, app, steps, wallpaper, more settings
-    mkdir -p "$tmp/$1"
-    echo "{$base,\"wallpaper\":\"$5\"${6:-}}" > "$tmp/$1/settings.json"
-    "$shell" --state "$tmp/$1" --size "$2" --hand "status 88,0,4,4;clock;$4" --app-picture "$3" "$tmp/$1.png" > "$tmp/$1.log" 2>&1 \
-        || { cat "$tmp/$1.log"; return 1; }
+	mkdir -p "$tmp/$1"
+	echo "{$base,\"wallpaper\":\"$5\"${6:-}}" >"$tmp/$1/settings.json"
+	"$shell" --state "$tmp/$1" --size "$2" --hand "status 88,0,4,4;clock;$4" --app-picture "$3" "$tmp/$1.png" >"$tmp/$1.log" 2>&1 ||
+		{
+			cat "$tmp/$1.log"; return 1
+		}
 }
 desk() { # name, steps, wallpaper, more settings
-    mkdir -p "$tmp/$1"
-    echo "{$base,\"wallpaper\":\"$3\"${4:-}}" > "$tmp/$1/settings.json"
-    "$shell" --state "$tmp/$1" --size 1800x1125 --scale 1.25 --desktop --hand "$2" --picture "$tmp/$1.png" > "$tmp/$1.log" 2>&1 \
-        || { cat "$tmp/$1.log"; return 1; }
+	mkdir -p "$tmp/$1"
+	echo "{$base,\"wallpaper\":\"$3\"${4:-}}" >"$tmp/$1/settings.json"
+	"$shell" --state "$tmp/$1" --size 1800x1125 --scale 1.25 --desktop --hand "$2" --picture "$tmp/$1.png" >"$tmp/$1.log" 2>&1 ||
+		{
+			cat "$tmp/$1.log"; return 1
+		}
 }
 phone() { shot "$1" 780x1688 "${@:2}"; }
 # Several side by side, each on a device with a thin frame, on nothing, for light and dark pages.
 row() { # name, width of one, radius, names...
-    local out=$1 w=$2 r=$3 f=(); shift 3
-    for n in "$@"; do
-        local h; h=$(magick identify -format "%[fx:round(h*$w/w)]" "$tmp/$n.png")
-        magick -size "$((w + 16))x$((h + 16))" xc:none -fill '#3a4149' -draw "roundrectangle 0,0 $((w + 15)),$((h + 15)) $((r + 8)),$((r + 8))" \
-            -fill '#07090b' -draw "roundrectangle 2,2 $((w + 13)),$((h + 13)) $((r + 6)),$((r + 6))" \
-            \( "$tmp/$n.png" -alpha off -resize "${w}x$h!" \( -size "${w}x$h" xc:black -fill white -draw "roundrectangle 0,0 $((w - 1)),$((h - 1)) $r,$r" -alpha off \) \
-               -compose CopyOpacity -composite \) -compose Over -geometry +8+8 -composite "$tmp/$n-framed.png"
-        f+=("$tmp/$n-framed.png")
-    done
-    magick montage "${f[@]}" -background none -tile "${COLS:-$#}x" -geometry +10+10 "$tmp/row.png"
-    magick "$tmp/row.png" -quality 88 -define webp:method=6 "docs/pictures/$out.webp"
+	local out=$1 w=$2 r=$3 f=(); shift 3
+	for n in "$@"; do
+		local h
+		h=$(magick identify -format "%[fx:round(h*$w/w)]" "$tmp/$n.png")
+		magick -size "$((w + 16))x$((h + 16))" xc:none -fill '#3a4149' -draw "roundrectangle 0,0 $((w + 15)),$((h + 15)) $((r + 8)),$((r + 8))" \
+			-fill '#07090b' -draw "roundrectangle 2,2 $((w + 13)),$((h + 13)) $((r + 6)),$((r + 6))" \
+			\( "$tmp/$n.png" -alpha off -resize "${w}x$h!" \( -size "${w}x$h" xc:black -fill white -draw "roundrectangle 0,0 $((w - 1)),$((h - 1)) $r,$r" -alpha off \) \
+			-compose CopyOpacity -composite \) -compose Over -geometry +8+8 -composite "$tmp/$n-framed.png"
+		f+=("$tmp/$n-framed.png")
+	done
+	magick montage "${f[@]}" -background none -tile "${COLS:-$#}x" -geometry +10+10 "$tmp/row.png"
+	magick "$tmp/row.png" -quality 88 -define webp:method=6 "docs/pictures/$out.webp"
 }
 home='home 0.05;wait 1.2'
 steel=harpia
@@ -75,6 +82,6 @@ row tablet 1000 24 tablet1 tablet2
 row desktop 1000 14 desk1 desk2
 i=0
 for n in plumage andes andes-day southern-cross lenses mosaic dunes terraces sol tide leaves dahlia arcs moonrise; do
-    magick "data/wallpapers/$n-tall.jpg" "$tmp/wall$((i += 1)).png"
+	magick "data/wallpapers/$n-tall.jpg" "$tmp/wall$((i += 1)).png"
 done
 COLS=7 row wallpapers 270 32 wall{1..14}

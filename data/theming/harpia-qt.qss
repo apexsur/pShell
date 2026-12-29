@@ -1,21 +1,21 @@
 QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {surfaceContainerHighest}, stop:1 {secondaryContainer});
-  color: {onSurface}; border: 1px solid {edge}; border-radius: 16px; min-height: 30px; padding: 0 18px; }
+	color: {onSurface}; border: 1px solid {edge}; border-radius: 16px; min-height: 30px; padding: 0 18px; }
 QPushButton:pressed { background: {surfaceContainerHigh}; border-radius: 16px; }
 QPushButton:default, QPushButton:checked { border: none; min-height: 32px; color: {onPrimary};
-  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {primaryLit}, stop:0.5 {primary}, stop:1 {primaryDeep}); }
+	background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {primaryLit}, stop:0.5 {primary}, stop:1 {primaryDeep}); }
 QPushButton:disabled { background: {surfaceContainer}; color: {outline}; border-color: {surfaceContainerHigh}; }
 QPushButton:flat { background: transparent; border: none; color: {onSurface}; }
 QToolButton:hover, QToolButton:checked { background: {surfaceContainerHighest}; color: {onSurface}; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: {surfaceContainerHigh}; border: 1px solid {surfaceContainerHigh};
-  border-radius: 16px; min-height: 30px; padding: 0 12px; }
+	border-radius: 16px; min-height: 30px; padding: 0 12px; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: {primary}; }
 QPlainTextEdit, QTextEdit { background: {surfaceContainer}; border-radius: 14px; }
 QComboBox QAbstractItemView { background: {surfaceContainerHigh}; }
 QSlider::groove:horizontal { background: {surfaceContainerHighest}; height: 6px; border-radius: 3px; }
 QSlider::sub-page:horizontal { border-radius: 3px;
-  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primaryDeep}, stop:1 {primaryLit}); }
+	background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primaryDeep}, stop:1 {primaryLit}); }
 QSlider::handle:horizontal { width: 18px; margin: -6px 0; border-radius: 9px;
-  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {primaryLit}, stop:1 {primaryDeep}); }
+	background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {primaryLit}, stop:1 {primaryDeep}); }
 QProgressBar { background: {surfaceContainerHighest}; }
 QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {primaryDeep}, stop:1 {primaryLit}); }
 QTabBar::tab:selected { color: {onSurface}; }
