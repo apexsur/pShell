@@ -337,4 +337,10 @@ mod tests {
 		assert_eq!(number(1e20), "1.0000e20");
 		assert_eq!(number(f64::NAN), "–");
 	}
+	#[test]
+	fn what_rounds_up_to_a_limit_is_written_like_it() {
+		assert_eq!(number(9.999999e-7), "0.000001", "as one millionth is");
+		assert_eq!(number(999_999_999_999_999.9), "1.0000e15");
+		assert_eq!(number(99.999999), "100");
+	}
 }
