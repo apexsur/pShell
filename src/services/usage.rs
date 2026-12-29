@@ -68,6 +68,12 @@ fn memory(info: &str) -> ((u64, u64), (u64, u64)) {
     )
 }
 
+/// Used and all of the memory.
+pub fn memory_now() -> Option<(u64, u64)> {
+    let m = memory(&std::fs::read_to_string("/proc/meminfo").ok()?).0;
+    (m.1 > 0).then_some(m)
+}
+
 /// The name, the ticks and the pages in memory. The name may have spaces and brackets of its own.
 fn process(stat: &str) -> Option<(String, u64, u64)> {
     let (a, b) = (stat.find('(')?, stat.rfind(')')?);

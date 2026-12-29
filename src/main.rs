@@ -585,6 +585,10 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 opens: true,
                 urgent: false,
             }),
+            ("widgets", _) => {
+                l.widget_picker();
+                wait(l, 1.0);
+            }
             ("icons", _) => {
                 l.open_dress();
                 wait(l, 1.0);

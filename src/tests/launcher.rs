@@ -3145,6 +3145,15 @@ fn widgets_can_be_added_moved_resized_and_restored() {
         a.press(x + a.l.over_at.x as f32, y + a.l.over_at.y as f32);
         a.wait(0.5);
     };
+    // From the pictures of all of them, which close then.
+    let pick = |a: &mut Hand, key: &str| {
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@prefs"));
+        let i = gallery().position(|k| k.0 == key).unwrap();
+        a.choose((99, i as i64));
+        a.wait(1.0);
+        assert_eq!(a.l.front(), None);
+    };
     let cell = |a: &Hand, column, row| {
         let (x, y) =
             a.l.cell(Place {
@@ -3158,7 +3167,7 @@ fn widgets_can_be_added_moved_resized_and_restored() {
     let wallpaper = (27.0, (a.l.d.status + 30) as f32);
     hold(&mut a, wallpaper);
     choose(&mut a, Do::WidgetPicker);
-    choose(&mut a, Do::AddWidget(widgets::Kind::Clock));
+    pick(&mut a, "clock");
     assert_eq!(a.l.widgets.layout[0].kind, widgets::Kind::Clock);
     let clock_at = cell(&a, 0, 0);
     hold(&mut a, clock_at);
@@ -3174,7 +3183,7 @@ fn widgets_can_be_added_moved_resized_and_restored() {
 
     hold(&mut a, wallpaper);
     choose(&mut a, Do::WidgetPicker);
-    choose(&mut a, Do::AddWidget(widgets::Kind::Agenda));
+    pick(&mut a, "agenda");
     assert_eq!(a.l.widgets.layout[1].kind, widgets::Kind::Agenda);
     let event = crate::native::agenda::Event {
         id: 1,
@@ -3880,8 +3889,10 @@ fn the_player_widget_plays_and_pauses() {
     let (x, y) = (c.x + c.w / 2, a.l.d.pages.y + c.y + c.h / 2);
     let (_, r) = a.l.widget_hit(x as f32, y as f32).unwrap();
     a.l.actions();
-    let plays = |a: &mut Hand, x: i32| {
-        a.press(x as f32, (r.y + r.h / 2) as f32);
+    let plays = |a: &mut Hand, what: &str| {
+        let all = a.l.music_buttons(r);
+        let (x, y) = all.iter().find(|b| b.1 == what).unwrap().0.middle();
+        a.press(x, y);
         a.wait(0.1);
         let all = a.l.actions();
         all.into_iter().find_map(|x| match x {
@@ -3889,8 +3900,111 @@ fn the_player_widget_plays_and_pauses() {
             _ => None,
         })
     };
-    assert_eq!(plays(&mut a, r.x + r.w - 30), Some("Next"));
-    assert_eq!(plays(&mut a, r.x + r.w - 75), Some("PlayPause"));
+    for what in ["Previous", "PlayPause", "Next"] {
+        assert_eq!(plays(&mut a, what), Some(what));
+    }
+    // Beside the title when it is low, below it when there is room.
+    let low = a.l.music_buttons(Rect::new(0, 0, 300, 80));
+    assert!(low.iter().all(|b| b.0.x > 150 && b.0.y + b.0.h <= 80));
+    let high = a.l.music_buttons(Rect::new(0, 0, 300, 160));
+    assert!(high.iter().all(|b| b.0.y > 100) && high[0].0.x < 100);
+}
+
+/// Puts one widget of this size on an empty home screen and says where it is.
+fn one_widget(a: &mut Hand, kind: &str, width: usize, height: usize) -> Rect {
+    a.l.cfg.all.insert("home".into(), serde_json::json!([]));
+    let tile = serde_json::json!([{"kind": kind, "page": 0, "column": 0, "row": 0, "width": width, "height": height}]);
+    a.l.cfg.all.insert("widgets".into(), tile);
+    a.l.reload();
+    a.wait(0.2);
+    let c = a.l.cell(a.l.widgets.layout[0].place);
+    let (x, y) = c.middle();
+    a.l.widget_hit(x, y + a.l.d.pages.y as f32).unwrap().1
+}
+
+#[test]
+fn a_tall_player_widget_seeks() {
+    let mut a = launcher(412, 892, 0, &[]);
+    a.l.set_media(Some(Media {
+        pos: 10.0,
+        len: 200.0,
+        title: "Aria".into(),
+        artist: String::new(),
+        playing: true,
+        art: None,
+    }));
+    let r = one_widget(&mut a, "music", 4, 2);
+    a.l.actions();
+    let line = a.l.music_line_of(r).unwrap();
+    a.press((line.x + line.w / 2) as f32, (line.y + line.h / 2) as f32);
+    a.wait(0.1);
+    let to = a.l.actions().into_iter().find_map(|x| match x {
+        Action::Seek(to) => Some(to),
+        _ => None,
+    });
+    assert!(to.is_some_and(|t| (t - 100.0).abs() < 2.0), "{to:?}");
+    // The line goes on by itself, and nothing else is painted for it.
+    let before = a.l.redraws;
+    a.wait(10.0);
+    a.l.widget_song_goes();
+    let painted = a.l.redraws - before;
+    assert_eq!(painted, (r.w * r.h) as u64);
+    let before = a.l.redraws;
+    a.l.widget_song_goes();
+    assert_eq!(a.l.redraws, before);
+    // The buttons are below it.
+    a.press((r.x + r.w / 2) as f32, (r.y + r.h - 30) as f32);
+    a.wait(0.1);
+    assert!(a.l.actions().contains(&Action::Play("PlayPause")));
+}
+
+#[test]
+fn a_task_is_ticked_off_in_the_widget() {
+    let (mut a, d) = pinned("ticks", 412, 892);
+    a.l.lock.on = false;
+    std::fs::create_dir_all(d.join("apps")).unwrap();
+    let file = d.join("apps/tasks.json");
+    std::fs::write(&file, r#"[{"text":"Milk","more":7},{"text":"Bread"}]"#).unwrap();
+    let r = one_widget(&mut a, "tasks", 4, 2);
+    assert_eq!(a.l.widgets_tasks(), ["Milk", "Bread"]);
+    // The ring of the first.
+    a.press((r.x + 22) as f32, (r.y + 44 + 12) as f32);
+    a.wait(0.3);
+    assert_eq!(a.l.widgets_tasks(), ["Bread"]);
+    let now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    // What it doesn't know is still there.
+    assert_eq!(
+        (&now[0]["done"], &now[0]["more"]),
+        (&true.into(), &7.into())
+    );
+    assert_eq!(a.l.front(), None);
+    // Its text opens the list.
+    a.press((r.x + 120) as f32, (r.y + 44 + 12) as f32);
+    a.wait(0.8);
+    assert_eq!(a.l.front(), Some("@tasks"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn every_widget_at_every_size() {
+    let mut a = launcher(320, 568, 0, &[]);
+    a.l.widgets.gallery = true;
+    a.l.refresh_widgets();
+    for (key, _) in gallery() {
+        for (w, h) in [
+            (40, 20),
+            (74, 30),
+            (150, 60),
+            (150, 150),
+            (300, 80),
+            (300, 300),
+            (900, 200),
+        ] {
+            let r = Rect::new(0, 0, w, h);
+            a.l.paint_widget(Id::Base, widgets::Kind::named(key).unwrap(), r, None);
+        }
+    }
 }
 
 /// The middle of a button in the strip: 0 to 2 from the left.

@@ -139,12 +139,15 @@ Its own screenshots do.
 
 ## Home widgets
 
-Hold the wallpaper, choose **Widgets**, then select one: clock, agenda, weather, tasks, battery or music. Hold a
+Hold the wallpaper, choose **Widgets**, then tap one of the pictures: clock, dial clock, weather, agenda, month,
+tasks, now playing, photos, note, battery, or storage and memory. Most show more when they are larger: weather its next
+hours and days, now playing a line to seek with. Hold a
 widget to move, resize or remove it. Drag it by its body to move it, or choose **Resize** and
 drag or tap the new bottom-right cell. Hold a moving widget by a side of the screen to change
 pages. A highlighted rectangle shows a valid destination. Tap outside the grid to cancel.
 
-The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
+The ring before a task ticks it off. Photos takes another of your pictures every hour, and Note shows the first of your
+notes. The Clock opens the Clock app. The Agenda shows events from the built-in Calendar and opens
 the selected event on tap. Weather asks for news now and then while it is shown. Positions and sizes are saved per user. If rotation temporarily
 leaves less room, the widgets fit the available grid and recover their saved layout when you
 rotate back.

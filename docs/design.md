@@ -139,5 +139,5 @@ in an unlocked session outside setup.
 
     pshell --size 1440x3040 --app-picture files out.png --hand "tap 300,900; wait 1"
 
-`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `recents`, `lock`, `button`, `ring`,
+`--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `widgets`, `recents`, `lock`, `button`, `ring`,
 `sms`, `note`, `music`, `wait`.

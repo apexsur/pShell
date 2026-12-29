@@ -219,6 +219,12 @@ impl Launcher {
                         Change::Volume(v) => y.volume = Some(v),
                         Change::Torch(v) => y.torch = Some(v),
                         Change::Keep(_) => y.display.left = None,
+                        Change::Widget(key) => {
+                            if let Some(k) = widgets::Kind::named(key).filter(|_| !self.pane) {
+                                self.add_widget(k);
+                            }
+                            continue;
+                        }
                         Change::Forget => {
                             self.forget_words();
                             continue;

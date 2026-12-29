@@ -59,12 +59,18 @@ fn uptime() -> Option<f64> {
 const NAP: f64 = 6.0;
 
 /// How many pixels of the line are lit.
-fn line_lit(r: Rect, part: f32, k: f32) -> i32 {
+pub(super) fn line_lit(r: Rect, part: f32, k: f32) -> i32 {
     let knob = (12.0 * k).round() as i32;
     knob + ((r.w - knob) as f32 * part).round() as i32
 }
 /// How much of a song is over. Returns how wide it is lit.
-fn song_line(s: &mut Surface, r: Rect, part: f32, t: &crate::draw::theme::Theme, k: f32) -> i32 {
+pub(super) fn song_line(
+    s: &mut Surface,
+    r: Rect,
+    part: f32,
+    t: &crate::draw::theme::Theme,
+    k: f32,
+) -> i32 {
     let (high, knob) = ((4.0 * k).round() as i32, (12.0 * k).round() as i32);
     let mid = r.y + r.h / 2;
     let line = Rect::new(r.x, mid - high / 2, r.w, high);

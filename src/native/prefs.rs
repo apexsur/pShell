@@ -692,6 +692,7 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
         "Font" => ("Font", &[]),
         "Hidden" => ("Hidden apps", &[]),
         "Folder" => ("Folder", &[]),
+        "Widgets" => ("Widgets", &[]),
         "IconPicker" => ("Choose an app", &[]),
         "Apps" => ("Apps", &[]),
         "Bluetooth" => ("Bluetooth", &[]),
@@ -746,6 +747,7 @@ const GROUP: u16 = 95; // a folder for the app; -1 is none
 const NAMED: u16 = 96; // the name is typed
 const MEMBER: u16 = 97; // an app, in the folder or not
 const UNGROUP: u16 = 98;
+const WIDGET: u16 = 99;
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -880,7 +882,7 @@ pub struct Prefs {
     badges_for: (i32, bool),
 }
 
-pub const PAGES: [&str; 25] = [
+pub const PAGES: [&str; 26] = [
     "Network",
     "Bluetooth",
     "Display",
@@ -906,6 +908,7 @@ pub const PAGES: [&str; 25] = [
     "Font",
     "Hidden",
     "Folder",
+    "Widgets",
 ];
 
 fn press(title: &str, look: Look, m: Msg) -> (String, Look, Msg) {
@@ -2504,6 +2507,23 @@ impl App for Prefs {
             "Font" => self.font_page(&mut body, cx),
             "Hidden" => self.hidden_page(&mut body, cx),
             "Folder" => self.folder_page(&mut body, cx),
+            "Widgets" => {
+                let one = |(i, (key, title)): (usize, (&str, &str))| Cell {
+                    pic: cx.signs.get(&format!("widget {key}")).cloned(),
+                    label: title.into(),
+                    msg: Some((WIDGET, i as i64)),
+                    ..Default::default()
+                };
+                body.push(Item::Cells {
+                    cols: ((cx.size.0 / 180.0) as i32).clamp(2, 5),
+                    high: 138.0,
+                    gap: 12.0,
+                    list: crate::launcher::gallery().enumerate().map(one).collect(),
+                });
+                body.push(Item::text(
+                    "Tap one to put it on the home screen. Hold it there to move it or make it larger: most show more then.",
+                ));
+            }
             "Users" => {
                 body.push(Item::Head("People on this device".into()));
                 body.extend(self.people.iter().enumerate().map(|(i, p)| {
@@ -2881,6 +2901,12 @@ impl App for Prefs {
                     cx.out.push(Out::Go("app", a.id.clone()));
                 }
             }
+            WIDGET => {
+                if let Some((key, _)) = crate::launcher::gallery().nth(at) {
+                    cx.out.push(Out::Close);
+                    cx.change(Change::Widget(key));
+                }
+            }
             GROUP => {
                 let all = config::groups(cx.cfg);
                 let to = all.get(at).filter(|_| n >= 0).map(|g| g.0.as_str());
@@ -3184,7 +3210,9 @@ impl App for Prefs {
             // Back from a search first leaves the search.
             self.query.clear();
             cx.focus(None);
-        } else if self.page == "Folder" || self.from.is_empty() && self.two_panes(cx) {
+        } else if matches!(self.page, "Folder" | "Widgets")
+            || self.from.is_empty() && self.two_panes(cx)
+        {
             cx.out.push(Out::Close);
         } else if self.from.is_empty() {
             cx.out.push(Out::Go("settings", String::new()));

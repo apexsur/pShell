@@ -56,6 +56,17 @@ pub fn left(dir: &Path) -> Option<Vec<Task>> {
     let all = read(&std::fs::read_to_string(dir.join("apps/tasks.json")).ok()?)?;
     Some(open(&all).into_iter().map(|i| all[i].clone()).collect())
 }
+/// Ticks one off, from the widget. What this app doesn't know in the file stays as it is.
+pub fn tick(dir: &Path, task: &Task) -> std::io::Result<()> {
+    let file = dir.join("apps/tasks.json");
+    let mut all: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    let one = |v: &Value| read(&json!([v]).to_string()).is_some_and(|l| l.first() == Some(task));
+    if let Some(v) = all.iter_mut().find(|v| one(v)) {
+        v["done"] = true.into();
+        super::write(&file, Value::Array(all).to_string().as_bytes())?;
+    }
+    Ok(())
+}
 /// "Today", "Friday" or "4 Jan".
 pub fn when(d: NaiveDate, today: NaiveDate) -> String {
     match (d - today).num_days() {
@@ -192,6 +203,10 @@ impl Tasks {
 
 impl App for Tasks {
     fn opened(&mut self, _: &str, cx: &mut Cx) {
+        // The widget may have ticked one off meanwhile.
+        if self.now.is_none() && !self.changed {
+            self.read = false;
+        }
         self.load(cx);
     }
     fn view(&mut self, cx: &Cx) -> View {

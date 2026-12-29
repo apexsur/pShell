@@ -22,6 +22,14 @@ fn text(v: &Value) -> &str {
     v.get("text").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The first note, for the widget.
+pub fn first(dir: &std::path::Path) -> Option<String> {
+    let all = std::fs::read_to_string(dir.join("apps/notes.json")).ok()?;
+    let all: Vec<Value> = serde_json::from_str(&all).ok()?;
+    let mut texts = all.iter().map(|v| text(v).trim());
+    texts.find(|t| !t.is_empty()).map(str::to_owned)
+}
+
 impl Notes {
     fn read(&mut self, cx: &Cx) {
         if std::mem::replace(&mut self.read, true) {
@@ -58,6 +66,18 @@ impl Notes {
 }
 
 impl App for Notes {
+    /// "first" from the widget: that note, or a new one.
+    fn opened(&mut self, what: &str, cx: &mut Cx) {
+        if what == "first" {
+            self.finish(cx);
+            self.read(cx);
+            if self.all.is_empty() && !self.broken {
+                self.tap((NEW, 0), cx);
+            } else if !self.all.is_empty() {
+                self.now = Some(0);
+            }
+        }
+    }
     fn view(&mut self, cx: &Cx) -> View {
         self.read(cx);
         if let Some(i) = self.now {

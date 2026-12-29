@@ -59,6 +59,7 @@ pub use pop::Media;
 pub use radio::Which;
 pub use radio::{News, Radio};
 pub use shade::{Change, Note, System};
+pub use widgets::gallery;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Id {
@@ -232,7 +233,6 @@ enum Do {
     AllApps,
     Recent,
     WidgetPicker,
-    AddWidget(widgets::Kind),
     EditWidget(usize, widgets::EditKind),
     RemoveWidget(usize),
     Open(String),
@@ -870,6 +870,9 @@ impl Launcher {
                 let s = signs::battery(&mut self.text, style, 76, false, k, ink);
                 add("batteryStyle", style, s);
             }
+        }
+        if self.widgets.gallery {
+            self.draw_gallery();
         }
     }
 
@@ -2387,7 +2390,6 @@ impl Launcher {
             Do::AllApps => self.sheet.go(self.h as f32, 0.0),
             Do::Recent => self.open_recents(),
             Do::WidgetPicker => self.widget_picker(),
-            Do::AddWidget(kind) => self.add_widget(kind),
             Do::EditWidget(index, kind) => self.edit_widget(index, kind, (0, 0)),
             Do::RemoveWidget(index) => self.remove_widget(index),
             Do::Open(id) => self.launch(&id),
@@ -3589,6 +3591,7 @@ impl Launcher {
                 self.draw_pages();
             }
         }
+        self.widget_song_goes();
         if self.now != time || self.date.0 != day {
             (self.now, self.date) = (time.into(), (day.into(), date.into()));
             self.status_changed();
@@ -4047,6 +4050,10 @@ impl Launcher {
     /// Gives back what only the last movement needed. It is drawn again when something moves next, as it is
     /// every time.
     fn trim(&mut self) {
+        if self.widgets.gallery && self.front() != Some("@prefs") {
+            self.widgets.gallery = false;
+            self.signs.clear();
+        }
         let mut idle = vec![];
         if !self.opened() && self.sheet.x == 0.0 {
             // The home screen as the app list blurs it, twice as high as the screen.

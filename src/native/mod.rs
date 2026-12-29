@@ -129,7 +129,7 @@ mod gallery;
 mod mines;
 mod monitor;
 mod music;
-mod notes;
+pub mod notes;
 mod phone;
 pub mod pictures;
 mod prefs;
@@ -142,7 +142,7 @@ pub mod tasks;
 pub mod weather;
 
 #[cfg(test)]
-pub const PREFS: [&str; 25] = prefs::PAGES;
+pub const PREFS: [&str; 26] = prefs::PAGES;
 
 /// The app with this id, if it is one of ours.
 pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {

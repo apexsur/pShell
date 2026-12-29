@@ -55,6 +55,63 @@ fn paint(w: f32, h: f32, k: f32, rgb: u32, f: impl Fn(f32, f32) -> f32) -> Surfa
     s
 }
 
+/// A ring of `px` pixels, lit from the top on for this part. The thickness is a part of its size.
+pub fn ring(part: f32, px: i32, thick: f32, rgb: u32) -> Surface {
+    use std::f32::consts::TAU;
+    let (r, w) = (0.5, thick);
+    let part = part.clamp(0.0, 1.0);
+    // Its ends are round: a dot at each.
+    let end = |turn: f32| {
+        let a = turn * TAU;
+        (0.5 + (r - w / 2.0) * a.sin(), 0.5 - (r - w / 2.0) * a.cos())
+    };
+    let (a, b) = (end(0.0), end(part));
+    paint(1.0, 1.0, px as f32, rgb, |x, y| {
+        let (dx, dy) = (x - 0.5, y - 0.5);
+        let on = (r - w..=r).contains(&dx.hypot(dy));
+        let near = |p: (f32, f32)| (x - p.0).hypot(y - p.1) <= w / 2.0;
+        let turn = dx.atan2(-dy).rem_euclid(TAU) / TAU;
+        let lit = part > 0.0 && (on && turn <= part || near(a) || near(b));
+        if lit {
+            1.0
+        } else if on {
+            0.16
+        } else {
+            0.0
+        }
+    })
+}
+
+/// The marks of a dial, or its two hands.
+pub fn dial(px: i32, rgb: u32) -> Surface {
+    use std::f32::consts::TAU;
+    paint(1.0, 1.0, px as f32, rgb, |x, y| {
+        let (dx, dy) = (x - 0.5, y - 0.5);
+        let far = dx.hypot(dy);
+        let turn = dx.atan2(-dy).rem_euclid(TAU) / TAU * 12.0;
+        let n = turn.round();
+        let beside = ((turn - n) / 12.0 * TAU).sin().abs() * far;
+        let main = n as i32 % 3 == 0;
+        let (from, wide) = if main { (0.40, 0.012) } else { (0.43, 0.007) };
+        match (from..=0.475).contains(&far) && beside <= wide {
+            true if main => 1.0,
+            true => 0.45,
+            false => 0.0,
+        }
+    })
+}
+/// `turn` from 0 to 1, and how long and thick it is, as parts of the dial's size.
+pub fn pointer(px: i32, turn: f32, long: f32, thick: f32, rgb: u32) -> Surface {
+    let a = turn * std::f32::consts::TAU;
+    let (sx, sy) = (a.sin(), -a.cos());
+    paint(1.0, 1.0, px as f32, rgb, |x, y| {
+        let (dx, dy) = (x - 0.5, y - 0.5);
+        let along = (dx * sx + dy * sy).clamp(-0.07, long);
+        let off = (dx - along * sx).hypot(dy - along * sy);
+        if off <= thick { 1.0 } else { 0.0 }
+    })
+}
+
 /// Whether a point is in a rectangle with round corners.
 fn in_round(x: f32, y: f32, [l, t, w, h]: [f32; 4], r: f32) -> bool {
     let r = r.min(w / 2.0).min(h / 2.0);

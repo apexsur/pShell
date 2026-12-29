@@ -641,6 +641,7 @@ impl Launcher {
             .map_while(|k| {
                 let h = self.px(match k {
                     widgets::Kind::Clock => 132.0,
+                    k if k.square() => 156.0,
                     widgets::Kind::Agenda | widgets::Kind::Tasks => 156.0,
                     _ => 84.0,
                 });

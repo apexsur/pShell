@@ -40,6 +40,8 @@ pub(super) enum Side {
 pub enum Change {
     /// The words the keyboard learned.
     Forget,
+    /// Puts a widget of this kind on the home screen.
+    Widget(&'static str),
     /// Plays an event's sound once, as it was chosen.
     Hear(&'static str),
     Refresh,
