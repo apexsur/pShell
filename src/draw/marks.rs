@@ -454,6 +454,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn lines_stay_in_their_bounds() {
 		for tool in [
 			Tool::Pen,
@@ -542,6 +543,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn pictures_are_shown_at_any_size() {
 		let mut p = white(40, 30);
 		for (i, c) in p.px.iter_mut().enumerate() {

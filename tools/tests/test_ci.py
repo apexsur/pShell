@@ -19,7 +19,7 @@ class Needs(unittest.TestCase):
 		self.assertEqual(self.needs(["data/keyboards.txt"]), {"code"})
 
 	def test_the_queue_does_everything(self):
-		self.assertEqual(self.needs(["src/main.rs"], "merge_group"), {"code", "memory", "packages"})
+		self.assertEqual(self.needs(["src/main.rs"], "merge_group"), {"code", "packages"})
 
 	def test_failing_tests_are_replayed_once(self):
 		red = ["test: a\n\nFailing-test: t::a", "fix: a\n\nWhy."]
@@ -35,12 +35,18 @@ class Needs(unittest.TestCase):
 		self.assertEqual(self.needs(["deny.toml"]), {"deps"})
 
 	def test_workflows_and_tools_check_themselves(self):
-		for name in [".github/workflows/check.yml", ".github/actions/prepare/action.yml", "tools/dev", "tools/ci.py"]:
+		for name in [
+			".github/workflows/check.yml",
+			".github/workflows/sanitizers.yml",
+			".github/actions/prepare/action.yml",
+			"tools/dev",
+			"tools/nightly/rust-toolchain.toml",
+		]:
 			self.assertIn("code", self.needs([name]), name)
 
 	def test_everything_without_a_change_to_look_at(self):
 		for event in ["push", "schedule", "workflow_dispatch"]:
-			self.assertEqual(self.needs([], event), {"code", "deps", "memory", "packages"})
+			self.assertEqual(self.needs([], event), {"code", "deps", "packages"})
 
 
 class Parts(unittest.TestCase):
@@ -49,13 +55,8 @@ class Parts(unittest.TestCase):
 	)
 
 	def test_each_test_is_in_one_part(self):
-		parts = [ci.part(self.LIST, f"{i}/3") for i in (1, 2, 3)]
+		parts = [ci.part(self.LIST, i, 3) for i in (1, 2, 3)]
 		self.assertEqual(parts, [["a::one", "c::four"], ["a::two"], ["b::three"]])
-
-	def test_a_part_that_isnt_there(self):
-		for bad in ("0/2", "3/2", "2", "a/b"):
-			with self.assertRaises(ValueError):
-				ci.part(self.LIST, bad)
 
 
 if __name__ == "__main__":

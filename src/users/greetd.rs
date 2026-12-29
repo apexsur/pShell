@@ -59,6 +59,7 @@ fn talk(mut s: UnixStream, user: &str, secret: &str, cmd: &[&str]) -> Result<(),
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 fn logging_in() {
 	let serve = |mut s: UnixStream| {
 		let mut seen = vec![];

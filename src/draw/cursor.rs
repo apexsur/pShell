@@ -104,6 +104,10 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(
+		miri,
+		ignore = "tiny-skia compares addresses of functions, which Miri varies"
+	)]
 	fn every_pointer_can_be_seen_but_the_hidden_one() {
 		use Shape::*;
 		for s in [

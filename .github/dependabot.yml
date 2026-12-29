@@ -34,6 +34,17 @@ updates:
       prefix: build
       include: scope
 
+  # The nightly for Miri and the sanitizers. There is a new one every day, so once a month is enough.
+  - package-ecosystem: rust-toolchain
+    directory: /tools/nightly
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+
   - package-ecosystem: github-actions
     directories: [/, /.github/actions/*]
     patterns: ["*"]

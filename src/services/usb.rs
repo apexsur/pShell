@@ -190,6 +190,8 @@ impl Usb {
 			from: e.from,
 			size: I::size,
 		};
+		// Before the computer hears anything: what changes from now on is news for it.
+		let locked = self.shared.locked.load(SeqCst);
 		let talk = {
 			let r = Responder::new(bulk, names, root, self.shared.clone());
 			let (shared, ended) = (self.shared.clone(), ended.clone());
@@ -200,7 +202,7 @@ impl Usb {
 		// With musl this is a pointer, elsewhere already the same number.
 		#[allow(clippy::unnecessary_cast)]
 		let number = talk.as_pthread_t() as libc::pthread_t;
-		let why = self.watch(line, &news, number);
+		let why = self.watch(line, &news, number, locked);
 		ended.store(true, SeqCst);
 		self.over(turn, &why);
 		// The helper takes the endpoints away, which wakes whoever still waits at one.
@@ -210,10 +212,16 @@ impl Usb {
 		}
 	}
 
-	/// Listens to the helper, and looks at what else ends it. Says why it ended.
-	fn watch(&self, mut line: UnixStream, news: &Sender<Vec<u8>>, talk: libc::pthread_t) -> String {
+	/// Listens to the helper, and looks at what else ends it. Says why it ended. `locked` is how the screen was when
+	/// the computer got its first answer.
+	fn watch(
+		&self,
+		mut line: UnixStream,
+		news: &Sender<Vec<u8>>,
+		talk: libc::pthread_t,
+		mut locked: bool,
+	) -> String {
 		let _ = line.set_read_timeout(Some(Duration::from_millis(250)));
-		let mut locked = self.shared.locked.load(SeqCst);
 		let mut b = [0; 256];
 		loop {
 			match line.read(&mut b) {
@@ -462,7 +470,8 @@ mod tests {
 		let pair = || UnixStream::pair().unwrap();
 		let ((helper, line), (from, i), (to, o), (news, e)) = (pair(), pair(), pair(), pair());
 		for s in [&from, &news, &helper] {
-			s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+			// Only so that a mistake doesn't hang forever. Long, because sanitizers and busy computers are slow.
+			s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
 		}
 		let (u, d) = (usb.clone(), dir.clone());
 		let run = std::thread::spawn(move || {
@@ -515,6 +524,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_when_it_is_switched_off() {
 		let mut c = computer("off");
 		c.ask(0x1002, &[1]);
@@ -527,6 +537,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_with_the_helper_and_says_why() {
 		let mut c = computer("cable");
 		c.helper.write_all(b"xThe cable is out.").unwrap();
@@ -539,6 +550,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_when_music_stays_away() {
 		let mut c = computer("away");
 		c.usb.lock().away = Some(Instant::now());
@@ -579,6 +591,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn the_lock_is_news_and_cancelling_stops_a_file() {
 		let mut c = computer("lock");
 		c.ask(0x1002, &[1]);
@@ -609,8 +622,30 @@ mod tests {
 		c.over();
 	}
 
+	/// The computer is answered before anybody watches the lock, which can change in between.
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
+	fn a_lock_right_after_connecting_is_news() {
+		let usb = Usb::default();
+		let (mut helper, line) = UnixStream::pair().unwrap();
+		let (send, get) = channel();
+		usb.shared.locked.store(true, SeqCst);
+		let said = std::thread::scope(|s| {
+			s.spawn(|| {
+				// SAFETY: it only asks for the number of this thread.
+				let me = unsafe { libc::pthread_self() };
+				usb.watch(line, &send, me, false)
+			});
+			let said = get.recv_timeout(Duration::from_secs(5));
+			helper.write_all(b"x").unwrap(); // it ends
+			said
+		});
+		assert_eq!(said, Ok(mtp::event(mtp::STORE_REMOVED, mtp::STORAGE)));
+	}
+
 	/// A write that a cancel broke off half-way is no lost connection: the session goes on.
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 	fn half_a_write_when_cancelling() {
 		struct Half(
 			Vec<Vec<u8>>,

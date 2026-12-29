@@ -1,0 +1,6 @@
+# The Rust for Miri and the sanitizers, which only a nightly one has: tools/dev miri, tools/dev sanitize. pShell itself
+# is built with the one in the folder at the top. Dependabot proposes newer ones.
+[toolchain]
+channel = "nightly-2026-12-27"
+profile = "minimal"
+components = ["miri", "rust-src"]

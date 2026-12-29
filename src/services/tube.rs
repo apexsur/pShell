@@ -708,6 +708,7 @@ mod tests {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't start programs")]
 fn one_yt_dlp_at_a_time() {
 	let sh = |t: &str| {
 		let mut c = Command::new("sh");

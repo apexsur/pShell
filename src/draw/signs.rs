@@ -493,6 +493,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn more_is_always_more() {
 		for k in [1.0, 2.0, 3.3] {
 			for (style, _) in WIFI {
@@ -524,6 +525,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn signs_fit_into_a_line_and_fill_it() {
 		let mut t = Text::new().unwrap();
 		let mut all = vec![];

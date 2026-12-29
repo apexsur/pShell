@@ -41,7 +41,7 @@ class Files(unittest.TestCase):
 		checks = github.rules(main["rules"])["required_status_checks"]["required_status_checks"]
 		workflows = "".join(f.read_text() for f in (SETTINGS.parent / "workflows").glob("*.yml"))
 		for check in checks:
-			self.assertTrue(f"\n  {check['context']}:\n" in workflows, f"no job {check['context']}")
+			self.assertIn(f"\n    name: {check['context']}\n", workflows)
 
 
 if __name__ == "__main__":

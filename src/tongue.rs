@@ -364,6 +364,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_language_is_in_order() {
 		for (id, _, _, text) in ALL {
 			let t = Tongue::read(id, text);

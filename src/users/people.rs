@@ -331,6 +331,7 @@ fn people_not_services() {
 /// With a stand-in for doas, which asks on its terminal as the real one does.
 #[cfg(test)]
 #[test]
+#[cfg_attr(miri, ignore = "Miri has no terminals")]
 fn doas_asks_on_a_terminal() {
 	use std::os::unix::fs::PermissionsExt;
 	let d = std::env::temp_dir().join(format!("pshell-doas-{}", std::process::id()));

@@ -7,11 +7,13 @@ import commits
 
 DOCUMENT = re.compile(r".*\.md|docs/.*")
 CODE = re.compile(
-	r"(src|data|tests|tools)/.*|Cargo\..*|rust-toolchain\.toml|\.github/(workflows/check\.yml|actions/.*)"
+	r"(src|data|tests|tools)/.*|Cargo\..*|rust-toolchain\.toml|\.github/(workflows/(check|sanitizers)\.yml|actions/.*)"
 )
 PACKAGES = re.compile(
 	r"(packaging|session)/.*|flake\..*|Cargo\..*|rust-toolchain\.toml|\.github/workflows/packages\.yml"
 )
+# The tests of what people see and touch. They draw a lot, and hardly anything there is unsafe.
+INTERFACE = ("launcher::", "every_form_has_every_app")
 DEPS = re.compile(r"Cargo\..*|deny\.toml")
 
 
@@ -25,21 +27,22 @@ def needs(event, changed, history):
 		return any(kind.fullmatch(name) and not DOCUMENT.fullmatch(name) for name in changed)
 
 	if event not in ("pull_request", "merge_group"):
-		return {"code": True, "deps": True, "packages": True, "memory": True, "replay": False}
+		return {"code": True, "deps": True, "packages": True, "replay": False}
 	code, queue = any_of(CODE), event == "merge_group"
 	red = any(c.footers("Failing-test") for _, m in history if (c := commits.parse(m)))
 	return {
 		"code": code,
 		"deps": any_of(DEPS),
 		"packages": any_of(PACKAGES) or (queue and code),
-		"memory": queue and code,
 		"replay": red and not queue,
 	}
 
 
-def part(listing, which):
-	"""The names of one part of the tests, such as "2/3", from what --list prints."""
-	m = re.fullmatch(r"(\d+)/(\d+)", which)
-	if not m or not 1 <= int(m[1]) <= int(m[2]):
-		raise ValueError(f"{which!r} isn't a part such as 2/3")
-	return re.findall(r"^(\S+): test$", listing, re.MULTILINE)[int(m[1]) - 1 :: int(m[2])]
+def but_the_interface():
+	"""What tells the tests to leave out those of the interface."""
+	return [w for name in INTERFACE for w in ("--skip", name)]
+
+
+def part(listing, i, many):
+	"""The names of one part of the tests, the first of 3 for example, from what --list prints."""
+	return re.findall(r"^(\S+): test$", listing, re.MULTILINE)[i - 1 :: many]

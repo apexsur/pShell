@@ -26,8 +26,8 @@
 				"strict_required_status_checks_policy": false,
 				"do_not_enforce_on_create": false,
 				"required_status_checks": [
-					{ "context": "check", "integration_id": 15368 },
-					{ "context": "commits", "integration_id": 15368 }
+					{ "context": "All checks", "integration_id": 15368 },
+					{ "context": "Commit messages", "integration_id": 15368 }
 				]
 			}
 		},

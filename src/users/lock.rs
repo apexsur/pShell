@@ -215,18 +215,28 @@ impl Vault {
 	}
 }
 
+/// The name of the account that runs this. Any thread may ask at any time.
 pub fn user() -> Option<String> {
-	// SAFETY: the entry belongs to the C library and is copied before anything else can ask for one.
-	unsafe {
-		let p = libc::getpwuid(libc::getuid());
-		(!p.is_null())
-			.then(|| {
-				std::ffi::CStr::from_ptr((*p).pw_name)
-					.to_str()
-					.ok()
-					.map(String::from)
-			})
-			.flatten()
+	let mut room = vec![0; 1024];
+	loop {
+		let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+		let mut found = std::ptr::null_mut();
+		// SAFETY: it writes only into the entry and into the room, whose size it knows. All of it is this call's own,
+		// which is what getpwuid lacks.
+		let e = unsafe {
+			let (to, size) = (room.as_mut_ptr(), room.len());
+			libc::getpwuid_r(libc::getuid(), entry.as_mut_ptr(), to, size, &mut found)
+		};
+		match e {
+			libc::EINTR => {}
+			libc::ERANGE if room.len() < 1 << 20 => room.resize(room.len() * 2, 0),
+			0 if !found.is_null() => {
+				// SAFETY: something was found, so the entry is filled in, and its name is a text in the room.
+				let name = unsafe { std::ffi::CStr::from_ptr(entry.assume_init().pw_name) };
+				return name.to_str().ok().map(String::from);
+			}
+			_ => return None,
+		}
 	}
 }
 
@@ -298,8 +308,21 @@ mod tests {
 
 	static NOW: AtomicI64 = AtomicI64::new(1_000_000);
 
+	/// The lock screen, what checks a password, and Wi-Fi each have a thread, and all of them ask.
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't ask for accounts")]
+	fn everybody_gets_the_whole_name() {
+		let (name, all) = (user(), std::sync::Barrier::new(8));
+		let ask = || {
+			all.wait();
+			(0..30_000).for_each(|_| assert_eq!(user(), name));
+		};
+		std::thread::scope(|s| (0..8).for_each(|_| drop(s.spawn(ask))));
+	}
+
 	/// An account without a password, or nothing to check it with: the lock stays as it was.
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn an_account_that_cannot_be_checked() {
 		let f = std::env::temp_dir().join(format!("pshell-able-{}/lock.json", std::process::id()));
 		let load = |able| Vault::with(f.clone(), || 1.0, |p| p == "secret", able);
@@ -331,6 +354,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn pins_and_penalties() {
 		let f = std::env::temp_dir().join(format!("pshell-lock-{}/lock.json", std::process::id()));
 		let load = || {

@@ -394,6 +394,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn signs_and_pictures() {
 		let one = |b: [u8; 4]| picture((2, 2, b.repeat(4))).unwrap();
 		assert_eq!(one([255, 10, 20, 30]).px[0], 0xff0a141e);

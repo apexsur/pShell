@@ -154,6 +154,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no memory files")]
 	fn an_app_may_shrink_what_is_being_read() {
 		let f = shared(&[7; 3 << 14]);
 		let p = Pool::new(f.try_clone().unwrap().into(), 3 << 14).unwrap();

@@ -55,6 +55,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn it_is_the_shadow_of_the_kit() {
 		for (r, radius, blur, dy, alpha) in [
 			(Rect::new(32, 32, 200, 120), 44.0, 28.8, 6, 0.36),

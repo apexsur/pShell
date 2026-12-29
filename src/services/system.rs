@@ -650,6 +650,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
 	fn a_program_that_never_ends() {
 		let since = std::time::Instant::now();
 		let short = Duration::from_millis(300);

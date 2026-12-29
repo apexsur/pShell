@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 import ci
 import commits
 import look
+import sanitize
 import tdd
 from running import GET, ROOT, Failed, Skipped, need, run, say, steps
 
@@ -133,6 +134,10 @@ def cmd_setup(_):
 	for program, where in GET.items():
 		if not shutil.which(program):
 			say(f"missing: {program}, from {where}")
+	try:
+		sanitize.need_nightly()
+	except Skipped as why:
+		say(f"only for Miri and the sanitizers: {why}")
 
 
 def cmd_fmt(args):
@@ -182,29 +187,18 @@ def test_tools():
 	run("python3", "-B", "-m", "unittest", "discover", "-s", "tools/tests", env={"PYTHONPATH": str(ROOT / "tools")})
 
 
-def in_part(command, which, env=None):
-	"""Runs one part of the tests that this command would run."""
-	try:
-		names = ci.part(run(*command, "--", "--list", env=env), which)
-	except ValueError as why:
-		raise Failed(why) from None
-	say(f"{len(names)} tests")
-	run(*command, "--", "--exact", *names, env=env)
-
-
 def cmd_test(args):
-	if args.part:
-		in_part(["cargo", "test", "--quiet", "--locked"], args.part)
-		return
-	if args.others:
-		cargo_test("--no-run")
-		steps(("tests with pretend services", test_fakes), ("tests of the tools", test_tools))
-		return
 	if args.names:
 		say(cargo_test("--", *args.names))
 		return
 	cargo_test("--no-run")
-	steps(("tests", cargo_test), ("tests with pretend services", test_fakes), ("tests of the tools", test_tools))
+	if args.interface:
+		steps(("tests of the interface", lambda: cargo_test("--", *ci.INTERFACE)))
+		return
+	some = ("tests", cargo_test)
+	if args.rest:
+		some = ("tests of everything but the interface", lambda: cargo_test("--", *ci.but_the_interface()))
+	steps(some, ("tests with pretend services", test_fakes), ("tests of the tools", test_tools))
 
 
 def cmd_tdd(args):
@@ -213,20 +207,32 @@ def cmd_tdd(args):
 	say("Every test that was said to fail failed first, and passes now.")
 
 
-def cmd_memory(args):
-	"""The address sanitizer, which stable Rust has too, but only for those who say they know it isn't finished."""
+def cmd_miri(args):
+	sanitize.need_nightly()
+	command, env = sanitize.miri(sanitize.target_dir(), os.environ)
+	if args.target:
+		command += ["--target", args.target]
+	listing = run(*command, "--", *(args.names or ci.but_the_interface()), "--list", env=env)
+	# It runs one test after the other, so there is one of it for each processor.
+	many = os.cpu_count() or 1
+
+	def part(i):
+		names = ci.part(listing, i, many)
+		return lambda: names and run(*command, "--", "--exact", *names, env=env)
+
+	steps(*((f"Miri, part {i} of {many}", part(i)) for i in range(1, many + 1)))
+	say("Miri found nothing.")
+
+
+def cmd_sanitize(args):
+	sanitize.need_nightly()
 	host = re.search(r"^host: (.*)", run("rustc", "-vV"), re.MULTILINE)[1]
-	target = Path(os.environ.get("CARGO_TARGET_DIR") or "target", "memory")
-	env = {"RUSTC_BOOTSTRAP": "1", "RUSTFLAGS": "-Zsanitizer=address", "ASAN_OPTIONS": "detect_leaks=0"}
-	command = ["cargo", "test", "--quiet", "--locked", "--target", host, "--target-dir", str(target)]
-	if args.part:
-		in_part(command, args.part, env)
-	elif args.all:
-		run(*command, env=env)
-	else:
-		# Those of the interface take very long this way, and there is nothing unsafe in it.
-		run(*command, "--", "--skip", "launcher::", "--skip", "every_form_has_every_app", env=env)
-	say("No memory errors.")
+	try:
+		command, env = sanitize.command(args.kind, host, sanitize.target_dir(), os.environ)
+	except ValueError as why:
+		raise Skipped(why) from None
+	run(*command, "--", *(args.names or (ci.INTERFACE if args.interface else ci.but_the_interface())), env=env)
+	say(f"The {args.kind} sanitizer found nothing.")
 
 
 def check_commits(base, title=None, body="", author=""):
@@ -269,7 +275,7 @@ def cmd_check(args):
 		*linters(kinds, whole=True),
 		("tests of the tools", test_tools),
 	)
-	cmd_test(argparse.Namespace(names=[], part=None, others=False))
+	cmd_test(argparse.Namespace(names=[], interface=False, rest=False))
 	cmd_tdd(argparse.Namespace(base=args.base, title=None))
 
 
@@ -368,12 +374,16 @@ def main():
 	c.add_argument("files", nargs="*")
 	add("lint", cmd_lint, "run every linter")
 	c = add("test", cmd_test, "run all tests, or those with these words in their names")
-	c.add_argument("--part", help="only a part of the ordinary ones, such as 1/3")
-	c.add_argument("--others", action="store_true", help="only those with pretend services, and of the tools")
+	c.add_argument("--interface", action="store_true", help="only those of what people see and touch")
+	c.add_argument("--rest", action="store_true", help="all but those: apps, services, screen, tools")
 	c.add_argument("names", nargs="*")
-	c = add("memory", cmd_memory, "look for memory errors while the tests of what is close to the system run")
-	c.add_argument("--all", action="store_true", help="while all tests run, which takes long")
-	c.add_argument("--part", help="while a part of all tests runs, such as 1/3")
+	c = add("miri", cmd_miri, "run tests in Miri, which finds undefined behaviour")
+	c.add_argument("--target", help="as on this kind of computer, such as armv7-unknown-linux-gnueabihf")
+	c.add_argument("names", nargs="*")
+	c = add("sanitize", cmd_sanitize, "run tests while a sanitizer looks for a kind of mistake")
+	c.add_argument("kind", choices=sanitize.KINDS, help="; ".join(f"{k}: {v[0]}" for k, v in sanitize.KINDS.items()))
+	c.add_argument("--interface", action="store_true", help="its tests, which take up to half an hour")
+	c.add_argument("names", nargs="*")
 	c = add("tdd", cmd_tdd, "replay the commits that say which tests fail")
 	c.add_argument("--base", default=BASE)
 	c.add_argument("--title", help="the pull request's title")
@@ -384,7 +394,7 @@ def main():
 	c.add_argument("--author", default="", help="who opened it")
 	c.add_argument("--message", help="only check the message in this file")
 	c.add_argument("--list", action="store_true", help="list the types and scopes")
-	c = add("check", cmd_check, "everything a pull request has to pass, apart from the packages")
+	c = add("check", cmd_check, "what a pull request has to pass, but for packages, Miri and sanitizers")
 	c.add_argument("--base", default=BASE)
 	c = add("plan", cmd_plan, "say what CI has to do for this branch")
 	c.add_argument("--base", default=BASE)

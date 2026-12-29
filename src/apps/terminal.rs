@@ -625,6 +625,7 @@ fn the_app_changes_its_name_with_the_version() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't start programs")]
 fn packages_open_without_dpkg() {
 	let dir = std::env::temp_dir().join(format!("pshell-deb-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);

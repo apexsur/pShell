@@ -519,6 +519,7 @@ mod tests {
 	use super::*;
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn every_form_has_every_app() {
 		assert!(draw("carved", "unheard", Wear::Own, 48).is_none());
 		assert!(draw("classic", "clock", Wear::Own, 48).is_none());
@@ -548,6 +549,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn glass_lets_through() {
 		for (form, _) in FORMS {
 			for l in LOOKS {
@@ -569,6 +571,7 @@ mod tests {
 
 	/// What lies on a tile can be told from it, in every tint.
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn a_tint_can_be_read() {
 		let bright = |c: u32| {
 			let [r, g, b] = light(c);

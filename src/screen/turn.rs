@@ -384,6 +384,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn spins_from_one_to_the_other() {
 		let (a, b) = (
 			Turn {
