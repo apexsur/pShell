@@ -160,6 +160,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
 	fn what_may_go() {
 		let at = |f: &str| App {
 			id: "x".into(),

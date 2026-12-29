@@ -399,6 +399,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no memory files")]
 	fn only_whole_pictures() {
 		use zwp_linux_buffer_params_v1::Error as E;
 		const XR24: u32 = 0x3432_5258;

@@ -179,6 +179,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
 	#[cfg(target_os = "linux")]
 	fn ends_only_what_it_was_told() {
 		let mut child = std::process::Command::new("sleep")

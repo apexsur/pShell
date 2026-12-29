@@ -516,6 +516,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_when_it_is_switched_off() {
 		let mut c = computer("off");
 		c.ask(0x1002, &[1]);
@@ -528,6 +529,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_with_the_helper_and_says_why() {
 		let mut c = computer("cable");
 		c.helper.write_all(b"xThe cable is out.").unwrap();
@@ -540,6 +542,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn it_ends_when_music_stays_away() {
 		let mut c = computer("away");
 		c.usb.lock().away = Some(Instant::now());
@@ -580,6 +583,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri has no time limits for sockets")]
 	fn the_lock_is_news_and_cancelling_stops_a_file() {
 		let mut c = computer("lock");
 		c.ask(0x1002, &[1]);
@@ -612,6 +616,7 @@ mod tests {
 
 	/// A write that a cancel broke off half-way is no lost connection: the session goes on.
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 	fn half_a_write_when_cancelling() {
 		struct Half(
 			Vec<Vec<u8>>,

@@ -303,6 +303,7 @@ mod tests {
 
 	/// A program that writes red pictures in place of GStreamer.
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
 	fn pictures_and_photos_come_out_of_a_program() {
 		let d = std::env::temp_dir().join(format!("pshell-pipe-{}", std::process::id()));
 		std::fs::create_dir_all(&d).unwrap();
@@ -340,6 +341,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
 	fn it_says_what_is_missing() {
 		let (shared, on) = (Mutex::<Shared>::default(), AtomicBool::new(true));
 		let fails = |mut c: Command, what: &str| {

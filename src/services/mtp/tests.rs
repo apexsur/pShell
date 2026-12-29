@@ -151,6 +151,7 @@ fn text(b: &[u8]) -> String {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't ask for free space")]
 fn a_computer_looks_around_and_copies() {
 	let mut h = host("copy");
 	let (d, code, _) = h.ask(0x1001, &[]);
@@ -200,6 +201,7 @@ fn a_computer_looks_around_and_copies() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn facts_about_many_files_at_once() {
 	let mut h = opened("props");
 	let (d, code, _) = h.ask(0x9805, &[ALL, 0, ALL, 0, 0]);
@@ -223,6 +225,7 @@ fn facts_about_many_files_at_once() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn nothing_leads_out_of_the_folder() {
 	let mut h = opened("out");
 	let all = h.handles(0);
@@ -271,6 +274,7 @@ fn never_the_home_folder() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn large_and_odd_names() {
 	let c = |s: &str| clean(OsStr::new(s));
 	assert_eq!(c("a/b\\c:d*?\"<>|\n.mp3"), "a_b_c_d_______.mp3");
@@ -299,6 +303,7 @@ fn large_and_odd_names() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn sizes_around_a_packet() {
 	let mut h = opened("sizes");
 	// The header takes 12 bytes, and a piece is 32 KiB.
@@ -389,6 +394,7 @@ fn writing_is_refused_and_what_comes_is_thrown_away() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn nothing_while_the_screen_is_locked() {
 	let mut h = opened("lock");
 	let (one, two) = (h.find("One.mp3"), h.find("Two.flac"));
@@ -436,6 +442,7 @@ fn a_file_that_gets_shorter() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri can't read folders this way")]
 fn a_cancelled_file_ends_without_an_answer() {
 	let mut h = opened("cancel");
 	let two = h.find("Two.flac");
