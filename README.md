@@ -6,7 +6,8 @@
   <a href="docs/guide.md">Guide</a> ·
   <a href="https://github.com/apexsur/pShell/releases/latest">Download</a> ·
   <a href="docs/install.md#what-it-cant-do-yet">Limitations</a> ·
-  <a href="docs/design.md">How it works</a>
+  <a href="docs/design.md">How it works</a> ·
+  <a href="https://fluxer.gg/WEYbeUX0">Chat on Fluxer</a>
 </p>
 
 ![Lock screen, home screen, quick settings, app list and recent apps](docs/pictures/phone.webp)
