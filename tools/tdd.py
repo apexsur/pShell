@@ -4,6 +4,9 @@
 A commit of type test names them in footers, "Failing-test: launcher::tests::name". There each of them has to
 compile and fail, and at the end of the branch each has to pass. A branch with a feat or fix commit needs at least
 one, or a footer "No-test: reason" for what no test can show.
+
+A mistake that depends on timing doesn't show every time. So a test that passes there is tried again, and failing once
+is enough. In return it has to pass at the end as many times.
 """
 
 import os
@@ -15,6 +18,8 @@ from pathlib import Path
 import commits
 
 RESULT = re.compile(r"^test (?P<name>\S+)(?: - should panic)? \.\.\. (?P<result>ok|FAILED|ignored)", re.MULTILINE)
+
+TRIES = 10
 
 
 def plan(history, title):
@@ -89,6 +94,7 @@ def check(top, base, title, quiet=False):
 	tree = target / "tdd"
 	last = git(top, "rev-parse", "HEAD").strip()
 	every = sorted({t for _, tests in replay for t in tests})
+	sometimes = set()
 
 	def at(commit, names):
 		if tree.exists():
@@ -102,6 +108,11 @@ def check(top, base, title, quiet=False):
 	try:
 		for commit, tests in replay:
 			got = at(commit, tests)
+			for _ in range(TRIES - 1):
+				if not (lucky := [t for t in tests if got and got.get(t) == "ok"]):
+					break
+				sometimes.update(lucky)
+				got |= run_tests(tree, lucky, target, quiet) or {}
 			for t in tests:
 				if got is None:
 					wrong.append(f"{commit[:9]} doesn't compile, so {t} can't fail there: add what it calls, empty")
@@ -112,6 +123,9 @@ def check(top, base, title, quiet=False):
 		got = at(last, every)
 		if got is None:
 			return [*wrong, "the end of the branch doesn't compile"]
+		for _ in range(TRIES - 1):
+			if again := sorted(t for t in sometimes if got.get(t) == "ok"):
+				got |= run_tests(tree, again, target, quiet) or {}
 		wrong += [f"{t} still fails at the end of the branch" for t in every if got.get(t) == "FAILED"]
 		wrong += [f"{t} isn't there at the end of the branch" for t in every if got.get(t) is None]
 	finally:
