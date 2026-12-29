@@ -12,34 +12,41 @@ permissions:
 
 jobs:
   check:
+    name: Check
     uses: ./.github/workflows/check.yml
 
-  # As in a release.
   packages:
+    name: Packages as in a release
     uses: ./.github/workflows/packages.yml
 
   newest:
+    name: Packages on the newest systems
     uses: ./.github/workflows/packages.yml
     with: { quick: true, newest: true }
 
-  memory:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  # Every pull request has the sanitizers for everything but the tests of the interface, which take far longer this way.
+  interface:
+    name: Interface under the ${{ matrix.kind }} sanitizer, part ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        kind: [address, leak, memory, thread]
+        part: [1 of 3, 2 of 3, 3 of 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KIND: ${{ matrix.kind }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/prepare
-        with: { cache: memory, packages: fonts-inter }
-      - run: tools/dev memory --part "$PART/4"
-        env:
-          PART: ${{ matrix.part }}
+        with: { cache: "${{ matrix.kind }}", nightly: "sanitizer-${{ matrix.kind }}", packages: fonts-inter llvm lld }
+      - run: tools/dev sanitize "$KIND" --interface "$PART"
 
   report:
-    needs: [check, packages, newest, memory]
+    name: Open or close an issue
+    needs: [check, packages, newest, interface]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,8 +1,9 @@
 name: Check
 
+# What each job is for, and how to run it yourself: docs/ci.md. They all call tools/dev or packaging/in.sh.
+#
 # A pull request gets what is quick. In the merge queue everything runs on what main is going to be, the packages too,
 # so main isn't built again afterwards. A push to main only fills the caches, if what is in them has changed.
-# Every command here also works on your own computer: tools/dev --help
 on:
   pull_request:
   merge_group:
@@ -17,6 +18,8 @@ on:
       - .github/actions/**
       - .github/workflows/check.yml
       - .github/workflows/packages.yml
+      - .github/workflows/sanitizers.yml
+      - tools/nightly/**
   workflow_call:
   workflow_dispatch:
 
@@ -36,15 +39,15 @@ env:
   BASE: ${{ github.event.merge_group.base_sha || 'origin/main' }}
 
 jobs:
-  # What does this change need?
+  # A change of documents needs no tests, and one of the code no packages before the merge queue: tools/ci.py decides.
   plan:
+    name: What this change needs
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.plan.outputs.code }}
       deps: ${{ steps.plan.outputs.deps }}
       packages: ${{ steps.plan.outputs.packages }}
-      memory: ${{ steps.plan.outputs.memory }}
       replay: ${{ steps.plan.outputs.replay }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +56,7 @@ jobs:
         run: tools/dev plan --base "$BASE"
 
   lint:
+    name: Formatting and linters
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -70,28 +74,36 @@ jobs:
       - if: success() || failure()
         run: tools/dev lint
 
-  test:
+  # All tests, in two jobs that run at the same time: what people see and touch, and everything behind it.
+  test-interface:
+    name: Tests of the interface
     needs: plan
     if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/prepare
+        with: { cache: test, packages: fonts-inter }
+      - run: tools/dev test --interface
+
+  test-rest:
+    name: Tests of apps, services, screen and tools
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/prepare
         with: { cache: test, packages: fonts-inter dbus python3-dbus python3-gi }
-      - run: tools/dev test --part "$PART/2"
-        env:
-          PART: ${{ matrix.part }}
-      - if: matrix.part == 1
-        run: tools/dev test --others
+      - run: tools/dev test --rest
 
-  # The tests that were said to fail before the change really do.
+  # Goes back to the commits that say "Failing-test: ...", and sees whether those tests really fail there.
   tdd:
+    name: Test first, replayed
     needs: plan
     if: needs.plan.outputs.replay == 'true'
     runs-on: ubuntu-latest
@@ -105,6 +117,7 @@ jobs:
 
   # The main screens before and after the change. If some look different, look.html shows them side by side.
   look:
+    name: Screens before and after
     needs: plan
     if: needs.plan.outputs.code == 'true' && github.event_name != 'merge_group'
     runs-on: ubuntu-latest
@@ -119,8 +132,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { path: target/look/look.html, archive: false, if-no-files-found: ignore }
 
-  # Known holes, licences and sources of the dependencies.
   deps:
+    name: Dependencies (known holes, licences, sources)
     needs: plan
     if: needs.plan.outputs.deps == 'true'
     runs-on: ubuntu-latest
@@ -132,19 +145,15 @@ jobs:
         with: { tool: cargo-deny }
       - run: tools/dev deps
 
-  memory:
+  # The tests again under Miri and each sanitizer, which see mistakes that passing tests hide.
+  sanitizers:
+    name: Sanitizers
     needs: plan
-    if: needs.plan.outputs.memory == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: ./.github/actions/prepare
-        with: { cache: memory, packages: fonts-inter }
-      - run: tools/dev memory
+    if: needs.plan.outputs.code == 'true'
+    uses: ./.github/workflows/sanitizers.yml
 
   packages:
+    name: Packages
     needs: plan
     if: needs.plan.outputs.packages == 'true'
     uses: ./.github/workflows/packages.yml
@@ -152,7 +161,8 @@ jobs:
 
   # The one that main waits for: .github/settings/rulesets/main.json
   check:
-    needs: [plan, lint, test, tdd, look, deps, memory, packages]
+    name: All checks
+    needs: [plan, lint, test-interface, test-rest, tdd, look, deps, sanitizers, packages]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

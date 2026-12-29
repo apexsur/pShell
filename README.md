@@ -100,7 +100,11 @@ Releases up to 26.12.0 are the older shell in Python and Qt, kept on the [python
     tools/dev lint                    # runs every linter
     tools/dev test [words]            # all tests, or those with these words in their names
     tools/dev look                    # draws the main screens before and after your change
-    tools/dev check                   # everything a pull request has to pass, apart from the packages
+    tools/dev miri [words]            # the same tests, looking for undefined behaviour
+    tools/dev sanitize address        # and for memory errors; also leak, memory, thread
+    tools/dev check                   # what a pull request has to pass, but for packages, Miri and sanitizers
+
+[docs/ci.md](docs/ci.md) says what each check on GitHub is for, and how to run it yourself.
 
 Preview without a phone, on Linux or a Mac:
 
