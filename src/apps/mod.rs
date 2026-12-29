@@ -54,6 +54,16 @@ const BUNDLED: [(&str, &str, &str, u32); 19] = [
     ("settings", "Settings", "settings", 0x5f6368),
 ];
 
+/// Our own apps in the language of the shell.
+pub fn named(all: &mut [App]) {
+    for a in all.iter_mut().filter(|a| a.argv.is_empty()) {
+        if let Some(b) = BUNDLED.iter().find(|b| b.0 == a.id) {
+            a.name = crate::tongue::say(b.1);
+        }
+    }
+    all.sort_by_key(|a| a.name.to_lowercase());
+}
+
 /// The first match wins, so the most specific come first.
 const GLYPHS: &[(&str, &str)] = &[
     ("Telephony", "call"),
@@ -231,7 +241,10 @@ pub fn all(installed: bool) -> Vec<App> {
         })
         .collect();
     if installed {
-        let lang = var("LC_MESSAGES", var("LANG", String::new()));
+        let lang = match crate::tongue::chosen() {
+            l if l.is_empty() => var("LC_MESSAGES", var("LANG", String::new())),
+            l => l,
+        };
         let lang = lang.split('.').next().unwrap_or("");
         installed_in(&roots(), lang, &mut out);
     }

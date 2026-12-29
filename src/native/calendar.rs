@@ -2,6 +2,7 @@
 //! A month, the day picked in it, and events that can repeat and remind.
 use super::agenda::{self, Event};
 use super::*;
+use crate::tongue::mine;
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, Timelike};
 
 const DAY: u16 = 1;
@@ -259,7 +260,7 @@ impl App for Calendar {
             };
             v.body.push(Item::row(
                 "event",
-                e.title.clone(),
+                mine(&e.title),
                 e.time.map_or("All day".into(), |t| hour(t, cx)) + &repeat,
                 (EVENT, e.id),
             ));

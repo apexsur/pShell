@@ -690,6 +690,8 @@ impl Launcher {
             l.layers[id as usize].opaque = true;
         }
         l.keys.board = crate::services::boards::Board::new(l.cfg.str("hardLayout"));
+        crate::tongue::set(l.cfg.str("language"));
+        crate::apps::named(&mut l.apps);
         l
     }
 
@@ -710,6 +712,9 @@ impl Launcher {
         }
         if !self.pane {
             self.board_again();
+            if crate::tongue::set(self.cfg.str("language")) {
+                self.set_apps(self.apps.clone());
+            }
         }
         self.measure();
         self.loads = self.loads.wrapping_add(1);
@@ -744,7 +749,8 @@ impl Launcher {
         self.owners.is_empty() && self.carried.is_none()
     }
     /// Programs were installed or removed, or changed their entry.
-    pub fn set_apps(&mut self, all: Vec<App>) {
+    pub fn set_apps(&mut self, mut all: Vec<App>) {
+        crate::apps::named(&mut all);
         if self.apps != all {
             self.apps = all;
             self.faces.clear();
@@ -2030,7 +2036,11 @@ impl Launcher {
             "Search apps"
         };
         let (size, max) = (15.5 * self.k, (bar.w - self.px(110.0)) as f32);
-        let hint = self.text.line(words, size, Weight::Regular, max);
+        let hint = if asked {
+            self.text.own(words, size, Weight::Regular, max)
+        } else {
+            self.text.line(words, size, Weight::Regular, max)
+        };
         let answer = calculator::answer(&self.query).map(|a| {
             let room = max - hint.width - 12.0 * self.k;
             (self.text).line(&format!("= {a}"), size, Weight::Strong, room.max(1.0))

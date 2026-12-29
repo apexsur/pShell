@@ -778,10 +778,10 @@ impl Launcher {
         let max = play.x as f32 - x - 10.0 * k;
         let solid = |c: u32| 0xff00_0000 | c;
         let down = if m.artist.is_empty() { 28.0 } else { 19.0 };
-        let l = self.text.line(&m.title, 15.0 * k, Weight::Medium, max);
+        let l = self.text.own(&m.title, 15.0 * k, Weight::Medium, max);
         let y = art.y as f32;
         self.text.draw(s, &l, x, y + down * k, solid(t.text));
-        let l = self.text.line(&m.artist, 13.0 * k, Weight::Regular, max);
+        let l = self.text.own(&m.artist, 13.0 * k, Weight::Regular, max);
         self.text.draw(s, &l, x, y + 37.0 * k, solid(t.text_dim));
         let low = r.y + r.h - px(28.0);
         let small = px(40.0);

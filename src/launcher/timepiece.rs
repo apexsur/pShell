@@ -184,8 +184,8 @@ impl Launcher {
                 id: u32::MAX,
                 app: "Clock".into(),
                 from: "clock".into(),
-                title: "Timer finished".into(),
-                body: duration((self.watch.minutes * 60) as u64),
+                title: crate::tongue::say("Timer finished"),
+                body: crate::tongue::say(&duration((self.watch.minutes * 60) as u64)),
                 opens: false,
             });
             if self.front() == Some(ID) && self.watch.tab == 1 {

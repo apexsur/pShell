@@ -4,6 +4,7 @@
 //! `apps/weather-last.json`, which the widget reads too.
 use super::*;
 use crate::services::tube::{escape, get};
+use crate::tongue::mine;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Mutex;
@@ -476,7 +477,7 @@ impl Weather {
         for (i, p) in self.found.iter().enumerate() {
             v.body.push(Item::Row(Row {
                 glyph: "place",
-                title: p.name.clone(),
+                title: mine(&p.name),
                 sub: p.area.clone(),
                 msg: Some((FOUND, i as i64)),
                 ..Default::default()
@@ -496,7 +497,7 @@ impl Weather {
             for (i, p) in self.kept.places.iter().enumerate() {
                 v.body.push(Item::Row(Row {
                     glyph: "place",
-                    title: p.name.clone(),
+                    title: mine(&p.name),
                     sub: p.area.clone(),
                     msg: Some((PLACE, i as i64)),
                     end: End::Buttons(vec![("delete", (DROP, i as i64))]),

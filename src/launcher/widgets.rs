@@ -1062,7 +1062,7 @@ impl Launcher {
         let mut wrap = |what: &str, size: f32, weight| -> Vec<_> {
             let parts = self.text.wrap(what, size * k, weight, max);
             let one = |(a, b): (usize, usize)| {
-                (self.text).line(what[a..b].trim_end(), size * k, weight, max)
+                (self.text).own(what[a..b].trim_end(), size * k, weight, max)
             };
             parts.into_iter().map(one).collect()
         };

@@ -3,6 +3,7 @@
 use super::pictures::{Loaded, Small};
 use super::storage::{self as disk, Entry, Kind, Order};
 use super::*;
+use crate::tongue::mine;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -581,7 +582,7 @@ impl App for Files {
                 v.body.push(Item::Row(Row {
                     glyph: if on { "check" } else { glyph(e.kind) },
                     pic: self.small.get(&e.path).filter(|_| !on),
-                    title: e.name.clone(),
+                    title: mine(&e.name),
                     sub,
                     msg: Some((ENTRY, i as i64)),
                     on,

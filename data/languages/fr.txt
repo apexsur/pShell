@@ -1,0 +1,1071 @@
+# French. English, a tab, and the translation: see src/tongue.rs. `tools/texts.py fr` lists what is missing.
+@day	{} {}
+@month	{} {}
+Monday	Lundi
+Tuesday	Mardi
+Wednesday	Mercredi
+Thursday	Jeudi
+Friday	Vendredi
+Saturday	Samedi
+Sunday	Dimanche
+Mon	Lun
+Tue	Mar
+Wed	Mer
+Thu	Jeu
+Fri	Ven
+Sat	Sam
+Sun	Dim
+January	janvier
+February	février
+March	mars
+April	avril
+May	mai
+June	juin
+July	juillet
+August	août
+September	septembre
+October	octobre
+November	novembre
+December	décembre
+Jan	janv.
+Feb	févr.
+Mar	mars
+Apr	avr.
+Jun	juin
+Jul	juil.
+Aug	août
+Sep	sept.
+Oct	oct.
+Nov	nov.
+Dec	déc.
+Can't calculate that	Calcul impossible
+Full	Pleine
+Charging	En charge
+None	Aucun
+Punch hole, centre	Poinçon, centre
+Punch hole, left	Poinçon, gauche
+Teardrop	Goutte
+Position across	Position horizontale
+Distance from the top	Distance du haut
+Width	Largeur
+Height	Hauteur
+Search	Rechercher
+All apps	Toutes les applis
+Open windows	Fenêtres ouvertes
+Restore	Restaurer
+Maximise	Agrandir
+Minimise	Réduire
+Left half	Moitié gauche
+Right half	Moitié droite
+To desktop {}	Vers le bureau {}
+Close	Fermer
+Show	Afficher
+Open	Ouvrir
+Remove from dock	Retirer du dock
+Keep in dock	Garder dans le dock
+Remove from desktop	Retirer du bureau
+Put on desktop	Mettre sur le bureau
+Hide app	Masquer l'appli
+Remove app	Supprimer l'appli
+Show desktop	Afficher le bureau
+Desktop	Bureau
+Wallpaper and colour	Fond d'écran et couleur
+Colour	Couleur
+Icons	Icônes
+Clock	Horloge
+Calendar	Agenda
+Weather	Météo
+Tasks	Tâches
+Music	Musique
+Battery	Batterie
+One bar at the bottom	Une seule barre en bas
+Hide the dock behind windows	Masquer le dock derrière les fenêtres
+Desktop settings	Paramètres du bureau
+Search apps, or 5 km in miles	Rechercher des applis, ou 5 km in miles
+Recent	Récents
+Users	Utilisateurs
+This device	Cet appareil
+Enter goes on with the result	Entrée continue avec le résultat
+Nothing found	Aucun résultat
+Desktop {}	Bureau {}
+No open windows	Aucune fenêtre ouverte
+Carved	Gravé
+Glass	Verre
+Line	Ligne
+Classic	Classique
+Original	Original
+Dark	Sombre
+Clear	Transparent
+Tinted	Teinté
+More	Plus
+Done	Terminé
+Crop	Rogner
+Pen	Stylo
+Marker	Surligneur
+Arrow	Flèche
+Frame	Cadre
+Hide	Masquer
+Free	Libre
+Screenshots	Captures
+Screenshot	Capture
+This picture can't be opened	Impossible d'ouvrir cette image
+Edited picture saved	Image modifiée enregistrée
+The picture couldn't be saved	L'image n'a pas pu être enregistrée
+Copied	Copié
+The picture couldn't be copied	L'image n'a pas pu être copiée
+Saving…	Enregistrement…
+Save	Enregistrer
+No bars	Sans les barres
+Whole page	Page entière
+Leave without saving?	Quitter sans enregistrer ?
+Leave	Quitter
+Keep editing	Continuer la modification
+This picture can't be deleted	Impossible de supprimer cette image
+To do today	À faire aujourd'hui
+All day	Toute la journée
+1 notification	1 notification
+{} notifications	{} notifications
+Unlock to read	Déverrouillez pour lire
+Press home to open	Appuyez sur Accueil pour ouvrir
+Swipe up to open	Balayez vers le haut pour ouvrir
+Previous	Précédent
+Next	Suivant
+Checking…	Vérification…
+Try again in {} minutes	Réessayez dans {} minutes
+Try again in {} seconds	Réessayez dans {} secondes
+Password of {}	Mot de passe de {}
+Your phone's password	Le mot de passe de votre téléphone
+Your PIN	Votre code PIN
+Number keys	Pavé numérique
+Letters	Lettres
+Use PIN	Utiliser le code PIN
+Use password	Utiliser le mot de passe
+Hold to use	Maintenez pour utiliser
+Wrong PIN. Try again.	Code PIN incorrect. Réessayez.
+Wrong password. Try again.	Mot de passe incorrect. Réessayez.
+Finger not recognised	Empreinte non reconnue
+Lock	Verrouiller
+Sleep	Mettre en veille
+Switch user	Changer d'utilisateur
+Restart	Redémarrer
+Power off	Éteindre
+Tap again	Touchez encore
+Question	Question
+Pictures	Images
+Wallpapers	Fonds d'écran
+No apps found	Aucune appli trouvée
+Search apps	Rechercher des applis
+Folder	Dossier
+Remove from folder	Retirer du dossier
+Rename	Renommer
+Change icon	Changer l'icône
+Add to dock	Ajouter au dock
+Remove from home screen	Retirer de l'écran d'accueil
+Name and apps	Nom et applis
+Remove folder	Supprimer le dossier
+Add to home screen	Ajouter à l'écran d'accueil
+Put in a folder	Mettre dans un dossier
+Wallpaper and style	Fond d'écran et style
+Home settings	Paramètres d'accueil
+Home	Accueil
+Widgets	Widgets
+Recent apps	Applis récentes
+Settings	Paramètres
+Call	Appel
+Alarm	Alarme
+Alarms	Alarmes
+Welcome	Bienvenue
+{}% left	{} % restants
+Connect the charger soon	Branchez bientôt le chargeur
+Connected	Connecté
+Saved	Enregistré
+One moment…	Un instant…
+Network	Réseau
+Bluetooth	Bluetooth
+Display	Affichage
+Notifications	Notifications
+Security	Sécurité
+Needs more than a password, so not from here	Il faut plus qu'un mot de passe, donc pas depuis ici
+Does it show {} as well?	Affiche-t-il aussi {} ?
+Type {} on it, then Enter	Tapez-y {}, puis Entrée
+It is off	C'est désactivé
+Nothing in range	Rien à portée
+Looking around…	Recherche en cours…
+Yes, pair	Oui, associer
+Cancel	Annuler
+All settings	Tous les paramètres
+No recent apps	Aucune appli récente
+Clear all	Tout effacer
+Flick up from the bottom	Balayez vite depuis le bas
+Swipe up from the bottom and stop	Balayez depuis le bas et arrêtez
+Wi-Fi, airplane mode and mobile data	Wi-Fi, mode avion et données mobiles
+Headphones, keyboards and more	Casques, claviers et plus
+Brightness, text size and sleep	Luminosité, taille du texte et veille
+Sound and notifications	Son et notifications
+Sounds, alerts and Do not disturb	Sons, alertes et Ne pas déranger
+Background, accent and style	Fond, accent et style
+Home screen	Écran d'accueil
+Grid, dock and search bar	Grille, dock et barre de recherche
+Apps	Applis
+Hide or remove apps	Masquer ou supprimer des applis
+Desktop and tablet	Bureau et tablette
+Windows, bars and the dock	Fenêtres, barres et dock
+Size, shape and icon packs	Taille, forme et packs d'icônes
+Status bar	Barre d'état
+Clock, battery and signal	Horloge, batterie et signal
+Quick settings	Réglages rapides
+Choose tiles for the shade	Choisir les tuiles du volet
+Lock screen	Écran de verrouillage
+PIN, password and fingerprint	Code PIN, mot de passe et empreinte
+Accounts on this device	Comptes sur cet appareil
+Keyboard	Clavier
+Appearance and key size	Apparence et taille des touches
+Gestures	Gestes
+Back edges and navigation pill	Bords de retour et barre de navigation
+Language	Langue
+Apps and dates	Applis et dates
+Terminal	Terminal
+Text size, extra keys and updates	Taille du texte, touches en plus et mises à jour
+Android apps	Applis Android
+Storage	Stockage
+What takes up space, and the trash	Ce qui prend de la place, et la corbeille
+About	À propos
+About this device	À propos de cet appareil
+Hardware, software and battery	Matériel, logiciel et batterie
+You	Vous
+Account	Compte
+Users and lock screen	Utilisateurs et écran de verrouillage
+No matching settings	Aucun paramètre correspondant
+No settings match	Aucun paramètre correspondant
+Volume unavailable	Volume indisponible
+Brightness unavailable	Luminosité indisponible
+Airplane	Avion
+Silence	Silence
+Torch	Lampe torche
+Rotate	Rotation
+Night light	Éclairage nocturne
+Stay awake	Rester allumé
+One color	Une couleur
+Unavailable	Indisponible
+Off	Désactivé
+On	Activé
+No notifications	Aucune notification
+Notification	Notification
+From a hidden app	D'une appli masquée
+Screenshot saved	Capture enregistrée
+The Screenshots folder can't be written to.	Impossible d'écrire dans le dossier Screenshots.
+There is no space left.	Il n'y a plus de place.
+Check that the Pictures folder is writable.	Vérifiez que le dossier Pictures est accessible en écriture.
+Couldn't save screenshot	Impossible d'enregistrer la capture
+Time’s up	C'est l'heure
+Missed alarm	Alarme manquée
+Timer finished	Minuteur terminé
+Timer	Minuteur
+Stopwatch	Chronomètre
+Pause	Pause
+Start	Démarrer
+Reset	Réinitialiser
+Agenda	Agenda
+Now playing	Lecture en cours
+Dial clock	Horloge à aiguilles
+Month	Mois
+Photos	Photos
+Note	Note
+Storage and memory	Stockage et mémoire
+Move	Déplacer
+Resize	Redimensionner
+Remove widget	Retirer le widget
+Move widget	Déplacer le widget
+Drag or tap a free cell	Glissez ou touchez une case libre
+Resize widget	Redimensionner le widget
+Drag or tap a new corner	Glissez ou touchez un nouveau coin
+Your pictures	Vos images
+Tap to write	Touchez pour écrire
+Memory	Mémoire
+Nothing planned	Rien de prévu
+Weather: tap to choose a place	Météo : touchez pour choisir un lieu
+To do	À faire
+Nothing left	Plus rien
+No battery	Pas de batterie
+Low	Faible
+Nothing is playing	Aucune lecture
+Tap for your music	Touchez pour votre musique
+Converter	Convertisseur
+Calculator	Calculatrice
+Camera	Appareil photo
+Contacts	Contacts
+Editor	Éditeur
+Files	Fichiers
+Gallery	Galerie
+Mines	Démineur
+Notes	Notes
+Phone	Téléphone
+Messages	Messages
+Recorder	Enregistreur
+Monitor	Moniteur
+Delete	Supprimer
+New alarm	Nouvelle alarme
+Hour	Heure
+Minute	Minute
+Repeat: {}	Répéter : {~}
+Label	Libellé
+No alarms yet	Aucune alarme
+Snooze	Répéter
+Stop	Arrêter
+Once	Une fois
+Weekdays	En semaine
+Weekends	Le week-end
+Never	Jamais
+Every day	Tous les jours
+Every week	Toutes les semaines
+Every month	Tous les mois
+Every year	Tous les ans
+At the time	À l'heure
+What is it?	De quoi s'agit-il ?
+Steps of 15 minutes	Par pas de 15 minutes
+Repeat	Répéter
+Remind me	Me le rappeler
+New event	Nouvel événement
+Event	Événement
+The saved events can't be read, so new ones won't be kept	Les événements enregistrés sont illisibles, les nouveaux ne seront donc pas gardés
+Nothing planned. Tap + to add something.	Rien de prévu. Touchez + pour ajouter quelque chose.
+Can't save photos: {}	Impossible d'enregistrer les photos : {}
+Try again	Réessayer
+Take photo	Prendre une photo
+No camera was found	Aucun appareil photo trouvé
+Look again	Chercher à nouveau
+Front	Avant
+Back	Arrière
+Timer off	Retardateur désactivé
+Timer: {} seconds	Retardateur : {} secondes
+Photo saved	Photo enregistrée
+Couldn't save: {}	Échec de l'enregistrement : {}
+New contact	Nouveau contact
+Edit	Modifier
+Name	Nom
+Phone number	Numéro de téléphone
+Email	E-mail
+Favourite	Favori
+Write a message	Écrire un message
+Write an email	Écrire un e-mail
+At the top of the list	En haut de la liste
+Delete {}?	Supprimer {} ?
+Calls and messages stay.	Les appels et les messages restent.
+This file is too large	Ce fichier est trop volumineux
+This file can't be read	Ce fichier est illisible
+There is nobody in this file.	Il n'y a personne dans ce fichier.
+You have everybody in this file already.	Vous avez déjà tout le monde de ce fichier.
+Add	Ajouter
+Add contacts?	Ajouter les contacts ?
+Nobody here yet. A .vcf file from another phone opens from Files.	Personne pour l'instant. Un fichier .vcf d'un autre téléphone s'ouvre depuis Fichiers.
+Favourites	Favoris
+Nobody found	Personne trouvé
+A name is needed	Il faut un nom
+One contact added	Un contact ajouté
+{} contacts added	{} contacts ajoutés
+Documents	Documents
+Saved as {}	Enregistré sous {}
+Length	Longueur
+Metres	Mètres
+Kilometres	Kilomètres
+Centimetres	Centimètres
+Millimetres	Millimètres
+Miles	Miles
+Yards	Yards
+Feet	Pieds
+Inches	Pouces
+Nautical miles	Milles marins
+Weight	Poids
+Kilograms	Kilogrammes
+Grams	Grammes
+Milligrams	Milligrammes
+Tonnes	Tonnes
+Pounds	Livres
+Ounces	Onces
+Temperature	Température
+Volume	Volume
+Litres	Litres
+Millilitres	Millilitres
+Cubic metres	Mètres cubes
+Area	Surface
+Square metres	Mètres carrés
+Square kilometres	Kilomètres carrés
+Hectares	Hectares
+Acres	Acres
+Square feet	Pieds carrés
+Square inches	Pouces carrés
+Square miles	Miles carrés
+Speed	Vitesse
+Kilometres an hour	Kilomètres par heure
+Metres a second	Mètres par seconde
+Miles an hour	Miles par heure
+Knots	Nœuds
+Time	Durée
+Seconds	Secondes
+Minutes	Minutes
+Hours	Heures
+Days	Jours
+Weeks	Semaines
+Years of 365 days	Années de 365 jours
+Data	Données
+Energy	Énergie
+Pressure	Pression
+A number	Un nombre
+This file can't be opened	Impossible d'ouvrir ce fichier
+This is no file	Ce n'est pas un fichier
+Only files up to {} can be edited	Seuls les fichiers jusqu'à {} peuvent être modifiés
+This isn't a text file	Ce n'est pas un fichier texte
+Text	Texte
+That name is not allowed	Ce nom n'est pas autorisé
+There is a file with that name	Un fichier porte déjà ce nom
+It goes to your folder for documents.	Il va dans votre dossier de documents.
+Save as	Enregistrer sous
+Save the changes?	Enregistrer les modifications ?
+Without saving they are lost.	Sans enregistrement, elles sont perdues.
+Don't save	Ne pas enregistrer
+Save over it?	Écraser ?
+Another program has changed or replaced this file since it was opened here.	Un autre programme a modifié ou remplacé ce fichier depuis son ouverture ici.
+Save over it	Écraser
+Save this text before you open another	Enregistrez ce texte avant d'en ouvrir un autre
+New text	Nouveau texte
+Write something	Écrivez quelque chose
+Texts you open or save show here.	Les textes que vous ouvrez ou enregistrez s'affichent ici.
+Last opened	Ouverts récemment
+Pick a sound	Choisir un son
+Pick a picture	Choisir une image
+Home folder	Dossier personnel
+Whole system	Tout le système
+You may not look into this folder	Vous n'avez pas accès à ce dossier
+This folder can't be opened	Impossible d'ouvrir ce dossier
+Newest first	Plus récents d'abord
+Largest first	Plus gros d'abord
+As a grid	En grille
+Hidden files	Fichiers cachés
+Sort by	Trier par
+Size	Taille
+Go to a folder	Aller à un dossier
+Go to a folder…	Aller à un dossier…
+Move {} items to the trash?	Mettre {} éléments à la corbeille ?
+Move {} to the trash?	Mettre {} à la corbeille ?
+Move to trash	Mettre à la corbeille
+Create	Créer
+New folder	Nouveau dossier
+There is no such folder	Ce dossier n'existe pas
+{} can't be deleted	Impossible de supprimer {}
+That name is taken or not allowed	Ce nom est déjà pris ou non autorisé
+{} free of {}	{} libres sur {}
+{} selected	{} sélectionnés
+Pick one	Choisissez
+Search in {}	Rechercher dans {~}
+No files match	Aucun fichier correspondant
+Nothing to choose in this folder	Rien à choisir dans ce dossier
+This folder is empty	Ce dossier est vide
+Working on it…	En cours…
+Move here	Déplacer ici
+Copy here	Copier ici
+{} views	{} vues
+Use server	Utiliser le serveur
+Loading…	Chargement…
+Watch	Regarder
+Listen	Écouter
+Listen in Music	Écouter dans Musique
+To watch or listen, install a player such as mpv.	Pour regarder ou écouter, installez un lecteur comme mpv.
+Open in browser	Ouvrir dans le navigateur
+Search YouTube	Rechercher sur YouTube
+Searching…	Recherche…
+Nothing was found.	Aucun résultat.
+Your music	Votre musique
+Search music	Rechercher de la musique
+Move this picture to the trash?	Mettre cette image à la corbeille ?
+No pictures in Pictures or Downloads	Aucune image dans Pictures ou Downloads
+Looking for pictures…	Recherche d'images…
+Wallpaper changed	Fond d'écran changé
+Small	Petit
+Medium	Moyen
+Large	Grand
+Tap to begin. Hold a place to put a flag.	Touchez pour commencer. Maintenez une case pour poser un drapeau.
+{} mines left	{} mines restantes
+Cleared in {}	Terminé en {}
+That was a mine	C'était une mine
+Best time	Meilleur temps
+Best time {}	Meilleur temps {}
+Taps put flags	Toucher pose un drapeau
+Holding a place always does	Maintenir le fait toujours
+This system doesn't say	Ce système ne le dit pas
+Processor, {} cores	Processeur, {} cœurs
+Memory, of {}	Mémoire, sur {}
+Swap, of {}	Swap, sur {}
+Programs	Programmes
+Most work	Plus actifs
+Most memory	Plus de mémoire
+This is the shell itself, with its own apps.	C'est l'interface elle-même, avec ses applis.
+It belongs to the system or to another user.	Il appartient au système ou à un autre utilisateur.
+End	Terminer
+Force	Forcer
+What isn't saved in it will be lost.	Ce qui n'y est pas enregistré sera perdu.
+Show over USB	Montrer par USB
+As a music player, for a computer. The USB network, also SSH, stops for some seconds each time this goes on or off.	Comme baladeur, pour un ordinateur. Le réseau USB, SSH compris, s'arrête quelques secondes à chaque activation ou désactivation.
+This needs the helper pshell-usb, which isn't installed.	Il faut l'assistant pshell-usb, qui n'est pas installé.
+Connecting… The USB network is back in a moment.	Connexion… Le réseau USB revient dans un instant.
+A computer can copy what is in your folder for music. It can't change anything, and sees nothing while the screen is locked. This ends when you leave Music.	Un ordinateur peut copier le contenu de votre dossier de musique. Il ne peut rien modifier et ne voit rien quand l'écran est verrouillé. Cela s'arrête quand vous quittez Musique.
+The notes file can't be read. It was left as it is.	Le fichier des notes est illisible. Il a été laissé tel quel.
+No notes yet	Aucune note
+Contact	Contact
+Number	Numéro
+Write	Écrire
+Keypad	Clavier
+Recents	Récents
+No calls yet	Aucun appel
+No contacts yet	Aucun contact
+Not sent	Non envoyé
+Sending	Envoi
+Text message	SMS
+Send	Envoyer
+Delete this conversation?	Supprimer cette conversation ?
+New message	Nouveau message
+Name or number	Nom ou numéro
+Write to {}	Écrire à {}
+{} new	{} nouveaux
+You: {}	Vous : {}
+No messages yet	Aucun message
+Call ended	Appel terminé
+Calling…	Appel…
+Ringing…	Ça sonne…
+Incoming call	Appel entrant
+On hold	En attente
+Unknown number	Numéro inconnu
+This device has no phone modem	Cet appareil n'a pas de modem téléphonique
+Message not sent	Message non envoyé
+The call didn't start	L'appel n'a pas abouti
+Missed call	Appel manqué
+Every time	À chaque fois
+After 1 minute	Après 1 minute
+After 5 minutes	Après 5 minutes
+After 15 minutes	Après 15 minutes
+After 30 minutes	Après 30 minutes
+After an hour	Après une heure
+Blue	Bleu
+Teal	Bleu canard
+Green	Vert
+Lime	Citron vert
+Amber	Ambre
+Orange	Orange
+Red	Rouge
+Rose	Rose
+Purple	Violet
+Indigo	Indigo
+Airplane mode	Mode avion
+Do not disturb	Ne pas déranger
+Auto-rotate	Rotation automatique
+Desktop mode	Mode bureau
+Dark theme	Thème sombre
+Themed icons	Icônes thématiques
+Brightness	Luminosité
+Automatic	Automatique
+Automatic: {}	Automatique : {~}
+Follows the light around. Move the slider to correct it.	Suit la lumière ambiante. Déplacez le curseur pour corriger.
+Screen	Écran
+Turn the screen off after	Éteindre l'écran après
+Sleep after the screen turns off	Veille après l'extinction de l'écran
+Sleep with the power button	Veille avec le bouton marche
+Otherwise it only turns the screen off	Sinon il éteint seulement l'écran
+Wake by touch	Réveiller au toucher
+One tap	Un appui
+Two taps	Deux appuis
+Only where the screen still feels touch while it is dark.	Seulement si l'écran éteint sent encore le toucher.
+Turn the picture with the device. Off keeps it as it is now.	L'image tourne avec l'appareil. Désactivé la garde comme elle est.
+Blur	Flou
+Behind the app list. Off is faster on older devices	Derrière la liste d'applis. Désactivé est plus rapide sur les anciens appareils
+Warm colours	Couleurs chaudes
+Less blue, easier on the eyes in the evening	Moins de bleu, plus doux pour les yeux le soir
+Every evening	Tous les soirs
+On at 20:00 and off at 7:00	Activé à 20:00 et désactivé à 7:00
+How warm	Chaleur
+Text and motion	Texte et mouvement
+Text size	Taille du texte
+Animations	Animations
+Fast	Rapides
+Normal	Normal
+Slow	Lentes
+Sounds	Sons
+Play sounds	Jouer des sons
+Notifications, timers, calls and the charger. Quiet while Do not disturb is on.	Notifications, minuteurs, appels et chargeur. Silencieux quand Ne pas déranger est activé.
+Sound when typing	Son à la frappe
+On the keyboard and the PIN pad	Sur le clavier et le pavé du code PIN
+Pop up on screen	Afficher à l'écran
+Only urgent notifications pop up	Seules les notifications urgentes s'affichent
+Icons in the status bar	Icônes dans la barre d'état
+Shape	Forme
+Corner roundness	Arrondi des coins
+Wallpaper	Fond d'écran
+Another one each day	Un autre chaque jour
+Ours take turns, and the colours follow	Les nôtres alternent, et les couleurs suivent
+Text on the wallpaper	Texte sur le fond d'écran
+Light	Clair
+Colours	Couleurs
+Style	Style
+Harpia is always steel, and Monochrome grey. Choosing a colour leaves Harpia for Tonal.	Harpia est toujours acier, et Monochrome gris. Choisir une couleur fait passer de Harpia à Tonal.
+Colour other apps too	Colorer aussi les autres applis
+Programs made with GTK and Qt follow from their next start	Les programmes GTK et Qt suivent à leur prochain démarrage
+Grid	Grille
+Columns	Colonnes
+Rows	Lignes
+Columns in the app list	Colonnes dans la liste d'applis
+App labels	Noms des applis
+Dock	Dock
+A plate	Une plaque
+Edge to edge	Bord à bord
+Without a dock the search bar is at the bottom, and the pages have more room.	Sans dock, la barre de recherche est en bas et les pages ont plus de place.
+Time and date	Heure et date
+Search bar	Barre de recherche
+Hold an app to move it. Drop one app on another to make a folder.	Maintenez une appli pour la déplacer. Déposez une appli sur une autre pour créer un dossier.
+Windows, a dock and a mouse, for laptops, big screens and tablets with a keyboard	Fenêtres, dock et souris, pour portables, grands écrans et tablettes avec clavier
+Top and bottom	En haut et en bas
+Only at the bottom	Seulement en bas
+It comes back when the pointer is at the lower edge	Il revient quand le pointeur est au bord inférieur
+Desktops	Bureaux
+Tablet	Tablette
+Recent apps in the dock	Applis récentes dans le dock
+Where the home screen has room for them	Là où l'écran d'accueil a la place
+A click with the right button on the desktop, on the dock or on a title bar has more.	Un clic droit sur le bureau, le dock ou une barre de titre en propose plus.
+Camera cutout	Encoche de la caméra
+Space at the corners	Espace aux coins
+Position	Position
+Left	Gauche
+Centre	Centre
+Right	Droite
+Show seconds	Afficher les secondes
+When there is room	S'il y a la place
+Show the date	Afficher la date
+Beside the clock	À côté de l'horloge
+Notification icons	Icônes de notification
+Network speed	Débit du réseau
+How fast things come in and go out	La vitesse d'arrivée et de départ des données
+Green while charging, yellow under 30%, red under 15%.	Vert en charge, jaune sous 30 %, rouge sous 15 %.
+Show when it charges	Afficher la mise en charge
+How full it is, for a moment, when the charger is plugged in	Le niveau, un instant, quand on branche le chargeur
+Show Wi-Fi	Afficher le Wi-Fi
+Wi-Fi	Wi-Fi
+Mobile network	Réseau mobile
+Show the signal	Afficher le signal
+On devices with a modem	Sur les appareils avec modem
+Name the network	Nommer le réseau
+Pulling it down	En le tirant vers le bas
+In two halves	En deux moitiés
+Pull down on the left for notifications and on the right for controls. Swipe sideways for the other.	Tirez à gauche pour les notifications et à droite pour les commandes. Balayez de côté pour l'autre.
+Tiles	Tuiles
+Show the keyboard	Afficher le clavier
+For every text field	Pour chaque champ de texte
+When I touch one	Quand j'en touche un
+Without a real keyboard	Sans clavier physique
+Layout	Disposition
+Key borders	Bordures des touches
+Esc, Tab, Ctrl, Alt and arrows	Échap, Tab, Ctrl, Alt et flèches
+In terminals	Dans les terminaux
+In every app	Dans toutes les applis
+Words	Mots
+Suggest words	Suggérer des mots
+Above the letters. Never for passwords or in terminals.	Au-dessus des lettres. Jamais pour les mots de passe ni dans les terminaux.
+Swipe to type	Écrire en balayant
+Draw a word from letter to letter without lifting the finger	Tracez un mot de lettre en lettre sans lever le doigt
+Learn from what I type	Apprendre de ce que j'écris
+Only on this device	Seulement sur cet appareil
+Getting around	Navigation
+Home, back and recent apps	Accueil, retour et applis récentes
+Swipes	Balayages
+Three buttons	Trois boutons
+Home button	Bouton d'accueil
+Home button is for devices that have one: press it for home, twice for recent apps, and pull the keyboard up from the lower edge. Without one it stays with swipes.	Le bouton d'accueil est pour les appareils qui en ont un : une fois pour l'accueil, deux fois pour les applis récentes, et le clavier se tire depuis le bord inférieur. Sans bouton, les balayages restent.
+Back button, of the three	Bouton retour, parmi les trois
+On the left	À gauche
+On the right	À droite
+Swipe from the edge to go back	Balayer depuis le bord pour revenir
+Both edges	Les deux bords
+Show the navigation pill	Afficher la barre de navigation
+Flick it up for home. Swipe up and stop, or hold it, for recent apps. Swipe along it for the last app.	Balayez vite vers le haut pour l'accueil. Balayez et arrêtez, ou maintenez, pour les applis récentes. Balayez le long pour la dernière appli.
+Three-finger screenshot	Capture à trois doigts
+Swipe down with three fingers, anywhere	Balayez vers le bas avec trois doigts, n'importe où
+Tap twice to lock	Toucher deux fois pour verrouiller
+On an empty place of the home screen	Sur une zone vide de l'écran d'accueil
+Material icons	Icônes Material
+One style in your colours. Off shows the icons apps come with.	Un style à vos couleurs. Désactivé montre les icônes d'origine des applis.
+Style of our apps	Style de nos applis
+Tint	Teinte
+Depth of the tint	Intensité de la teinte
+Known apps in this style too	Applis connues dans ce style aussi
+Browsers, mail, office, games and more. Off shows the icons they come with.	Navigateurs, courrier, bureautique, jeux et plus. Désactivé montre leurs icônes d'origine.
+Circle	Cercle
+Squircle	Squircle
+Rounded	Arrondi
+Square	Carré
+Cookie	Biscuit
+Fit all icons to the shape	Adapter toutes les icônes à la forme
+Off shows pictures as they are	Désactivé montre les images telles quelles
+Change one app's icon	Changer l'icône d'une appli
+Its symbol and colour	Son symbole et sa couleur
+Look	Apparence
+Digits	Chiffres
+Tall steel	Acier haut
+Plain	Simple
+In the middle	Au milieu
+Clock size	Taille de l'horloge
+It lifts like a sheet of glass, and the time stretches	Il se soulève comme une plaque de verre, et l'heure s'étire
+Cards	Cartes
+How many	Le nombre
+Hidden	Masquées
+What is playing	Ce qui joue
+With its controls, above the shortcuts	Avec ses commandes, au-dessus des raccourcis
+PIN pad	Pavé du code PIN
+Shuffle the digits	Mélanger les chiffres
+Elsewhere each time, so that nobody learns the PIN from your hand	Ailleurs à chaque fois, pour que personne ne devine le code à votre main
+Shortcuts	Raccourcis
+Hold a shortcut to use it, without unlocking.	Maintenez un raccourci pour l'utiliser sans déverrouiller.
+Left corner	Coin gauche
+Right corner	Coin droit
+Use the theme's colours	Utiliser les couleurs du thème
+Font	Police
+Hidden apps	Applis masquées
+Real keyboard	Clavier physique
+Choose an app	Choisir une appli
+{} seconds	{} secondes
+Icon	Icône
+That was wrong	C'était faux
+Its name and password are too long	Son nom et son mot de passe sont trop longs
+This screen's brightness can't be changed.	La luminosité de cet écran ne peut pas être changée.
+This screen only has room for one display size.	Cet écran n'a la place que pour une taille d'affichage.
+Display size	Taille d'affichage
+Resolution	Résolution
+No sound output was found.	Aucune sortie audio trouvée.
+Which sounds	Quels sons
+From the choice above	D'après le choix ci-dessus
+Tap one to choose a file: Ogg, FLAC, WAV or MP3.	Touchez-en un pour choisir un fichier : Ogg, FLAC, WAV ou MP3.
+From Gallery	Depuis Galerie
+From Files	Depuis Fichiers
+Your phone	Votre téléphone
+Outline the cutout	Entourer l'encoche
+Move it until the line surrounds your camera	Déplacez-la jusqu'à entourer votre caméra
+Not available	Non disponible
+Looking for devices…	Recherche d'appareils…
+Your devices	Vos appareils
+Around you	Autour de vous
+Tap one of yours to connect or disconnect it. To pair something new, set it to pairing mode, then tap it here.	Touchez un des vôtres pour le connecter ou le déconnecter. Pour en associer un nouveau, mettez-le en mode association, puis touchez-le ici.
+Show them	Les afficher
+With what unlocks your phone	Avec ce qui déverrouille votre téléphone
+No app is hidden. Hold one in the app list to hide it.	Aucune appli n'est masquée. Maintenez-en une dans la liste pour la masquer.
+Tap one to open it. The plus puts it back into the app list.	Touchez-en une pour l'ouvrir. Le plus la remet dans la liste.
+Ask for the lock	Demander le déverrouillage
+Before this page shows them. They also stay out of recent apps, and their notifications don't say what they are.	Avant que cette page les affiche. Elles restent aussi hors des applis récentes, et leurs notifications ne disent pas d'où elles viennent.
+Set a PIN or password under Lock screen first.	Définissez d'abord un code PIN ou un mot de passe dans Écran de verrouillage.
+This hides them from someone who holds your unlocked phone. Their files are not encrypted.	Cela les cache à qui tient votre téléphone déverrouillé. Leurs fichiers ne sont pas chiffrés.
+1 app	1 appli
+{} apps	{} applis
+In no folder	Dans aucun dossier
+Back into the list	Remettre dans la liste
+Apps in it	Applis dedans
+Type a name first	Saisissez d'abord un nom
+Inter, Noto Sans or DejaVu Sans, whichever is there first	Inter, Noto Sans ou DejaVu Sans, la première présente
+Installed	Installées
+Looking for fonts…	Recherche de polices…
+None were found. This needs fontconfig, and fonts in ~/.local/share/fonts or from a package.	Aucune trouvée. Il faut fontconfig, et des polices dans ~/.local/share/fonts ou d'un paquet.
+Programs made with GTK and Qt use it too, from their next start, if they follow the shell's colours.	Les programmes GTK et Qt l'utilisent aussi, à leur prochain démarrage, s'ils suivent les couleurs de l'interface.
+Wi-Fi networks	Réseaux Wi-Fi
+Looking for networks…	Recherche de réseaux…
+No networks in range.	Aucun réseau à portée.
+Open: others can read what is sent	Ouvert : d'autres peuvent lire ce qui est envoyé
+Weak	Faible
+Fair	Moyen
+Good	Bon
+Strong	Fort
+Use your phone's password	Utiliser le mot de passe de votre téléphone
+Asks for your PIN first	Demande d'abord votre code PIN
+Unlock with	Déverrouiller avec
+Can't be used here	Inutilisable ici
+The one of your account	Celui de votre compte
+Swipe	Balayer
+No protection	Aucune protection
+Ask for the PIN	Demander le code PIN
+Ask for the password	Demander le mot de passe
+Until then a swipe is enough after the screen went off. Lock, a restart and a wrong try always ask.	D'ici là, un balayage suffit après l'extinction de l'écran. Verrouiller, redémarrer ou se tromper le demande toujours.
+While locked	Écran verrouillé
+Show what notifications say	Afficher le contenu des notifications
+Off shows only which app they are from	Désactivé n'affiche que l'appli d'origine
+Lock when the device starts	Verrouiller au démarrage de l'appareil
+Turn off if a login screen already asks	À désactiver si un écran de connexion le demande déjà
+Keep this resolution?	Garder cette résolution ?
+It goes back by itself in {}.	Elle revient d'elle-même dans {}.
+Go back	Revenir
+Keep	Garder
+Does the other device show the same code?	L'autre appareil affiche-t-il le même code ?
+Type this code on the other device, then Enter.	Tapez ce code sur l'autre appareil, puis Entrée.
+Password	Mot de passe
+Connect	Connecter
+Connecting…	Connexion…
+Point another phone's camera at it to join this network.	Visez-le avec l'appareil photo d'un autre téléphone pour rejoindre ce réseau.
+Share {}	Partager {}
+Share	Partager
+Forget	Oublier
+Your PIN now	Votre code PIN actuel
+New PIN, 4 to 16 digits	Nouveau code PIN, 4 à 16 chiffres
+The same again	Le même encore une fois
+Type it once, to be sure that it opens this screen.	Tapez-le une fois, pour être sûr qu'il ouvre cet écran.
+Remove the lock?	Supprimer le verrouillage ?
+Set a PIN	Définir un code PIN
+Remove	Supprimer
+Set	Définir
+New user	Nouvel utilisateur
+Login name	Identifiant
+Their password	Son mot de passe
+Your own password	Votre propre mot de passe
+Looking where it came from…	Recherche de sa provenance…
+Hide it	La masquer
+This removes the package {} for everyone on this device. Your files stay.	Cela supprime le paquet {} pour tout le monde sur cet appareil. Vos fichiers restent.
+This removes the Flatpak. Your files stay.	Cela supprime le Flatpak. Vos fichiers restent.
+Only its entry in the app list goes, into the trash. The program itself stays.	Seule son entrée dans la liste d'applis va à la corbeille. Le programme reste.
+Remove {}?	Supprimer {} ?
+This deletes their files for good.	Cela supprime ses fichiers définitivement.
+Delete user and files	Supprimer l'utilisateur et ses fichiers
+It has at least 8 characters	Il a au moins 8 caractères
+The two PINs differ	Les deux codes PIN diffèrent
+Type your password first	Saisissez d'abord votre mot de passe
+Looking	Recherche
+This kernel can't run Android apps	Ce noyau ne peut pas exécuter d'applis Android
+Waydroid is not installed	Waydroid n'est pas installé
+Install the waydroid package of your distribution, then come back	Installez le paquet waydroid de votre distribution, puis revenez
+Ready to start	Prêt à démarrer
+Takes a moment the first time	Prend un moment la première fois
+Running	En cours
+Starting	Démarrage
+Open the Android screen	Ouvrir l'écran Android
+Give each app its own window	Donner à chaque appli sa fenêtre
+Start Waydroid again afterwards	Redémarrez ensuite Waydroid
+Frees memory and battery	Libère mémoire et batterie
+Installed Android apps appear among your other apps.	Les applis Android installées apparaissent parmi les autres.
+Counting…	Calcul…
+{} of {} used	{} sur {} utilisés
+{} free	{} libres
+In your files	Dans vos fichiers
+Everything else	Tout le reste
+Free up space	Libérer de l'espace
+Trash	Corbeille
+Songs from the web	Chansons du web
+Delete for good	Supprimer définitivement
+Empty the trash	Vider la corbeille
+Empty the trash?	Vider la corbeille ?
+Remove songs	Supprimer les chansons
+Songs from the web are downloaded again when they are played. Programs and the system take the rest.	Les chansons du web sont retéléchargées à la lecture. Les programmes et le système prennent le reste.
+Downloads	Téléchargements
+Videos	Vidéos
+Looking…	Recherche…
+Device name	Nom de l'appareil
+Processor	Processeur
+{}, {} cores	{}, {} cœurs
+System	Système
+Kernel	Noyau
+Serial number	Numéro de série
+Tap to show	Touchez pour afficher
+Software licences	Licences logicielles
+Licence texts, credits and third-party notices are in /usr/share/doc/pshell or /usr/share/licenses/pshell.	Les licences, crédits et mentions de tiers sont dans /usr/share/doc/pshell ou /usr/share/licenses/pshell.
+Start over	Recommencer
+Run the setup again	Relancer la configuration
+Wi-Fi, colours, gestures and the lock	Wi-Fi, couleurs, gestes et verrouillage
+Tap again to reset every setting	Touchez encore pour tout réinitialiser
+Reset settings	Réinitialiser les paramètres
+Colours, layout and icons. Notes, files and the lock stay.	Couleurs, disposition et icônes. Notes, fichiers et verrouillage restent.
+Symbol	Symbole
+Use its own icon	Utiliser sa propre icône
+The system's: {}	Celui du système : {~}
+For keyboards with a cable or over Bluetooth. The key with the logo and the space bar change to the American layout and back.	Pour les claviers filaires ou Bluetooth. La touche logo et la barre d'espace passent à la disposition américaine et inversement.
+Tap one to put it on the home screen. Hold it there to move it or make it larger: most show more then.	Touchez-en un pour le mettre sur l'écran d'accueil. Maintenez-le là pour le déplacer ou l'agrandir : la plupart en montrent alors plus.
+People on this device	Personnes sur cet appareil
+Tap to choose a picture	Touchez pour choisir une image
+Add a user	Ajouter un utilisateur
+Each person has their own apps, files, colours and lock. To change over, hold the power button and choose Switch user. That closes your apps.	Chacun a ses applis, fichiers, couleurs et verrouillage. Pour changer, maintenez le bouton marche et choisissez Changer d'utilisateur. Cela ferme vos applis.
+Same as the system	Comme le système
+App volume	Volume des applis
+Looking for apps playing sound…	Recherche d'applis qui jouent du son…
+Apps playing sound show here, each with its own volume.	Les applis qui jouent du son s'affichent ici, chacune avec son volume.
+Send a test notification	Envoyer une notification de test
+Allow notifications from	Autoriser les notifications de
+Forget learned words	Oublier les mots appris
+English words come with pShell. For other languages, install their hunspell dictionary; the language is the one in Settings > Language.	pShell inclut les mots anglais. Pour d'autres langues, installez leur dictionnaire hunspell ; la langue est celle de Paramètres > Langue.
+Part of the shell	Fait partie de l'interface
+Behind your lock	Derrière votre verrouillage
+In the app list	Dans la liste d'applis
+The crossed-out eye hides an app. It stays installed, and is under Hidden apps.	L'œil barré masque une appli. Elle reste installée, sous Applis masquées.
+Changed	Modifié
+Forgotten	Oublié
+Connecting to {}…	Connexion à {}…
+Settings are as they were at first	Les paramètres sont comme au début
+Test notification	Notification de test
+This is how notifications look.	Voici à quoi ressemblent les notifications.
+Installing. This can take a while…	Installation. Cela peut prendre un moment…
+Recordings	Enregistrements
+Install PipeWire's tools to record	Installez les outils PipeWire pour enregistrer
+Recording	Enregistrement
+It goes on while you use other apps	Il continue pendant que vous utilisez d'autres applis
+No recordings yet	Aucun enregistrement
+Move this recording to the trash?	Mettre cet enregistrement à la corbeille ?
+This recording can't be deleted	Impossible de supprimer cet enregistrement
+It stopped. Is there a microphone?	Il s'est arrêté. Y a-t-il un micro ?
+Let's set up your device. It takes about a minute.	Configurons votre appareil. Cela prend environ une minute.
+Language of the shell and apps	Langue de l'interface et des applis
+Choose the language of the shell. Other apps use it from their next start.	Choisissez la langue de l'interface. Les autres applis l'utilisent à leur prochain démarrage.
+Connect to Wi-Fi	Se connecter au Wi-Fi
+For apps and updates. You can also do this later.	Pour les applis et les mises à jour. Vous pouvez aussi le faire plus tard.
+Make it yours	Personnalisez-le
+Apps follow the colours you pick here.	Les applis suivent les couleurs choisies ici.
+How this screen should work.	Comment cet écran doit fonctionner.
+Protect your device	Protégez votre appareil
+Your phone's password keeps others out when the screen is off.	Le mot de passe de votre téléphone empêche les autres d'entrer quand l'écran est éteint.
+You're all set	Tout est prêt
+A few things worth knowing:	Quelques choses utiles à savoir :
+All your apps	Toutes vos applis
+Swipe up on the home screen	Balayez vers le haut sur l'écran d'accueil
+Go home	Aller à l'accueil
+Swipe up from the bottom edge. Swipe up and stop to see open apps.	Balayez depuis le bord inférieur. Balayez et arrêtez pour voir les applis ouvertes.
+Pull down from the top edge	Tirez depuis le bord supérieur
+Take a screenshot	Faire une capture d'écran
+Swipe down with three fingers. Tap the small picture to crop it or draw on it.	Balayez vers le bas avec trois doigts. Touchez la petite image pour la rogner ou dessiner dessus.
+Change your mind	Changer d'avis
+Everything here is in Settings too	Tout ceci est aussi dans Paramètres
+Skip setup	Ignorer la configuration
+Skip	Ignorer
+Finish	Terminer
+Late, {}	En retard, {~}
+Yesterday	Hier
+Today	Aujourd'hui
+Tomorrow	Demain
+No day	Aucun jour
+Weekend	Week-end
+In a week	Dans une semaine
+What is to do	Ce qu'il y a à faire
+Important	Important
+Comes before the rest of its day	Passe avant le reste de sa journée
+Day	Jour
+The file with the tasks can't be read. It was left as it is.	Le fichier des tâches est illisible. Il a été laissé tel quel.
+Add a task	Ajouter une tâche
+All	Toutes
+Nothing to do	Rien à faire
+Nothing for today	Rien pour aujourd'hui
+Nothing important	Rien d'important
+Nothing is done yet	Rien n'est encore fait
+Remove what is done?	Supprimer ce qui est fait ?
+One task goes for good.	Une tâche disparaît définitivement.
+{} tasks go for good.	{} tâches disparaissent définitivement.
+Sunny	Ensoleillé
+Mostly sunny	Plutôt ensoleillé
+Mostly clear	Plutôt dégagé
+Partly cloudy	Partiellement nuageux
+Cloudy	Nuageux
+Fog	Brouillard
+Drizzle	Bruine
+Freezing rain	Pluie verglaçante
+Rain	Pluie
+Heavy rain	Forte pluie
+Snow	Neige
+Heavy snow	Forte neige
+Thunderstorm	Orage
+Unknown	Inconnu
+Places	Lieux
+Search for a town	Rechercher une ville
+Open-Meteo.com is asked for the towns and the weather. It learns which towns you look at, not where you are.	Les villes et la météo viennent d'Open-Meteo.com. Il apprend quelles villes vous regardez, pas où vous êtes.
+Your places	Vos lieux
+Units	Unités
+Asking for the weather…	Récupération de la météo…
+Feels like {}	Ressenti {}
+Next hours	Prochaines heures
+Now	Maintenant
+Wind	Vent
+Humidity	Humidité
+Chance of rain	Risque de pluie
+Sunrise	Lever du soleil
+Sunset	Coucher du soleil
+Next days	Prochains jours
+{}, rain {} %	{~}, pluie {} %
+Weather data by Open-Meteo.com, CC BY 4.0	Données météo d'Open-Meteo.com, CC BY 4.0
+No town has that name	Aucune ville ne porte ce nom
+Connected, but without sound	Connecté, mais sans son
+Paired, but without sound	Associé, mais sans son
+Without sound	Sans son
+Connected, battery {}%	Connecté, batterie {} %
+Paired	Associé
+Pair	Associer
+Disconnect	Déconnecter
+The other device didn't agree, or the code was wrong	L'autre appareil a refusé, ou le code était faux
+Pairing was cancelled	L'association a été annulée
+The other device didn't answer in time	L'autre appareil n'a pas répondu à temps
+Turn Bluetooth on first	Activez d'abord le Bluetooth
+It is out of range	Il est hors de portée
+Couldn't connect. Is it on, near and ready to pair?	Connexion impossible. Est-il allumé, proche et prêt à s'associer ?
+Another app uses the camera	Une autre appli utilise l'appareil photo
+The camera doesn't start	L'appareil photo ne démarre pas
+The camera stopped	L'appareil photo s'est arrêté
+Fingerprints	Empreintes
+Touch the reader, lift your finger, and again	Touchez le lecteur, levez le doigt, et recommencez
+There is no reader	Il n'y a pas de lecteur
+None yet	Aucune pour l'instant
+One is known	Une est connue
+{} are known	{} sont connues
+Add a finger	Ajouter une empreinte
+Tap again to remove them all	Touchez encore pour toutes les supprimer
+Remove all	Tout supprimer
+The finger was added	L'empreinte a été ajoutée
+Too short, try again	Trop court, réessayez
+Too fast, try again	Trop rapide, réessayez
+Centre your finger	Centrez votre doigt
+Not recognised	Non reconnue
+Calls	Appels
+The charger	Le chargeur
+The song couldn't be downloaded.	La chanson n'a pas pu être téléchargée.
+This song can't be played.	Cette chanson ne peut pas être lue.
+The song's file is gone.	Le fichier de la chanson a disparu.
+Couldn't connect. Check the password	Connexion impossible. Vérifiez le mot de passe
+Couldn't connect	Connexion impossible
+Wi-Fi is not available	Le Wi-Fi n'est pas disponible
+That network is out of range	Ce réseau est hors de portée
+Use 4 to 16 digits	Utilisez 4 à 16 chiffres
+That isn't your current PIN	Ce n'est pas votre code PIN actuel
+That isn't your password now	Ce n'est pas votre mot de passe actuel
+That is not your phone's password	Ce n'est pas le mot de passe de votre téléphone
+The PIN couldn't be set	Le code PIN n'a pas pu être défini
+That is not your password	Ce n'est pas votre mot de passe
+It did not work	Cela n'a pas marché
+That login name is taken	Cet identifiant est déjà pris
+American	Américain
+American, international	Américain, international
+British	Britannique
+Canadian French	Français canadien
+German	Allemand
+Austrian	Autrichien
+Swiss German	Suisse allemand
+Swiss French	Suisse romand
+French	Français
+Belgian	Belge
+Spanish	Espagnol
+Latin American	Latino-américain
+Portuguese	Portugais
+Brazilian	Brésilien
+Italian	Italien
+Danish	Danois
+Norwegian	Norvégien
+Swedish	Suédois
+Finnish	Finnois
+Icelandic	Islandais
+Polish	Polonais
+Czech	Tchèque
+Slovak	Slovaque
+Hungarian	Hongrois
+Romanian	Roumain
+Croatian	Croate
+Slovenian	Slovène
+Serbian, Latin	Serbe, latin
+Serbian	Serbe
+Estonian	Estonien
+Latvian	Letton
+Lithuanian	Lituanien
+Turkish	Turc
+Greek	Grec
+Bulgarian	Bulgare
+Russian	Russe
+Ukrainian	Ukrainien
+Other apps use it from their next start. The shell itself has English, German, Spanish, French and Portuguese.	Les autres applis l'utilisent à leur prochain démarrage. L'interface existe en anglais, allemand, espagnol, français et portugais.

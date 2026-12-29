@@ -272,14 +272,14 @@ impl Launcher {
             (hint.as_str(), 22., y + 38. * k, self.theme.text_dim),
         ] {
             let mut size = size * k;
-            let mut line = self.text.line(text, size, Weight::Regular, 1e6);
+            let mut line = self.text.own(text, size, Weight::Regular, 1e6);
             if line.width > r.w as f32 {
                 size = (size * r.w as f32 / line.width).max(18. * k);
                 let mut tail = text;
-                if self.text.line(tail, size, Weight::Regular, 1e6).width <= r.w as f32 {
-                    line = self.text.line(tail, size, Weight::Regular, r.w as f32);
+                if self.text.own(tail, size, Weight::Regular, 1e6).width <= r.w as f32 {
+                    line = self.text.own(tail, size, Weight::Regular, r.w as f32);
                 } else {
-                    while self.text.line(tail, size, Weight::Regular, 1e6).width
+                    while self.text.own(tail, size, Weight::Regular, 1e6).width
                         > r.w as f32 - 22. * k
                         && !tail.is_empty()
                     {

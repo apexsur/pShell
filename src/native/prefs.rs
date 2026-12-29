@@ -18,6 +18,7 @@ use crate::services::fonts::{self, Family};
 use crate::services::mixer;
 use crate::services::sounds;
 use crate::services::wifi::{self, Kind, Net};
+use crate::tongue;
 use crate::users::lock::{Method, Vault};
 use crate::users::people::{self, Person};
 use std::collections::HashSet;
@@ -2425,6 +2426,15 @@ fn languages(listed: &str) -> Vec<(String, String)> {
         ))
     };
     let mut all: Vec<_> = listed.split_whitespace().filter_map(one).collect();
+    // The shell's own, which also work where the system can't say what it has, as on Alpine.
+    for (short, id, name, _) in tongue::ALL {
+        if !all.iter().any(|(i, _)| i.split('_').next() == Some(short)) {
+            all.push((id.into(), name.into()));
+        }
+    }
+    if !all.iter().any(|(i, _)| i.starts_with("en")) {
+        all.push(("en_US.UTF-8".into(), "English".into()));
+    }
     all.sort_by(|a, b| a.1.cmp(&b.1));
     all.dedup();
     all
@@ -2613,7 +2623,7 @@ impl App for Prefs {
                         .enumerate()
                         .map(|(i, (id, name))| row(name, now == id, i as i64)),
                 );
-                body.push(Item::text("For apps, from their next start. The shell itself is only in English so far. More languages can be installed with your system's own tools."));
+                body.push(Item::text("Other apps use it from their next start. The shell itself has English, German, Spanish, French and Portuguese."));
             }
             "Notifications" => {
                 // Each app's volume, under the device's.
@@ -3464,7 +3474,14 @@ mod tests {
         let l = languages("C\nC.utf8\nPOSIX\nde_DE.utf8\nde_AT\nen_GB.UTF-8\nsr_RS.utf8@latin\n");
         assert_eq!(
             l.iter().map(|l| l.1.as_str()).collect::<Vec<_>>(),
-            ["Deutsch (DE)", "English (GB)", "sr (RS)"]
+            [
+                "Deutsch (DE)",
+                "English (GB)",
+                "Español",
+                "Français",
+                "Português",
+                "sr (RS)"
+            ]
         );
     }
     #[test]

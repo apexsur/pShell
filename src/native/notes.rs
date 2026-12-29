@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Short texts. Kept in `apps/notes.json` as `[{"text": …, "at": milliseconds}]`.
 use super::*;
+use crate::tongue::mine;
 use serde_json::{Value, json};
 
 const NEW: u16 = 1;
@@ -87,7 +88,7 @@ impl App for Notes {
                 body: vec![Item::Field {
                     id: EDITOR,
                     hint: "Write something".into(),
-                    text: text(&self.all[i]).into(),
+                    text: mine(text(&self.all[i])),
                     secret: false,
                     lines: 12,
                     digits: false,

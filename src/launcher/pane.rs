@@ -7,6 +7,7 @@
 
 use super::desktop::Win;
 use super::*;
+use crate::tongue;
 use std::ops::{Deref, DerefMut};
 
 /// The fonts, or nothing while somebody else has them.
@@ -15,6 +16,27 @@ pub(super) struct Letters(Option<Box<Text>>);
 impl Letters {
     pub fn new() -> Result<Letters, String> {
         Ok(Letters(Some(Box::new(Text::new()?))))
+    }
+    /// A line of the shell's own text, in its language.
+    pub fn line(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        max: f32,
+    ) -> crate::draw::text::Line {
+        let other = tongue::drawn(text);
+        self.own(other.as_deref().unwrap_or(text), size, weight, max)
+    }
+    /// A line of what somebody wrote, as it is.
+    pub fn own(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        max: f32,
+    ) -> crate::draw::text::Line {
+        Text::line(self, tongue::bare(text), size, weight, max)
     }
 }
 impl Deref for Letters {

@@ -487,7 +487,7 @@ impl Launcher {
                     0xff00_0000 | self.theme.text_dim,
                 );
             }
-            let l = self.text.line(&word, size, Weight::Regular, r.w as f32);
+            let l = self.text.own(&word, size, Weight::Regular, r.w as f32);
             self.text.draw(
                 s,
                 &l,
@@ -1130,7 +1130,7 @@ impl Launcher {
                 steel::lit(s, r, [9.0 * self.k; 4], &t, self.k);
             }
             let size = 22.0 * self.k;
-            let l = self.text.line(c, size, Weight::Regular, r.w as f32);
+            let l = self.text.own(c, size, Weight::Regular, r.w as f32);
             self.text.draw(
                 s,
                 &l,

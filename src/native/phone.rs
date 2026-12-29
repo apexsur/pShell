@@ -2,6 +2,7 @@
 //! Phone, Messages and the screen of a call. They share the [`Line`](crate::services::line::Line) in `Cx`.
 use super::*;
 use crate::services::line::{self, Order, State};
+use crate::tongue::mine;
 use chrono::{Local, TimeZone};
 
 const TAB: u16 = 1;
@@ -164,7 +165,7 @@ impl App for Phone {
                     };
                     v.body.push(Item::Row(Row {
                         glyph,
-                        title: cx.line.who(&c.number),
+                        title: mine(cx.line.who(&c.number)),
                         sub: when(c.at, cx, true) + more,
                         msg: Some((CALL, i as i64)),
                         ..Default::default()
@@ -184,7 +185,7 @@ impl App for Phone {
                 for c in &cx.line.contacts {
                     v.body.push(Item::Row(Row {
                         glyph: "person",
-                        title: c.name.clone(),
+                        title: mine(&c.name),
                         sub: c.number.clone(),
                         end: End::Buttons(vec![
                             ("chat", (WRITE, c.id)),
@@ -393,7 +394,7 @@ impl App for Messages {
             v.body.extend(
                 self.found(cx)
                     .iter()
-                    .map(|c| Item::row("person", c.name.clone(), c.number.clone(), (PERSON, c.id))),
+                    .map(|c| Item::row("person", mine(&c.name), c.number.clone(), (PERSON, c.id))),
             );
             return v;
         }
@@ -418,7 +419,7 @@ impl App for Messages {
             };
             v.body.push(Item::Row(Row {
                 glyph: "person",
-                title: cx.line.who(&m.number),
+                title: mine(cx.line.who(&m.number)),
                 sub: if m.sent { format!("You: {text}") } else { text },
                 end: End::Text(end),
                 msg: Some((TAB, m.id)),

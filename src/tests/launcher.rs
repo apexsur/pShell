@@ -6336,3 +6336,26 @@ fn a_film_keeps_the_screen_on() {
     a.wait(35.);
     assert!(a.l.lock.dark);
 }
+
+#[test]
+fn another_language_from_settings() {
+    let mut a = launcher(412, 892, 0, &[]);
+    let names = |a: &Hand| a.l.apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+    let before = names(&a);
+    a.l.cfg.all.insert("language".into(), "de_DE.UTF-8".into());
+    a.l.reload();
+    let german = names(&a);
+    assert!(german.contains(&"Rechner".into()) && !german.contains(&"Calculator".into()));
+    assert!(german.is_sorted_by_key(|n| n.to_lowercase()));
+    // Found by its name there, and the pages of Settings too.
+    a.l.query = "rechn".into();
+    a.l.search();
+    assert_eq!(a.l.listed.len(), 1);
+    a.l.show("prefs", "Display");
+    a.wait(1.0);
+    assert_eq!(a.prefs().view.title, "Anzeige");
+    // And back.
+    a.l.cfg.all.insert("language".into(), "".into());
+    a.l.reload();
+    assert_eq!(names(&a), before);
+}

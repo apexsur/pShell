@@ -4,6 +4,7 @@
 use super::moves::Peek;
 use super::*;
 use crate::display::{self, Display};
+use crate::tongue;
 
 /// What the device says about itself. Something it doesn't have is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -854,10 +855,10 @@ impl Launcher {
         let x = b.x + d + px(10.0);
         let max = (r.x + r.w - x - px(12.0)) as f32;
         let down = if m.artist.is_empty() { 29.0 } else { 21.0 };
-        let l = self.text.line(&m.title, 15.0 * k, Weight::Medium, max);
+        let l = self.text.own(&m.title, 15.0 * k, Weight::Medium, max);
         self.text
             .draw(s, &l, x as f32, b.y as f32 + down * k, solid(t.text));
-        let l = self.text.line(&m.artist, 13.0 * k, Weight::Regular, max);
+        let l = self.text.own(&m.artist, 13.0 * k, Weight::Regular, max);
         self.text
             .draw(s, &l, x as f32, b.y as f32 + 39.0 * k, solid(t.text_dim));
         let (big, y) = (px(50.0), r.y + r.h - px(14.0) - px(25.0));
@@ -987,7 +988,7 @@ impl Launcher {
             &n.title
         };
         let max = end - x as f32 - w.width - 8.0 * k;
-        let l = self.text.line(&one(title), 15.0 * k, Weight::Medium, max);
+        let l = self.text.own(&one(title), 15.0 * k, Weight::Medium, max);
         self.text
             .draw(s, &l, x as f32, mid - 4.0 * k, solid(t.text));
         let body = body.map_or_else(|| one(&n.body), str::to_owned);
@@ -1076,8 +1077,8 @@ impl Launcher {
             n = Note {
                 app: String::new(),
                 from: String::new(),
-                title: "Notification".into(),
-                body: "From a hidden app".into(),
+                title: tongue::say("Notification"),
+                body: tongue::say("From a hidden app"),
                 ..n
             };
         }
@@ -1137,8 +1138,8 @@ impl Launcher {
             id,
             app: app.into(),
             from: from.into(),
-            title: title.into(),
-            body: body.into(),
+            title: tongue::say(title),
+            body: tongue::say(body),
             opens: !from.is_empty(),
             urgent: from == "phone",
         });
@@ -1160,7 +1161,7 @@ impl Launcher {
             id: SCREENSHOT_NOTE,
             app: "Screenshots".into(),
             from: "screenshot".into(),
-            title: title.into(),
+            title: tongue::say(title),
             body,
             opens: true,
             urgent: false,
@@ -1183,14 +1184,14 @@ impl Launcher {
                     ErrorKind::StorageFull => "There is no space left.",
                     _ => "Check that the Pictures folder is writable.",
                 };
-                ("Couldn't save screenshot", reason.into())
+                ("Couldn't save screenshot", tongue::say(reason))
             }
         };
         self.note(Note {
             id: SCREENSHOT_NOTE,
             app: "Screenshots".into(),
             from: "screenshot".into(),
-            title: title.into(),
+            title: tongue::say(title),
             body,
             opens: false,
             urgent: false,

@@ -13,6 +13,7 @@ mod launcher;
 mod native;
 mod screen;
 mod services;
+mod tongue;
 mod users;
 
 use launcher::{Action, Launcher, Touch};

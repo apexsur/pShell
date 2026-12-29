@@ -4,6 +4,7 @@
 use super::storage as disk;
 use super::*;
 use crate::services::line::{Contact, digits, same};
+use crate::tongue::mine;
 
 const PERSON: u16 = 1;
 const DO: u16 = 2;
@@ -350,7 +351,7 @@ impl App for Contacts {
         let row = |c: &Contact| {
             Item::Row(Row {
                 glyph: "person",
-                title: c.name.clone(),
+                title: mine(&c.name),
                 sub: if c.number.is_empty() {
                     &c.mail
                 } else {

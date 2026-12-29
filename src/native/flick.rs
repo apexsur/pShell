@@ -4,6 +4,7 @@
 use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Details, Video};
+use crate::tongue::mine;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -288,7 +289,7 @@ impl App for Flick {
                 Item::Row(Row {
                     glyph: "movie",
                     pic: self.thumbs.get(&v.id).cloned().flatten(),
-                    title: v.title.clone(),
+                    title: mine(&v.title),
                     sub: if v.seconds > 0 {
                         format!("{} · {}", v.author, tube::length(v.seconds))
                     } else {

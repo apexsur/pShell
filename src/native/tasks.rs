@@ -2,6 +2,7 @@
 //! Things to do. Kept in `apps/tasks.json` as `[{"text": …, "done": …, "star": …, "due": "2026-12-31"}]`; the widget
 //! reads the same file.
 use super::*;
+use crate::tongue::mine;
 use chrono::{Datelike, NaiveDate, TimeDelta};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -247,7 +248,7 @@ impl App for Tasks {
             let t = &self.all[*i];
             v.body.push(Item::Row(Row {
                 glyph: if t.star { "star" } else { "" },
-                title: t.text.lines().next().unwrap_or("").into(),
+                title: mine(t.text.lines().next().unwrap_or("")),
                 sub: t.due.map(|d| when(d, today)).unwrap_or_default(),
                 end: End::Buttons(vec![(
                     if t.done { "undo" } else { "check" },

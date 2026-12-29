@@ -178,3 +178,11 @@ in an unlocked session outside setup.
 
 `--hand` plays steps first: `tap`, `hold`, `drag`, `type`, `show APP`, `icons`, `widgets`, `recents`, `lock`, `button`, `ring`,
 `sms`, `note`, `music`, `wait`.
+
+## Languages
+
+The source is in English. `data/languages` has a file for each other language, with a line for each text: the English
+one, a tab, and the translation. `src/tongue.rs` looks them up in the two places through which all text goes, and says
+how gaps and dates are written. `tools/texts.py` lists the texts, `tools/texts.py de` those that German doesn't have yet,
+and `tools/texts.py --check` finds mistakes in all files. For a new language, add its file and a line in `ALL`.
+What people wrote themselves has to be marked with `tongue::mine`, or drawn with `Letters::own`, so that it stays as it is.

@@ -5,6 +5,7 @@ use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Video};
 use crate::services::usb::{self, Able, Now};
+use crate::tongue::mine;
 use std::path::{Path, PathBuf};
 
 const TAB: u16 = 1;
@@ -239,7 +240,7 @@ impl Music {
             Some(l) => body.extend(l.iter().enumerate().map(|(i, s)| {
                 Item::Row(Row {
                     glyph: "music_note",
-                    title: s.title.clone(),
+                    title: mine(&s.title),
                     sub: s.artist.clone(),
                     msg: Some((MINE, i as i64)),
                     on: now.song().is_some_and(|n| n.from == s.from),
@@ -287,7 +288,7 @@ impl Music {
             Some(Ok(l)) => body.extend(l.iter().enumerate().map(|(i, v)| {
                 Item::Row(Row {
                     glyph: "play_arrow",
-                    title: v.title.clone(),
+                    title: mine(&v.title),
                     sub: if v.seconds > 0 {
                         format!("{} · {}", v.author, tube::length(v.seconds))
                     } else {

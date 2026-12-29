@@ -260,6 +260,8 @@ it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device,
   Noto Sans or DejaVu Sans.
 - **Home screen > Dock:** *None* puts a wide search bar at the bottom, as on a Pixel. The apps of the dock come back
   with it.
+- **Language:** the shell is in English, German, Spanish, French and Portuguese, and other programs use the same
+  language from their next start. A few rare messages are still in English.
 - **Keyboard > Real keyboard:** the layout of a keyboard with a cable or over Bluetooth, with its dead keys and AltGr.
   *Automatic* takes the one the system was set up with. Super and the space bar change to the American
   layout and back.

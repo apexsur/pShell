@@ -145,7 +145,7 @@ impl Config {
 
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 40] = [
+        const UNSEEN: [&str; 39] = [
             "autoBright",
             "brightBias",
             "wallpaperDaily",
@@ -175,7 +175,6 @@ impl Config {
             "muted",
             "notifiers",
             "themeApps",
-            "language",
             "setupDone",
             "knowsRecents",
             "autoRotate",

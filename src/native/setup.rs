@@ -19,8 +19,8 @@ const STEPS: [(&str, &str, &str, &str); 7] = [
     (
         "Language",
         "language",
-        "App language",
-        "Choose the language apps use when they start.",
+        "Language of the shell and apps",
+        "Choose the language of the shell. Other apps use it from their next start.",
     ),
     (
         "Network",
