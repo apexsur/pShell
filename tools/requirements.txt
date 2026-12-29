@@ -1,0 +1,3 @@
+# What CI installs. Take the same versions if a formatter disagrees with it.
+ruff==0.17.8
+actionlint-py==1.7.12.25

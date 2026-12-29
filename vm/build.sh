@@ -13,7 +13,8 @@ export GNUPGHOME=$work/gnupg
 install -d -m700 "$GNUPGHOME"
 key=68B3537F39A313B3E574D06777193F152BDBE6A6
 gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys $key
-gpg --batch --status-fd 1 --verify "$tar.sig" "$tar" 2>/dev/null | grep -q "VALIDSIG $key"
+said=$(gpg --batch --status-fd 1 --verify "$tar.sig" "$tar" 2>/dev/null)
+grep -q "VALIDSIG $key" <<<"$said"
 echo "== signature is good"
 
 rm -f "$work/arch.img"
@@ -33,7 +34,7 @@ bsdtar -xpf "$tar" -C "$root"
 mv "$root/boot" "$root/boot.old"
 mkdir "$root/boot"
 mount "$boot" "$root/boot"
-cp -r --no-preserve=ownership "$root"/boot.old/. "$root/boot/"
+cp -R --no-preserve=ownership "$root"/boot.old/. "$root/boot/"
 rm -rf "$root/boot.old"
 rm -f "$root/etc/resolv.conf"
 cp -L /etc/resolv.conf "$root/etc/resolv.conf"

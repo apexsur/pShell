@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 TARGETS = ["aarch64-unknown-linux-musl", "armv7-unknown-linux-musleabihf", "x86_64-unknown-linux-musl"]
 # What may be part of an AGPL-3.0-or-later program. Where a library offers a choice, the first one here is taken.
@@ -128,8 +129,9 @@ def text(package, licences):
 		# Some libraries name their licence without its text: then the licence's own text, from here.
 		given = {
 			"MIT": MIT,
-			"MPL-2.0": open(os.path.join(os.path.dirname(__file__), "..", "LICENSES", "MPL-2.0.txt"), encoding="utf-8")
-			.read()
+			"MPL-2.0": Path(__file__)
+			.parent.parent.joinpath("LICENSES", "MPL-2.0.txt")
+			.read_text(encoding="utf-8")
 			.strip(),
 		}
 		if len(licences) != 1 or licences[0] not in given:
@@ -140,8 +142,13 @@ def text(package, licences):
 			+ "\n\n"
 			+ given[licences[0]]
 		)
-	texts = [open(f, encoding="utf-8").read().replace("\r", "").strip() for f in dict.fromkeys(out)]
+	texts = [Path(f).read_text(encoding="utf-8").replace("\r", "").strip() for f in dict.fromkeys(out)]
 	return "\n\n".join("\n".join(line.rstrip() for line in t.split("\n")) for t in texts)
+
+
+def numberless(notices):
+	"""Without the libraries' versions: packaging/bump.sh brings those up to date."""
+	return re.sub(r"^([a-zA-Z0-9_-]+) \d+\.\d+\.\d\S*$", r"\1", notices, flags=re.MULTILINE)
 
 
 def main():
@@ -155,8 +162,8 @@ def main():
 	where = {p["name"]: os.path.dirname(p["manifest_path"]) for p in all_}
 	where[None] = os.path.join(os.path.dirname(__file__), "..")
 	for name, lic, package, file in PROTOCOLS:
-		xml = open(os.path.join(where[package], file), encoding="utf-8").read()
-		notice = textwrap.dedent(re.search(r"<copyright>\n(.*?)\s*</copyright>", xml, re.S)[1])
+		xml = Path(where[package], file).read_text(encoding="utf-8")
+		notice = textwrap.dedent(re.search(r"<copyright>\n(.*?)\s*</copyright>", xml, re.DOTALL)[1])
 		same.setdefault((lic, notice), []).append(name)
 	out = [
 		"pShell is free software under the AGPL, version 3 or later. Its program also contains",
@@ -166,8 +173,8 @@ def main():
 		out += ["", "=" * 80, *names, f"Used under: {lic}", "-" * 80, notice]
 	new = "\n".join(out) + "\n"
 	if "--check" not in sys.argv:
-		open(OUT, "w", encoding="utf-8").write(new)
-	elif not os.path.exists(OUT) or open(OUT, encoding="utf-8").read() != new:
+		Path(OUT).write_text(new, encoding="utf-8")
+	elif not os.path.exists(OUT) or numberless(Path(OUT).read_text(encoding="utf-8")) != numberless(new):
 		sys.exit("packaging/licences.txt is out of date: run tools/licences.py")
 
 

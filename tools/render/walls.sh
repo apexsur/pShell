@@ -13,7 +13,7 @@ for i in $all; do
 	[ $# = 0 ] || [[ " $* " == *" $name "* ]] || continue
 	for form in "tall 1260 2520 1.6" "wide 2304 1440 1"; do
 		read -r way w h zoom <<<"$form"
-		"$tmp/trace" $w $h "${SAMPLES:-360}" 0,0,$zoom,9,0,0,1.1 "$tmp/a.png" shapes.metal walls.metal trace.metal -D "SCENE=${i#*:}"
+		"$tmp/trace" "$w" "$h" "${SAMPLES:-360}" "0,0,$zoom,9,0,0,1.1" "$tmp/a.png" shapes.metal walls.metal trace.metal -D "SCENE=${i#*:}"
 		# What noise is left goes, edges stay.
 		magick "$tmp/a.png" -bilateral-blur 7x7+3%+3% -strip -sampling-factor 4:4:4 -quality 84 "../../data/wallpapers/$name-$way.jpg"
 		echo "$name $way"

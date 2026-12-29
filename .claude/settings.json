@@ -1,0 +1,59 @@
+{
+	"$schema": "https://json.schemastore.org/claude-code-settings.json",
+	"permissions": {
+		"allow": [
+			"Bash(tools/dev fmt *)",
+			"Bash(tools/dev lint)",
+			"Bash(tools/dev test *)",
+			"Bash(tools/dev tdd *)",
+			"Bash(tools/dev memory *)",
+			"Bash(tools/dev commits *)",
+			"Bash(tools/dev check *)",
+			"Bash(tools/dev deps)",
+			"Bash(tools/dev look *)",
+			"Bash(tools/dev notes *)",
+			"Bash(tools/dev github)",
+			"Bash(git status *)",
+			"Bash(git log *)",
+			"Bash(git diff *)",
+			"Bash(git show *)"
+		],
+		"deny": [
+			"Bash(git push *--force*)",
+			"Bash(git push * -f*)",
+			"Bash(git push -f*)",
+			"Bash(git push * +*)",
+			"Bash(git push * main)",
+			"Bash(git push *:main*)",
+			"Bash(git push *:refs/heads/main*)",
+			"Bash(git push *--no-verify*)",
+			"Bash(git push *--delete*)",
+			"Bash(git commit *--no-verify*)",
+			"Bash(git commit -n *)",
+			"Bash(git commit *--no-gpg-sign*)",
+			"Bash(gh pr merge *--admin*)",
+			"Bash(gh pr review *--approve*)",
+			"Bash(gh pr review * -a*)",
+			"Bash(gh release create *)",
+			"Bash(gh release delete *)",
+			"Bash(gh repo edit *)",
+			"Bash(gh workflow run release*)",
+			"Bash(gh api *rulesets* -X*)",
+			"Bash(gh api *rulesets* --method*)",
+			"Bash(gh api *-X* *rulesets*)",
+			"Bash(gh api *--method* *rulesets*)",
+			"Bash(gh api *pending_deployments*)",
+			"Bash(tools/dev github --apply*)"
+		]
+	},
+	"hooks": {
+		"PostToolUse": [
+			{
+				"matcher": "Edit|Write|MultiEdit",
+				"hooks": [
+					{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/tools/dev hook edited", "timeout": 30 }
+				]
+			}
+		]
+	}
+}

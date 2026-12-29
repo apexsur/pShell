@@ -6,7 +6,8 @@ tools/texts.py            all of them
 tools/texts.py de         those that data/languages/de.txt doesn't have yet
 tools/texts.py --check    whether each language's file is in order"""
 
-import re, sys
+import re
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent.parent
@@ -24,13 +25,13 @@ def texts():
 		if not f.exists() or f.name == "tests.rs":
 			continue
 		s = f.read_text().split("#[cfg(test)]\nmod tests")[0]
-		s = re.sub(r"^\s*//.*$", "", s, flags=re.M)
+		s = re.sub(r"^\s*//.*$", "", s, flags=re.MULTILINE)
 		s = re.sub(
 			r"(eprintln|println|panic|expect|assert\w*|debug)!?\s*\((?:[^()\"]|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*\)",
 			"",
 			s,
 		)
-		for t in re.findall(r'"((?:[^"\\]|\\.)*)"', s, re.S):
+		for t in re.findall(r'"((?:[^"\\]|\\.)*)"', s, re.DOTALL):
 			t = re.sub(r"\\\n\s*", "", t).replace('\\"', '"').replace("\\n", "\n")
 			t = re.sub(r"\{[^{}]*\}", "{}", t)
 			if not re.search(r"[A-Z{(].*[a-z]{2}", t) or not re.match(r"[A-Z{(]", t) or "\n" in t or NAMES.match(t):
