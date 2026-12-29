@@ -1489,6 +1489,8 @@ fn music_and_the_battery() {
         ],
     );
     a.l.set_media(Some(Media {
+        pos: 0.0,
+        len: 0.0,
         title: "A long song title that goes on".into(),
         artist: "Somebody".into(),
         playing: true,
@@ -3863,6 +3865,8 @@ fn the_player_widget_plays_and_pauses() {
     a.l.add_widget(widgets::Kind::Battery);
     assert_eq!(a.l.widgets.layout.len(), 2);
     a.l.set_media(Some(Media {
+        pos: 0.0,
+        len: 0.0,
         title: "Aria".into(),
         artist: String::new(),
         playing: true,
@@ -5835,4 +5839,68 @@ fn only_a_touch_brings_the_keyboard() {
     a.l.show_keys(Typing::App);
     a.wait(1.0);
     assert_eq!(a.l.keys.up.x, 0.0);
+}
+
+/// Music goes on without unlocking: its buttons work, its line moves and can be dragged, and it never opens the lock.
+#[test]
+fn what_plays_is_on_the_lock_screen() {
+    use super::locker::Press;
+    for (w, h) in [(320, 568), (412, 869), (900, 500)] {
+        let (mut a, d) = pinned(&format!("song{w}"), w, h);
+        let song = |pos: f64| {
+            Some(Media {
+                title: "Boats".into(),
+                artist: "Example".into(),
+                playing: true,
+                art: None,
+                pos,
+                len: 200.0,
+            })
+        };
+        a.l.lock_now();
+        a.wait(1.0);
+        a.l.set_media(song(50.0));
+        let place = |a: &Hand, p: Press| {
+            let r = a.l.lock.hits.iter().find(|x| x.1 == p).unwrap().0;
+            assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);
+            r
+        };
+        a.l.actions();
+        for what in ["Previous", "PlayPause", "Next"] {
+            let (x, y) = place(&a, Press::Media(what)).middle();
+            a.press(x, y);
+            assert!(a.l.actions().contains(&Action::Play(what)), "{w} {what}");
+        }
+        // Only the line changes by itself.
+        let r = place(&a, Press::Seek);
+        let before = picture(&mut a);
+        a.wait(20.0);
+        let after = picture(&mut a);
+        let mut moved = 0;
+        for y in 0..h {
+            for x in 0..w {
+                if before.at(x, y) != after.at(x, y) {
+                    assert!(r.has(x as f32, y as f32), "{w}: {x} {y}");
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 0);
+        // Dragged to three quarters, with a thumb that also goes up.
+        let y = r.middle().1;
+        let at = |p: f32| r.x as f32 + r.w as f32 * p;
+        a.l.finger(Touch::Down, 0, at(0.3), y, a.t);
+        a.l.finger(Touch::Move, 0, at(0.75), y - 60.0, a.t + 0.1);
+        a.l.finger(Touch::Up, 0, at(0.75), y - 60.0, a.t + 0.2);
+        let to = a.l.actions().into_iter().find_map(|x| match x {
+            Action::Seek(to) => Some(to),
+            _ => None,
+        });
+        assert!((to.unwrap() - 150.0).abs() < 1.0, "{to:?}");
+        assert!(a.l.locked() && !a.l.lock.asking);
+        // Switched off, or over, it is gone.
+        a.l.set_media(None);
+        assert!(!a.l.lock.hits.iter().any(|x| x.1 == Press::Seek));
+        std::fs::remove_dir_all(d).unwrap();
+    }
 }

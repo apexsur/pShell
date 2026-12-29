@@ -166,6 +166,8 @@ pub enum Action {
     Wake(Option<i64>),
     /// To the player: PlayPause, Next or Previous.
     Play(&'static str),
+    /// To this second of what is playing.
+    Seek(f64),
     /// A key of a real keyboard, for the app in front.
     Key(u16, i32),
     /// Ends an app.

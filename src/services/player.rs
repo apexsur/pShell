@@ -88,6 +88,11 @@ pub fn pause(paused: bool) {
 pub fn seek(to: f64) {
     let _ = player().send.send(Do::Seek(to));
 }
+/// Silence, and nothing is left to play.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn stop() {
+    let _ = player().send.send(Do::Stop);
+}
 pub fn skip(by: i32) {
     let _ = player().send.send(Do::Skip(by));
 }
@@ -119,7 +124,10 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
         };
         match d {
             Do::Play(q, at) => {
-                PLAYED.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    #[cfg(all(target_os = "linux", not(test)))]
+                    super::media::offer();
+                }
                 set(&state, |s| {
                     (s.queue, s.at) = (q, at);
                 });

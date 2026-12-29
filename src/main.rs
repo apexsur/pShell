@@ -566,6 +566,8 @@ fn hand(l: &mut Launcher, steps: &str) -> Result<(), String> {
                 l.power_button(false, t);
             }
             ("music", _) => l.set_media(Some(launcher::Media {
+                pos: 80.0,
+                len: 210.0,
                 title: "Clair de lune".into(),
                 artist: "Claude Debussy".into(),
                 playing: true,

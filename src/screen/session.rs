@@ -53,6 +53,8 @@ fn ours() -> Option<Media> {
         artist: song.artist.clone(),
         playing: s.playing,
         art: None,
+        pos: s.pos,
+        len: s.len,
     })
 }
 
@@ -902,6 +904,7 @@ impl<'a> Session<'a> {
                 crate::services::alarms::wake(at)
             })),
             Action::Play(what) => self.play(what),
+            Action::Seek(to) => self.seek(to),
             Action::Scan(on) => self.device.scan(on),
             Action::Screen(on) => self.screen.light(on),
             Action::Phone(o) => drop(self.device.phone.send(o)),
@@ -935,6 +938,14 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// To another second of the song.
+    fn seek(&mut self, to: f64) {
+        if ours().is_some() {
+            player::seek(to);
+        } else if let Some(p) = self.device.players.clone() {
+            std::thread::spawn(move || p.seek(to));
+        }
+    }
     /// A button of the media controls.
     fn play(&mut self, what: &'static str) {
         if ours().is_some() {

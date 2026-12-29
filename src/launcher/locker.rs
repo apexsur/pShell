@@ -7,6 +7,9 @@ use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Press {
+    /// A button of what is playing, and the line below it.
+    Media(&'static str),
+    Seek,
     Digit(char),
     Back,
     Enter,
@@ -55,6 +58,25 @@ fn uptime() -> Option<f64> {
 /// Seconds from turning the screen off by the button to sleeping.
 const NAP: f64 = 6.0;
 
+/// How many pixels of the line are lit.
+fn line_lit(r: Rect, part: f32, k: f32) -> i32 {
+    let knob = (12.0 * k).round() as i32;
+    knob + ((r.w - knob) as f32 * part).round() as i32
+}
+/// How much of a song is over. Returns how wide it is lit.
+fn song_line(s: &mut Surface, r: Rect, part: f32, t: &crate::draw::theme::Theme, k: f32) -> i32 {
+    let (high, knob) = ((4.0 * k).round() as i32, (12.0 * k).round() as i32);
+    let mid = r.y + r.h / 2;
+    let line = Rect::new(r.x, mid - high / 2, r.w, high);
+    s.round(line, high as f32 / 2.0, color(t.text, 0.24));
+    let w = line_lit(r, part, k);
+    let ink = 0xff00_0000 | t.primary;
+    s.round(Rect { w, ..line }, high as f32 / 2.0, ink);
+    let r = Rect::new(r.x + w - knob, mid - knob / 2, knob, knob);
+    s.round(r, knob as f32 / 2.0, ink);
+    w
+}
+
 /// How close together two buttons go down to mean both, in seconds.
 pub(super) const TOGETHER: f64 = 0.4;
 
@@ -81,6 +103,10 @@ pub(super) struct Locker {
     wrong: bool,
     /// Where the dots for them are, a picture of that, and for how long it has been shaking.
     dots: Rect,
+    /// The line that shows how much of a song is over: where it is, what is below it, and how wide it is lit.
+    line: Option<(Rect, Surface, i32)>,
+    /// A finger on that line, as a part of the song.
+    seek: Option<f32>,
     /// The digits as they are on the pad.
     pub(super) order: [char; 10],
     shake: Option<(Surface, f32)>,
@@ -160,6 +186,8 @@ impl Locker {
             count: 0,
             wrong: false,
             dots: Rect::default(),
+            line: None,
+            seek: None,
             order: DIGITS,
             shake: None,
             hint: String::new(),
@@ -224,6 +252,7 @@ fn the_uptime_counts_sleep() {
 
 /// How high a notification is here.
 const NOTE_HIGH: f32 = 70.0;
+const MEDIA_HIGH: f32 = 108.0;
 
 impl Launcher {
     /// What the lock screen lies on, without the time. `ridge` is where the first blade of our own wallpaper
@@ -459,7 +488,11 @@ impl Launcher {
         let shown = self.cfg.str("lockNotesShow").to_owned();
         // Notifications lie at the bottom, above the shortcuts, and the time gives way to them.
         let (card, gap) = (px(NOTE_HIGH), px(8.0));
-        let foot = h - px(118.0);
+        let plays = self.pop.media.is_some() && self.cfg.on("lockMedia") && !asking;
+        let song = if plays { px(MEDIA_HIGH) } else { 0 };
+        let floor = h - px(118.0);
+        // What is playing has its place below them.
+        let foot = floor - if plays { song + gap } else { 0 };
         // The tall one can shrink to half.
         let least = h * if tall && !wide { 36 } else { 46 } / 100;
         let fits = ((foot - least) / (card + gap)).clamp(0, 4) as usize;
@@ -635,6 +668,10 @@ impl Launcher {
             }
         }
         self.lock.hits.clear();
+        self.lock.line = None;
+        if plays {
+            self.draw_song(&mut s, Rect::new(cx, floor - song, cw, song));
+        }
         self.lock.edge = None;
         if asking {
             self.draw_pad(&mut s);
@@ -694,6 +731,103 @@ impl Launcher {
         }
         self.layers[Id::Lock as usize].set(s);
         self.show_fade();
+    }
+
+    /// What is playing: its picture and name, then a line with how far it is between the songs before and after.
+    fn draw_song(&mut self, s: &mut Surface, r: Rect) {
+        let Some(m) = self.pop.media.clone() else {
+            return;
+        };
+        let k = self.k;
+        let px = |v: f32| (v * k).round() as i32;
+        s.soft_shadow(r, round::by(24.0 * k), 10.0 * k, px(2.0), 0.16);
+        self.glass()(s, r, round::by(24.0 * k), &self.theme, k);
+        let t = self.theme.clone();
+        let d = px(44.0);
+        let art = Rect::new(r.x + px(14.0), r.y + px(12.0), d, d);
+        if let Some(a) = &m.art {
+            let mut a = a.0.covering(d, d);
+            a.cut_corners(a.bounds(), round::by(12.0 * k).min(d as f32 / 2.0));
+            s.draw(&a, a.bounds(), art.x, art.y, 1.0);
+        } else {
+            steel::lit(s, art, [round::by(12.0 * k); 4], &t, k);
+            let g = icons::glyph("music_note", px(24.0), t.on_primary);
+            let at = (art.x + (d - g.w) / 2, art.y + (d - g.h) / 2);
+            s.draw(&g, g.bounds(), at.0, at.1, 1.0);
+        }
+        let play = Rect::new(r.x + r.w - px(14.0) - d, art.y, d, d);
+        let x = (art.x + d + px(12.0)) as f32;
+        let max = play.x as f32 - x - 10.0 * k;
+        let solid = |c: u32| 0xff00_0000 | c;
+        let down = if m.artist.is_empty() { 28.0 } else { 19.0 };
+        let l = self.text.line(&m.title, 15.0 * k, Weight::Medium, max);
+        let y = art.y as f32;
+        self.text.draw(s, &l, x, y + down * k, solid(t.text));
+        let l = self.text.line(&m.artist, 13.0 * k, Weight::Regular, max);
+        self.text.draw(s, &l, x, y + 37.0 * k, solid(t.text_dim));
+        let low = r.y + r.h - px(28.0);
+        let small = px(40.0);
+        let side = |x: i32| Rect::new(x, low - small / 2, small, small);
+        let (first, last) = (side(r.x + px(8.0)), side(r.x + r.w - px(8.0) - small));
+        for (b, glyph, what) in [
+            (first, "skip_previous", "Previous"),
+            (
+                play,
+                if m.playing { "pause" } else { "play_arrow" },
+                "PlayPause",
+            ),
+            (last, "skip_next", "Next"),
+        ] {
+            let press = Press::Media(what);
+            let ink = if what == "PlayPause" {
+                steel::raised(s, b, d as f32 / 2.0, &t, k);
+                t.on_primary
+            } else {
+                if self.lock.lit == Some(press) {
+                    s.round(b, small as f32 / 2.0, color(t.text, 0.16));
+                }
+                t.text
+            };
+            let g = icons::glyph(glyph, px(24.0), ink);
+            let at = (b.x + (b.w - g.w) / 2, b.y + (b.h - g.h) / 2);
+            s.draw(&g, g.bounds(), at.0, at.1, 1.0);
+            self.lock.hits.push((b, press));
+        }
+        if let Some(part) = self.lock.seek.or_else(|| self.song_part()) {
+            let x = first.x + small + px(8.0);
+            let line = Rect::new(x, low - px(12.0), last.x - px(8.0) - x, px(24.0));
+            let mut under = Surface::new(line.w, line.h);
+            under.draw(s, line, 0, 0, 1.0);
+            let lit = song_line(s, line, part, &t, k);
+            self.lock.hits.push((line, Press::Seek));
+            self.lock.line = Some((line, under, lit));
+        }
+    }
+    /// The line again, if it is longer than it was. The rest of the lock screen stays.
+    fn song_goes(&mut self) {
+        let part = self.lock.seek.or_else(|| self.song_part());
+        let (Some(part), Some((r, under, was))) = (part, self.lock.line.take()) else {
+            return;
+        };
+        let k = self.k;
+        if (line_lit(r, part, k) - was).abs() < 1 {
+            self.lock.line = Some((r, under, was));
+            return;
+        }
+        let s = &mut self.layers[Id::Lock as usize].s;
+        for y in 0..r.h {
+            let (to, from) = (((r.y + y) * s.w + r.x) as usize, (y * r.w) as usize);
+            s.px[to..to + r.w as usize].copy_from_slice(&under.px[from..from + r.w as usize]);
+        }
+        let lit = song_line(s, r, part, &self.theme, k);
+        self.drew(Id::Lock, r);
+        self.lock.line = Some((r, under, lit));
+    }
+    fn seek_at(&mut self, x: f32) {
+        if let Some((r, ..)) = &self.lock.line {
+            self.lock.seek = Some(((x - r.x as f32) / r.w as f32).clamp(0.0, 1.0));
+            self.song_goes();
+        }
     }
 
     /// Whether what is shown is all there: neither the pad nor the time is on its way.
@@ -957,7 +1091,22 @@ impl Launcher {
                 if press.is_some() {
                     self.lock.lit = press;
                     self.draw_lock();
+                    if press == Some(Press::Seek) {
+                        self.seek_at(x);
+                    }
                 }
+            }
+            Touch::Move if self.lock.lit == Some(Press::Seek) => self.seek_at(x),
+            Touch::Up | Touch::Cancel if self.lock.lit == Some(Press::Seek) => {
+                (self.lock.lit, self.lock.from) = (None, None);
+                if let (Some(p), Some(m)) = (self.lock.seek.take(), &mut self.pop.media)
+                    && what == Touch::Up
+                {
+                    m.pos = p as f64 * m.len;
+                    self.pop.told = self.clock;
+                    self.actions.push(Action::Seek(m.pos));
+                }
+                self.draw_lock();
             }
             Touch::Move => {
                 self.speed.add(self.clock, x, y);
@@ -1106,6 +1255,8 @@ impl Launcher {
             return self.draw_lock();
         }
         match p {
+            Press::Media(what) => self.actions.push(Action::Play(what)),
+            Press::Seek => {}
             Press::Who => {
                 self.lock.who = (self.lock.who + 1) % self.lock.people.len();
                 self.lock.typed.clear();
@@ -1395,6 +1546,9 @@ impl Launcher {
         }
         if !self.lock.on {
             return false;
+        }
+        if !self.lock.dark && self.lock_rests() && self.lock.up.x == 0.0 {
+            self.song_goes();
         }
         let wait = self.lock.vault.wait();
         if wait != self.lock.waited {

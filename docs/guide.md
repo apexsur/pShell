@@ -85,6 +85,9 @@ FLAC, WAV or MP3. The keyboard and the PIN pad can click. Where `feedbackd` runs
 
 ## Lock screen
 
+What is playing shows above the shortcuts, with its buttons and a line to drag. This works for Music and for every
+player that speaks MPRIS. The other way round, `playerctl`, KDE Connect and headphones can control Music.
+
 **Settings > Lock screen** can shuffle the digits of the PIN pad. **Settings > Display > Wake by touch** turns the
 screen on with one or two taps, on devices whose screen feels touch while it is dark.
 

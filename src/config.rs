@@ -35,7 +35,7 @@ fn defaults() -> Map<String, Value> {
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
         "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
         "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false,
-        "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
+        "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockMedia": true, "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
     });
     let more = json!({
         "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "wifiStyle": "arcs", "signalStyle": "steps", "signalWord": true, "nightLight": false, "nightAuto": false, "nightWarmth": 0.55, "chargeShow": true, "tapToLock": true, "showNotifIcons": true, "fontScale": 1.0,

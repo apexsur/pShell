@@ -610,6 +610,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                         ("none", "Hidden"),
                     ],
                 ),
+                Switch(
+                    "lockMedia",
+                    "music_note",
+                    "What is playing",
+                    "With its controls, above the shortcuts",
+                ),
                 Head("PIN pad"),
                 Switch(
                     "scramblePin",

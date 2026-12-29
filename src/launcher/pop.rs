@@ -7,12 +7,27 @@ use crate::native::Pic;
 /// The room for a shadow around what comes from above.
 pub(super) const RIM: f32 = 14.0;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Media {
     pub title: String,
     pub artist: String,
     pub playing: bool,
     pub art: Option<Pic>,
+    /// Where in the song it was when this was told, and how long that is, in seconds. 0 is unknown.
+    pub pos: f64,
+    pub len: f64,
+}
+/// Where it is changes all the time, and makes nothing new.
+impl PartialEq for Media {
+    fn eq(&self, o: &Media) -> bool {
+        (
+            &self.title,
+            &self.artist,
+            self.playing,
+            &self.art,
+            self.len as i64,
+        ) == (&o.title, &o.artist, o.playing, &o.art, o.len as i64)
+    }
 }
 impl std::fmt::Debug for Media {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -30,6 +45,8 @@ pub(super) struct Pop {
     /// Where that is in the status bar.
     pub(super) chip: Rect,
     pub(super) media: Option<Media>,
+    /// When it was told.
+    pub(super) told: f64,
     ringing: bool,
     plugged: Option<bool>,
     warned: bool,
@@ -165,12 +182,28 @@ impl Launcher {
     }
 
     pub fn set_media(&mut self, m: Option<Media>) {
-        if self.pop.media != m {
-            self.pop.media = m;
+        self.pop.told = self.clock;
+        let new = self.pop.media != m;
+        self.pop.media = m;
+        if new {
+            if self.lock.on && self.cfg.on("lockMedia") {
+                self.draw_lock();
+            }
             self.activity();
             self.widgets_show(widgets::Kind::Music);
             self.shade_changed();
         }
+    }
+
+    /// How much of the song is over, from 0 to 1, where that is known.
+    pub(super) fn song_part(&self) -> Option<f32> {
+        let m = self.pop.media.as_ref().filter(|m| m.len > 0.0)?;
+        let since = if m.playing {
+            (self.clock - self.pop.told).max(0.0)
+        } else {
+            0.0
+        };
+        Some(((m.pos + since) / m.len).clamp(0.0, 1.0) as f32)
     }
 
     /// Looks what is going on, for the status bar. Called every second.
