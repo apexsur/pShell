@@ -300,6 +300,9 @@ fn device(p: &Path) -> io::Result<u64> {
 
 /// Free and all bytes of the drive a folder is on.
 pub fn space(p: &Path) -> Option<(u64, u64)> {
+	if std::env::var_os("PSHELL_STILL").is_some() {
+		return Some((41 << 30, 64 << 30)); // pictures to compare are the same every time
+	}
 	let c = CString::new(p.as_os_str().as_bytes()).ok()?;
 	// SAFETY: zero is a valid value for every field of this plain struct.
 	let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
