@@ -121,11 +121,17 @@ pub fn number(v: f64) -> String {
 	if v == 0.0 || !v.is_finite() {
 		return if v == 0.0 { "0" } else { "–" }.into();
 	}
-	let size = v.abs().log10().floor();
-	if !(-6.0..15.0).contains(&size) {
+	// Taken from the rounded number, so that 9.999999e-7 counts as a millionth. A logarithm may be off by a digit.
+	let rounded = format!("{v:.5e}");
+	let size: i32 = rounded
+		.rsplit('e')
+		.next()
+		.and_then(|e| e.parse().ok())
+		.unwrap_or(0);
+	if !(-6..15).contains(&size) {
 		return format!("{v:.4e}").replace('-', "−");
 	}
-	let digits = (5.0 - size).clamp(0.0, 12.0) as usize;
+	let digits = (5 - size).clamp(0, 12) as usize;
 	let mut out = format!("{v:.digits$}");
 	if digits > 0 {
 		out = out.trim_end_matches('0').trim_end_matches('.').into();
