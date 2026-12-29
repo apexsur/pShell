@@ -102,7 +102,7 @@ impl Flick {
     fn server_page(&self, body: &mut Vec<Item>) {
         body.push(Item::text(
             "Flick finds videos on YouTube through an Invidious or Piped server, without an account. \
-             Enter an API address you trust, or use Direct YouTube with yt-dlp. Direct mode sends your requests to YouTube.",
+             Enter the API address of one you trust, or several with spaces between them: when one fails, the next is asked. Or use Direct YouTube with yt-dlp. Direct mode sends your requests to YouTube.",
         ));
         body.push(Item::Field {
             id: SERVER,
@@ -303,7 +303,7 @@ impl App for Flick {
             if self.server == tube::DIRECT {
                 "Source: Direct YouTube".into()
             } else {
-                format!("Server: {}", self.server.trim_start_matches("https://"))
+                tube::named(&self.server)
             },
             Look::Quiet,
             (SERVER_AGAIN, 0),
@@ -367,9 +367,9 @@ impl App for Flick {
                 let s = if kind == DIRECT {
                     tube::DIRECT.into()
                 } else {
-                    self.server.trim().trim_end_matches('/').to_owned()
+                    tube::servers(&self.server).join(" ")
                 };
-                if !(s == tube::DIRECT || web_url(&s)) {
+                if !(s == tube::DIRECT || !s.is_empty() && s.split(' ').all(web_url)) {
                     return;
                 }
                 (self.server, self.changing) = (s.clone(), false);

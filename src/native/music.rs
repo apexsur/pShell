@@ -206,7 +206,7 @@ impl Music {
         if self.server.is_empty() || self.changing {
             body.push(Item::text(
                 "Songs from YouTube come through an Invidious or Piped server, without an account. \
-                 Type the address of one you trust.",
+                 Type the address of one you trust, or several with spaces between them.",
             ));
             body.push(Item::Field {
                 id: SERVER,
@@ -255,7 +255,7 @@ impl Music {
             })),
         }
         body.push(Item::Buttons(vec![(
-            format!("Server: {}", self.server.trim_start_matches("https://")),
+            tube::named(&self.server),
             Look::Quiet,
             (SERVER_AGAIN, 0),
         )]));
@@ -339,8 +339,9 @@ impl App for Music {
                 }
             }
             SAVE => {
-                let s = self.server.trim().trim_end_matches('/').to_string();
-                if !(s.starts_with("https://") || s.starts_with("http://")) {
+                let s = tube::servers(&self.server).join(" ");
+                let web = |s: &str| s.starts_with("https://") || s.starts_with("http://");
+                if !s.split(' ').all(web) {
                     return;
                 }
                 self.server = s.clone();

@@ -7,6 +7,7 @@ use crate::apps::App as Program;
 use crate::apps::remove::{self, Source};
 use crate::display::Mode;
 use crate::draw::signs;
+use crate::draw::surface::Rect;
 use crate::draw::theme::Theme;
 use crate::launcher::{Change, cutout};
 use crate::services::about::{self, Group};
@@ -147,6 +148,12 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
             &[
                 Head("Brightness"),
                 Light,
+                Switch(
+                    "autoBright",
+                    "light_mode",
+                    "Automatic",
+                    "Follows the light around. Move the slider to correct it.",
+                ),
                 Head("Size"),
                 Sizes,
                 Modes,
@@ -408,7 +415,20 @@ fn page(name: &str) -> (&'static str, &'static [P]) {
                 Signs("signalStyle", &signs::CELL),
             ],
         ),
-        "QuickSettings" => ("Quick settings", &[Head("Tiles"), Tiles]),
+        "QuickSettings" => (
+            "Quick settings",
+            &[
+                Head("Pulling it down"),
+                Switch(
+                    "shadeSplit",
+                    "view_list",
+                    "In two halves",
+                    "Pull down on the left for notifications and on the right for controls. Swipe sideways for the other.",
+                ),
+                Head("Tiles"),
+                Tiles,
+            ],
+        ),
         "Keys" => (
             "Keyboard",
             &[
@@ -702,6 +722,7 @@ const CUTS: u16 = 7;
 const RADIO: u16 = 8;
 const NET: u16 = 9;
 const FORGET: u16 = 10;
+const SHARE: u16 = 90;
 const OK: u16 = 11;
 const CANCEL: u16 = 12;
 const METHOD: u16 = 13; // from 20 on, when it asks
@@ -746,6 +767,8 @@ enum Ask {
     #[default]
     Nothing,
     Join(Net),
+    /// Its password for another phone: asks for the lock first, then shows it as a picture.
+    Share(Net, Option<Pic>),
     Lock(Method),
     Add,
     Remove(Person),
@@ -761,6 +784,7 @@ struct Blues(Option<Vec<Gadget>>);
 struct Blued(Result<(), String>);
 struct From(String, Result<Source, String>);
 struct Joined(Result<(), String>);
+struct Shared(Result<Pic, String>);
 /// Whether the account's password can unlock.
 pub(crate) struct Able(pub(crate) Result<(), String>);
 struct Did(Result<(), String>);
@@ -860,6 +884,26 @@ fn field(id: u16, hint: &str, text: &str, secret: bool) -> Item {
         lines: 1,
         digits: false,
     }
+}
+
+/// A QR code as a picture: always dark on light, with the light edge that cameras need.
+fn code(text: &[u8]) -> Result<Pic, String> {
+    const DOT: i32 = 10;
+    let c = crate::services::qr::encode(text).ok_or("Its name and password are too long")?;
+    let n = c.size as i32;
+    let mut s = Surface::new((n + 8) * DOT, (n + 8) * DOT);
+    s.clear(s.bounds(), 0xffff_ffff);
+    for y in 0..n {
+        for x in 0..n {
+            if c.dark(x as usize, y as usize) {
+                s.clear(
+                    Rect::new((x + 4) * DOT, (y + 4) * DOT, DOT, DOT),
+                    0xff00_0000,
+                );
+            }
+        }
+    }
+    Ok(Pic(s.into()))
 }
 
 /// A field for a PIN, typed on a number pad.
@@ -1082,6 +1126,7 @@ impl Prefs {
                 Head(t) => Item::Head(t.into()),
                 Say(t) => Item::text(t),
                 Switch("powerSleeps", ..) | Pick("sleepAfter", ..) if !cx.sys.can_sleep => continue,
+                Switch("autoBright", ..) if !cx.sys.can_see => continue,
                 // A tablet decides this by itself.
                 Range("columns" | "drawerColumns", ..) if cx.wide => continue,
                 Switch(k, g, t, s) => Item::switch(g, t, s, c.on(k), (ITEM, i)),
@@ -1425,7 +1470,11 @@ impl Prefs {
                 // In words: not every font has signs for it.
                 let bars = ["Weak", "Fair", "Good", "Strong"][n.bars() as usize - 1];
                 let end = if n.known {
-                    End::Buttons(vec![("delete", (FORGET, i as i64))])
+                    let mut b = vec![("delete", (FORGET, i as i64))];
+                    if n.kind != Kind::Other {
+                        b.insert(0, ("grid_view", (SHARE, i as i64)));
+                    }
+                    End::Buttons(b)
                 } else {
                     End::Text(bars.into())
                 };
@@ -1558,6 +1607,33 @@ impl Prefs {
         let (title, mut body, ok) = match &self.ask {
             Ask::Nothing => return None,
             Ask::Join(n) => (n.name(), vec![field(0, "Password", f(0), true)], "Connect"),
+            Ask::Share(n, Some(pic)) => {
+                let code = Cell {
+                    pic: Some(pic.clone()),
+                    ..Default::default()
+                };
+                return Some(Dialog {
+                    title: n.name(),
+                    body: vec![
+                        Item::Cells {
+                            cols: 1,
+                            high: 0.0,
+                            gap: 0.0,
+                            list: vec![code],
+                        },
+                        Item::text("Point another phone's camera at it to join this network."),
+                        Item::Buttons(vec![press("Done", Look::Filled, (CANCEL, 0))]),
+                    ],
+                });
+            }
+            Ask::Share(n, None) => {
+                let b = match self.secure(cx) {
+                    Method::Swipe => vec![],
+                    Method::Pin => vec![pin(field(0, "Your PIN", f(0), true))],
+                    Method::Password => vec![field(0, "Your phone's password", f(0), true)],
+                };
+                (format!("Share {}", n.name()), b, "Show")
+            }
             Ask::Lock(to) => {
                 let now = self.secure(cx);
                 let mut b = vec![];
@@ -1677,6 +1753,22 @@ impl Prefs {
                 }
                 let n = n.clone();
                 cx.work(move || Joined(wifi::join(&n, &f[0])));
+            }
+            Ask::Share(_, Some(_)) => return,
+            Ask::Share(n, None) => {
+                let (n, dir) = (n.clone(), cx.cfg.dir().to_owned());
+                cx.work(move || {
+                    let mut v = Vault::load(&dir);
+                    let may = !v.secure() || v.verify(&f[0], false);
+                    Shared(if may {
+                        wifi::password(&n).and_then(|p| code(&wifi::invites(&n, &p)))
+                    } else {
+                        Err(match v.wait() {
+                            0 => "That was wrong".into(),
+                            s => format!("Try again in {s} seconds"),
+                        })
+                    })
+                });
             }
             Ask::Lock(to) => {
                 if *to == Method::Pin && f[1] != f[2] {
@@ -2528,6 +2620,17 @@ impl App for Prefs {
                 self.code = None;
                 blue::answer(n == 1);
             }
+            SHARE => {
+                if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned()
+                    && !self.busy
+                {
+                    let safe = self.secure(cx) != Method::Swipe;
+                    self.ask(Ask::Share(net, None), safe.then_some(0), cx);
+                    if !safe {
+                        self.act(cx);
+                    }
+                }
+            }
             FORGET => {
                 if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned() {
                     self.note = format!("Forgetting {}", net.name());
@@ -2865,6 +2968,14 @@ impl App for Prefs {
             }
             cx.change(Change::Refresh);
             cx.work(|| Nets(wifi::look(false)));
+        } else if let Some(Shared(r)) = r.downcast_ref() {
+            self.busy = false;
+            self.fields = Default::default();
+            match (r, &mut self.ask) {
+                (Ok(p), Ask::Share(_, pic)) => *pic = Some(p.clone()),
+                (Err(e), _) => self.note = e.clone(),
+                _ => {} // closed meanwhile
+            }
         } else if let Some(Able(a)) = r.downcast_ref() {
             self.able = Some(a.clone());
         } else if let Some(Did(r)) = r.downcast_ref() {

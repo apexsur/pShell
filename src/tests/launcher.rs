@@ -5904,3 +5904,54 @@ fn what_plays_is_on_the_lock_screen() {
         std::fs::remove_dir_all(d).unwrap();
     }
 }
+
+/// The converter has no icon any more: the calculator leads there.
+#[test]
+fn the_calculator_opens_the_converter() {
+    for (w, h) in [(320, 568), (869, 412), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[]);
+        assert!(!a.l.apps.iter().any(|a| a.id == "converter"));
+        a.l.launch("calculator");
+        a.wait(1.0);
+        let (x, y) = a.l.calc.test_units();
+        a.press(x, y);
+        a.wait(1.0);
+        assert_eq!(a.l.front(), Some("@converter"), "{w}");
+    }
+}
+
+/// Pulled from the left it has the notifications, from the right the controls, and a swipe leads across.
+#[test]
+fn notifications_and_controls_apart() {
+    use super::shade::{Item, Side};
+    for (w, h) in [(320, 568), (869, 412), (1280, 800)] {
+        let mut a = launcher(w, h, 0, &[("shadeSplit", true.into())]);
+        a.l.set_system(System {
+            wifi: Some(true),
+            volume: Some(0.5),
+            ..Default::default()
+        });
+        let (w, h) = (w as f32, h as f32);
+        let controls = |a: &Hand| a.l.shade.hits.iter().any(|x| x.1 == Item::Wifi);
+        a.pull((w * 0.2, 4.0), (w * 0.2, h * 0.8));
+        a.wait(1.0);
+        assert!(a.l.shade.open.x > 0.99 && a.l.shade.side == Side::Notes && !controls(&a));
+        let at = a.l.shade_at();
+        let (x, y) = (at.x as f32 + at.w as f32 * 0.6, at.y as f32 + 20.0);
+        a.pull((x, y), (x - 120.0, y + 5.0));
+        a.wait(0.5);
+        assert!(a.l.shade.open.x > 0.99 && a.l.shade.side == Side::Controls && controls(&a));
+        // Once more the same way there is nothing.
+        let at = a.l.shade_at();
+        let (x, y) = (at.x as f32 + at.w as f32 * 0.3, at.y as f32 + 20.0);
+        a.pull((x + 120.0, y), (x, y));
+        assert!(a.l.shade.side == Side::Controls);
+        a.pull((x, y), (x + 120.0, y));
+        assert!(a.l.shade.side == Side::Notes && !controls(&a));
+        a.l.shade.open.jump(0.0);
+        a.wait(0.5);
+        a.pull((w * 0.8, 4.0), (w * 0.8, h * 0.8));
+        a.wait(1.0);
+        assert!(a.l.shade.side == Side::Controls && controls(&a));
+    }
+}

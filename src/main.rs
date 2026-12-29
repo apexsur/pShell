@@ -339,6 +339,7 @@ fn pictures(l: &mut Launcher, file: &str) -> Result<(), String> {
         torch: None,
         can_sleep: true,
         can_warm: true,
+        can_see: true,
         wifi: Some(true),
         network: "Example".into(),
         bluetooth: Some(false),
@@ -410,6 +411,7 @@ fn run() -> Result<(), String> {
         if o.settings_picture {
             l.set_system(launcher::System {
                 can_warm: true,
+                can_see: true,
                 wifi: Some(true),
                 network: "Example".into(),
                 bluetooth: Some(true),
@@ -449,6 +451,7 @@ fn run() -> Result<(), String> {
                 volume: Some(0.42),
                 can_sleep: true,
                 can_warm: true,
+                can_see: true,
                 ..Default::default()
             });
             return desktop_picture(&mut l, f, &o.hand);

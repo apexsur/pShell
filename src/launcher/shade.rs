@@ -19,6 +19,8 @@ pub struct System {
     pub can_sleep: bool,
     /// The colours of the screen can be made warmer.
     pub can_warm: bool,
+    /// There is a sensor for the light around.
+    pub can_see: bool,
     pub torch: Option<bool>,
     /// Said by the session, not by the services.
     pub display: Display,
@@ -127,6 +129,8 @@ pub(super) enum Hold {
     Pull,
     Slide(Item),
     Away(u32),
+    /// Sideways, from notifications to controls or back.
+    Across,
 }
 
 /// How far a finger pulls the arrow until it is all there.
@@ -235,6 +239,10 @@ impl Launcher {
     pub(super) fn shade_wide(&self) -> bool {
         self.w > self.px(700.0)
     }
+    /// Notifications and controls come down by themselves: from the left and from the right.
+    pub(super) fn shade_split(&self) -> bool {
+        self.desk.on || self.cfg.on("shadeSplit")
+    }
     /// Where its layer is when it is open.
     pub(super) fn shade_at(&self) -> Rect {
         let (w, st) = (self.px(400.0), self.d.status);
@@ -247,7 +255,17 @@ impl Launcher {
             let h = self.h - self.desk_top() - self.taskbar() - 2 * m;
             return Rect::new(x, self.desk_top() + m, w, h);
         }
-        if self.shade_wide() && self.shade_low() {
+        if self.shade_wide() && self.shade_split() {
+            // At the side it was pulled from.
+            let m = self.px(10.0);
+            let x = if self.shade.side == Side::Notes {
+                m
+            } else {
+                self.w - w - m
+            };
+            let h = self.h - st - self.px(if self.shade_low() { 8.0 } else { 40.0 });
+            Rect::new(x, st + self.px(4.0), w, h)
+        } else if self.shade_wide() && self.shade_low() {
             // Controls and notifications beside each other.
             let w = (self.w - self.px(20.0)).min(self.px(760.0));
             Rect::new((self.w - w) / 2, st, w, self.h - st - self.px(8.0))
@@ -455,7 +473,7 @@ impl Launcher {
         // It covers the status bar where it is as wide as the screen, and shows that itself.
         let own = self.shade_all();
         let top = self.shade_top();
-        let beside = self.shade_low();
+        let beside = self.shade_low() && !self.shade_split();
         let w = at.w - 2 * pad;
         let half = (w - px(26.0)) / 2;
         let left = Column {
@@ -473,7 +491,7 @@ impl Launcher {
             .tiles()
             .into_iter()
             .partition(|t| matches!(t.0, Item::Wifi | Item::Bluetooth));
-        let side = if self.desk.on {
+        let side = if self.shade_split() {
             self.shade.side
         } else {
             Side::Both
@@ -998,6 +1016,7 @@ impl Launcher {
     pub fn set_system(&mut self, mut s: System) {
         s.can_sleep |= self.system.can_sleep; // said once, by another service
         s.can_warm |= self.system.can_warm;
+        s.can_see |= self.system.can_see;
         s.display = self.system.display.clone();
         if s != self.system {
             // The finger knows better than a report that is already old.
@@ -1204,9 +1223,20 @@ impl Launcher {
         self.mode = Mode::Shade;
         self.grip = Grip::None;
         self.shade.hold = Hold::Pull;
+        if self.shade_split() {
+            let left = self.down.0 < self.w as f32 / 2.0;
+            self.shade_side(if left { Side::Notes } else { Side::Controls });
+        }
         self.draw_shade(); // first: it says how high it is
         self.shade.from = self.shade.open.x - y / self.shade_travel();
         self.actions.push(Action::Change(Change::Refresh));
+    }
+    fn shade_side(&mut self, side: Side) {
+        if self.shade.side != side {
+            self.shade.side = side;
+            self.shade.quick = None;
+            self.shade.soft = None; // it may be somewhere else now
+        }
     }
     /// Where its card is while it is open.
     fn shade_seen(&self) -> Rect {
@@ -1266,6 +1296,9 @@ impl Launcher {
                     self.lift();
                     self.shade.hold = match hit {
                         Some(Item::Note(id)) if dx.abs() > dy.abs() => Hold::Away(id),
+                        _ if dx.abs() > dy.abs() && self.shade_split() && !self.desk.on => {
+                            Hold::Across
+                        }
                         _ => {
                             self.shade.from = self.shade.open.x - y / self.shade_travel();
                             Hold::Pull
@@ -1302,6 +1335,20 @@ impl Launcher {
                         self.shade
                             .open
                             .go(open as u8 as f32, vy / self.shade_travel());
+                    }
+                    // To the other half, which lies beside it.
+                    Hold::Across if what == Touch::Up => {
+                        let (by, vx) = (x - self.down.0, self.speed.get(t).0);
+                        let flung = vx.abs() > 500.0 * self.k && vx * by > 0.0;
+                        let to = if by > 0.0 {
+                            Side::Notes
+                        } else {
+                            Side::Controls
+                        };
+                        if (flung || by.abs() > 60.0 * self.k) && to != self.shade.side {
+                            self.shade_side(to);
+                            self.draw_shade();
+                        }
                     }
                     Hold::Away(id) => {
                         let (by, vx) = (x - self.down.0, self.speed.get(t).0);

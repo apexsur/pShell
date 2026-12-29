@@ -23,7 +23,7 @@ The keys a device has always work, whichever is chosen.
 | Swipe up from the bottom of an app | Home |
 | Swipe up from the bottom and pause | Recent apps; swipe a card up to close it |
 | Swipe along the bottom bar | The app before this one |
-| Pull down from the top | Quick settings and notifications |
+| Pull down from the top | Quick settings and notifications. **Settings > Quick settings > In two halves** gives notifications the left and controls the right; swipe sideways for the other |
 | Swipe in from a side, or Esc | Back. The arrow lights up where letting go is enough |
 | Hold an icon or the wallpaper | Home settings, widgets and icon actions |
 | Hold a tile in the quick settings | Networks or Bluetooth devices to choose from; for other tiles, their settings |
@@ -167,6 +167,16 @@ Another one each day** lets them take turns.
 The search in the app drawer and in desktop mode's start menu finds apps. It also calculates, `12 * 3.5`, and converts,
 `5 km in miles`. Enter goes on with the result.
 
+## Wi-Fi for another phone
+
+**Settings > Network** shows a QR code for a saved network with the squares button beside it. Another phone's camera
+joins with it. The code contains the password, so your PIN or password is asked for first, where there is one.
+
+## Automatic brightness
+
+Devices with a light sensor have **Settings > Display > Automatic**. Moving the brightness slider corrects it, and it
+remembers that.
+
 ## Weather, Tasks, Contacts, Editor, Converter and Mines
 
 - **Weather:** the next hours and days for places you look up. The forecast comes from [Open-Meteo](https://open-meteo.com),
@@ -177,7 +187,7 @@ The search in the app drawer and in desktop mode's start menu finds apps. It als
 - **Editor:** for text files up to 256 KB. Files opens them in it.
 - **Clock:** alarms, a timer and a stopwatch. An alarm rings over the lock screen, also with Do not disturb, and
   snoozes for ten minutes. It wakes a sleeping device if its hardware clock can and your account is in the `video` group.
-- **Converter:** length, weight, temperature, volume, area, speed, time, data, energy and pressure.
+- **Converter:** in the Calculator, with the arrows at the top. It knows length, weight, temperature, volume, area, speed, time, data, energy and pressure.
 - **Mines:** the game, in three sizes. Hold a place to put a flag.
 
 ## Camera, Recorder and Monitor

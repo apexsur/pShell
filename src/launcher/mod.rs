@@ -3507,6 +3507,9 @@ impl Launcher {
     }
     /// The screen can show warmer colours.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_can_see(&mut self) {
+        self.system.can_see = true;
+    }
     pub fn set_can_warm(&mut self, can: bool) {
         self.system.can_warm = can;
     }

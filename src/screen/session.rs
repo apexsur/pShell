@@ -101,6 +101,7 @@ struct Session<'a> {
     mouse: bool,
     absolute: bool,
     hold: Hold,
+    eye: Option<crate::screen::eye::Eye>,
     spin: Option<Spin>,
     shots: Shots,
     /// The settings file, and when it was last written as far as we know.
@@ -212,6 +213,11 @@ impl<'a> Session<'a> {
             }
         }
         let device = Device::new().map_err(|e| e.to_string())?;
+        let eye = crate::screen::eye::watch(device.light.clone());
+        if let Some(eye) = &eye {
+            eye.learned(l.cfg.num("brightBias"));
+            l.set_can_see();
+        }
         if !o.open_settings || !l.open_settings() {
             device.change(Change::Refresh);
         }
@@ -264,6 +270,7 @@ impl<'a> Session<'a> {
             mouse: false,
             absolute: false,
             hold: Hold { now, follow },
+            eye,
             spin: None,
             shots: Shots::default(),
             saved: None,
@@ -324,6 +331,7 @@ impl<'a> Session<'a> {
         self.trial_ends(t);
         self.plugged();
         self.turn_along(t);
+        self.look_at_light();
         self.warm_up(t);
         self.hands(t);
         self.demo_steps(t);
@@ -349,6 +357,7 @@ impl<'a> Session<'a> {
                 l.set_status(self.power.battery(t), status::wifi());
             }
             self.slow = t + 10.0;
+            self.remember_bias();
         }
         self.look_at_apps(t);
         if self.written() != self.saved {
@@ -605,6 +614,22 @@ impl<'a> Session<'a> {
         self.warm = (next, t);
     }
 
+    /// The backlight follows the light around, unless the screen is off.
+    fn look_at_light(&mut self) {
+        if let Some(eye) = &self.eye {
+            eye.follow(self.l.cfg.on("autoBright") && !self.l.is_dark());
+        }
+    }
+    /// Keeps what the slider taught it.
+    fn remember_bias(&mut self) {
+        let Some(eye) = &self.eye else { return };
+        let (now, old) = (eye.bias(), self.l.cfg.num("brightBias"));
+        if (now - old).abs() > 0.01 && self.l.cfg.on("autoBright") {
+            self.l.cfg.all.insert("brightBias".into(), now.into());
+            act(&self.l, Action::Save(vec!["brightBias"]), self.o.dry);
+            self.saved = self.written();
+        }
+    }
     /// The device was turned: so is the picture.
     fn turn_along(&mut self, t: f64) {
         let Some(follow) = &self.hold.follow else {
@@ -892,7 +917,12 @@ impl<'a> Session<'a> {
                 let voice = Voice::of(&self.l.cfg, e, true);
                 let _ = self.device.sounds.send(Ask::Try(e, voice));
             }
-            Action::Change(c) => self.device.change(c),
+            Action::Change(c) => {
+                if let (Change::Brightness(v), Some(eye)) = (c, &self.eye) {
+                    eye.corrected(v);
+                }
+                self.device.change(c)
+            }
             Action::Open(p) => system::open_file(&p),
             Action::Run(a) => system::start(&a),
             Action::Sound(e, loud) => {

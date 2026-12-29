@@ -195,6 +195,7 @@ impl Launcher {
             "call" => part("Call", "call"),
             "ring" => part("Alarm", "schedule"),
             "alarms" => part("Alarms", "schedule"),
+            "converter" => part("Converter", "swap_vert"),
             "prefs" => part("Settings", "settings"),
             "setup" => part("Welcome", "smartphone"),
             ASKED => part(QUESTION, "folder"),

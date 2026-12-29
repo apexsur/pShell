@@ -35,7 +35,7 @@ fn defaults() -> Map<String, Value> {
         "dock": ["phone", "messages", "firefox-esr", "org.mozilla.firefox", "firefox", "arara"],
         "dockShape": "plate", "homeAt": {}, "folders": {}, "widgets": [], "themedIcons": false, "iconForm": "carved", "iconWear": "own", "iconHue": 245, "iconDeep": 85, "iconSize": 56, "iconShape": "squircle", "cropIcons": true,
         "iconTheme": "", "icons": {}, "statusPad": 20, "clockPos": "left", "clockSeconds": false, "clockDate": false, "musicServer": "", "flickDirect": false,
-        "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "lockNotesShow": "cards", "lockMedia": true, "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
+        "lockClock": "tall", "lockGlass": true, "lockClockPos": "center", "lockClockSize": 1.0, "shadeSplit": false, "autoBright": false, "brightBias": 0.0, "lockNotesShow": "cards", "lockMedia": true, "lockLeft": "torch", "lockRight": "dnd", "showWifi": true, "netSpeed": false,
     });
     let more = json!({
         "cutout": "none", "cutX": 0.5, "cutY": 8.0, "cutW": 24.0, "cutH": 24.0, "cutOutline": false, "batteryStyle": "pill", "wifiStyle": "arcs", "signalStyle": "steps", "signalWord": true, "nightLight": false, "nightAuto": false, "nightWarmth": 0.55, "chargeShow": true, "tapToLock": true, "showNotifIcons": true, "fontScale": 1.0,
@@ -133,6 +133,7 @@ impl Config {
             }
         }
         settle_terminal(&mut all);
+        joined(&mut all, "converter", "calculator");
         let all = all.into_iter().map(|(k, v)| (k, moved(v))).collect();
         let mut c = Config(Settings {
             file: file.to_owned(),
@@ -144,7 +145,9 @@ impl Config {
 
     /// Whether a setting changes anything that is drawn.
     pub fn shows(key: &str) -> bool {
-        const UNSEEN: [&str; 38] = [
+        const UNSEEN: [&str; 40] = [
+            "autoBright",
+            "brightBias",
             "wallpaperDaily",
             "wallpaperDay",
             "nightLight",
@@ -342,6 +345,33 @@ impl Config {
     }
 }
 
+/// One app is part of another since: its icons become those of the other, or go where there is one already.
+fn joined(all: &mut Map<String, Value>, old: &str, new: &str) {
+    fn list(v: &mut Value, old: &str, new: &str) {
+        if let Some(l) = v.as_array_mut() {
+            let mut there = l.iter().any(|a| a == new);
+            l.retain_mut(|a| {
+                if a != old {
+                    return true;
+                }
+                *a = new.into();
+                !std::mem::replace(&mut there, true)
+            });
+        }
+    }
+    for k in ["home", "dock", "hidden"] {
+        all.get_mut(k).map(|v| list(v, old, new));
+    }
+    if let Some(m) = all.get_mut("folders").and_then(Value::as_object_mut) {
+        (m.values_mut().filter_map(|f| f.get_mut("apps"))).for_each(|v| list(v, old, new));
+    }
+    if let Some(m) = all.get_mut("homeAt").and_then(Value::as_object_mut)
+        && let Some(p) = m.remove(old)
+    {
+        m.entry(new).or_insert(p);
+    }
+}
+
 /// Our wallpapers are in another folder since the shell has its new name.
 fn moved(v: Value) -> Value {
     match v {
@@ -404,6 +434,24 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn the_converter_is_part_of_the_calculator() {
+        let mut all = json!({
+            "home": ["calculator", "converter", "notes"], "dock": ["converter"], "hidden": [],
+            "homeAt": {"converter": {"page": 1}, "notes": {"page": 0}},
+            "folders": {"folder-1": {"name": "", "apps": ["mines", "converter"]}},
+        });
+        joined(all.as_object_mut().unwrap(), "converter", "calculator");
+        assert_eq!(all["home"], json!(["calculator", "notes"]));
+        assert_eq!(all["dock"], json!(["calculator"]));
+        assert_eq!(
+            all["folders"]["folder-1"]["apps"],
+            json!(["mines", "calculator"])
+        );
+        assert_eq!(all["homeAt"]["calculator"]["page"], 1);
+        assert!(all["homeAt"].get("converter").is_none());
     }
 
     #[test]

@@ -40,15 +40,67 @@ pub const DIRECT: &str = "direct";
 
 static SERVER: Mutex<String> = Mutex::new(String::new());
 
-/// The server to ask, as Settings has it: "https://…", with or without a slash at the end.
+/// The servers to ask, as Settings has them: see [`servers`].
 pub fn set_server(s: &str) {
     if let Ok(mut v) = SERVER.lock() {
-        *v = s.trim().trim_end_matches('/').to_string();
+        *v = servers(s).join(" ");
     }
+}
+/// The addresses in what somebody typed, with spaces, commas or lines between them.
+pub fn servers(typed: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for s in typed.split(|c: char| c.is_whitespace() || c == ',') {
+        let s = s.trim_end_matches('/');
+        if !s.is_empty() && !out.iter().any(|o| o == s) {
+            out.push(s.into());
+        }
+    }
+    out
+}
+/// How a page names them.
+pub fn named(typed: &str) -> String {
+    let all = servers(typed);
+    let first = all.first().map_or("", String::as_str);
+    let first = first
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    match all.len() {
+        0 | 1 => format!("Server: {first}"),
+        n => format!("Servers: {first} and {} more", n - 1),
+    }
+}
+
+/// Asks one server after another until one answers, first the one that did so last. What the last of them
+/// says is told only when none did.
+fn any<T>(typed: &str, ask: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    static GOOD: Mutex<String> = Mutex::new(String::new());
+    let mut all = servers(typed);
+    let good = GOOD.lock().map(|g| g.clone()).unwrap_or_default();
+    all.sort_by_key(|s| *s != good);
+    let mut said = String::from("Choose an Invidious or Piped server first.");
+    let many = all.len() > 1;
+    for s in all {
+        match ask(&s) {
+            Ok(v) => {
+                if let Ok(mut g) = GOOD.lock() {
+                    *g = s;
+                }
+                return Ok(v);
+            }
+            Err(e) => said = e,
+        }
+    }
+    Err(if many {
+        format!("None of the servers answered. The last one said: {said}")
+    } else {
+        said
+    })
 }
 fn server() -> Result<String, String> {
     let s = SERVER.lock().map(|s| s.clone()).unwrap_or_default();
-    if s == DIRECT || s.starts_with("https://") || s.starts_with("http://") {
+    let web = |s: &String| s.starts_with("https://") || s.starts_with("http://");
+    let all = servers(&s);
+    if s == DIRECT || !all.is_empty() && all.iter().all(web) {
         Ok(s)
     } else {
         Err("Choose an Invidious or Piped server first.".into())
@@ -133,6 +185,9 @@ pub fn search_at(s: &str, q: &str) -> Result<Vec<Video>, String> {
         let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true, false)?;
         return Ok(direct_list(&value));
     }
+    any(s, |s| search_one(s, q))
+}
+fn search_one(s: &str, q: &str) -> Result<Vec<Video>, String> {
     let q = escape(q.trim());
     let invidious = get(&format!("{s}/api/v1/search?q={q}&type=video"));
     if let Ok(v) = &invidious
@@ -176,6 +231,9 @@ fn details(s: &str, id: &str, patient: bool) -> Result<Details, String> {
         let value = yt_dlp(&url, false, patient)?;
         return Ok(direct_details(&value));
     }
+    any(s, |s| details_one(s, id))
+}
+fn details_one(s: &str, id: &str) -> Result<Details, String> {
     let invidious = get(&format!("{s}/api/v1/videos/{}?local=true", escape(id)));
     let v = match invidious {
         Ok(v) if v["adaptiveFormats"].is_array() => v,
@@ -612,6 +670,37 @@ mod tests {
             (length(187), length(3723)),
             ("3:07".into(), "1:02:03".into())
         );
+        assert_eq!(
+            servers(" https://a.example/, https://b.example\nhttps://a.example "),
+            ["https://a.example", "https://b.example"]
+        );
+        assert_eq!(
+            named("https://a.example https://b.example"),
+            "Servers: a.example and 1 more"
+        );
+        // The next one is asked when one fails, and from then on it is the first.
+        let asked = Mutex::new(vec![]);
+        let ask = |s: &str| {
+            asked.lock().unwrap().push(s.to_owned());
+            if s == "https://up.example" {
+                Ok(1)
+            } else {
+                Err("HTTP 502".to_owned())
+            }
+        };
+        let both = "https://down.example https://up.example";
+        assert_eq!((any(both, ask), any(both, ask)), (Ok(1), Ok(1)));
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                "https://down.example",
+                "https://up.example",
+                "https://up.example"
+            ]
+        );
+        assert!(any("https://down.example", ask).unwrap_err() == "HTTP 502");
+        set_server("https://a.example, nonsense");
+        assert!(server().is_err());
         set_server("ftp://nope");
         assert!(search("x").is_err());
     }

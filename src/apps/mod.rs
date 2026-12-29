@@ -23,13 +23,12 @@ pub struct App {
     pub file: PathBuf,
 }
 
-const BUNDLED: [(&str, &str, &str, u32); 20] = [
+const BUNDLED: [(&str, &str, &str, u32); 19] = [
     ("calendar", "Calendar", "event", 0x1a73e8),
     ("calculator", "Calculator", "calculate", 0x3c7d3f),
     ("camera", "Camera", "photo_camera", 0x455a64),
     ("clock", "Clock", "schedule", 0x3f51b5),
     ("contacts", "Contacts", "group", 0x00838f),
-    ("converter", "Converter", "swap_vert", 0x6d4c41),
     ("editor", "Editor", "edit", 0x546e7a),
     ("files", "Files", "folder", 0x1a73e8),
     ("gallery", "Gallery", "image", 0x0b57d0),
