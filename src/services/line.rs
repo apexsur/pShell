@@ -2,6 +2,7 @@
 //! Calls, messages and contacts. What happens at the modem comes in through [`Line::hear`]; what should happen
 //! there is collected in `todo`. `modem.rs` does the talking, so all of this works and is tested without one.
 
+use crate::tongue::mine;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -106,16 +107,26 @@ pub fn digits(n: &str) -> String {
 		.filter(|c| c.is_ascii_digit() || "+*#".contains(*c))
 		.collect()
 }
+/// Whether that is a number, and not the name of a sender, such as "O2", or nothing.
+pub fn reachable(n: &str) -> bool {
+	let some = digits(n).len();
+	some > 6 || some > 0 && !n.contains(char::is_alphabetic)
+}
 /// Do two spellings mean the same phone? Country and area codes may be missing from one.
 pub fn same(a: &str, b: &str) -> bool {
-	let cut = |n: &str| digits(n).trim_start_matches(['+', '0']).to_owned();
-	let (a, b) = (cut(a), cut(b));
-	let n = a.len().min(b.len()).min(10);
-	if n < 7 {
-		a == b
-	} else {
-		a[a.len() - n..] == b[b.len() - n..]
+	let cut = |n: String| n.trim_start_matches(['+', '0']).to_lowercase();
+	let (long_a, long_b) = (cut(digits(a)), cut(digits(b)));
+	let n = long_a.len().min(long_b.len()).min(10);
+	if n > 6 {
+		return long_a[long_a.len() - n..] == long_b[long_b.len() - n..];
 	}
+	// A short one, or a sender's name: there every letter counts.
+	let all = |n: &str| {
+		n.chars()
+			.filter(|c| c.is_alphanumeric() || "+*#".contains(*c))
+			.collect()
+	};
+	cut(all(a)) == cut(all(b))
 }
 
 impl Line {
@@ -221,18 +232,15 @@ impl Line {
 	pub fn name(&self, number: &str) -> Option<&str> {
 		self.contacts
 			.iter()
-			.find(|c| same(&c.number, number))
+			.find(|c| !c.number.trim().is_empty() && same(&c.number, number))
 			.map(|c| c.name.as_str())
 	}
-	/// The name, or else the number as it came.
+	/// The name, or else the number as it came, to be shown: only that there is none gets translated.
 	pub fn who(&self, number: &str) -> String {
-		self.name(number).map(str::to_owned).unwrap_or_else(|| {
-			if number.is_empty() {
-				"Unknown number".into()
-			} else {
-				number.into()
-			}
-		})
+		if number.is_empty() {
+			return "Unknown number".into();
+		}
+		mine(self.name(number).unwrap_or(number))
 	}
 	pub fn keep_contact(&mut self, id: i64, name: &str, number: &str) {
 		// What the phone app doesn't ask for stays.
@@ -393,7 +401,7 @@ impl Line {
 			Heard::State(s) => return self.state(s),
 			Heard::Sms { number, text, at } => {
 				self.add(&number, &text, false, at);
-				return Some((self.who(&number), text, "messages"));
+				return Some((self.who(&number), mine(text), "messages"));
 			}
 			Heard::Sent(id, ok) => {
 				let m = self.messages.iter_mut().find(|m| m.id == id)?;

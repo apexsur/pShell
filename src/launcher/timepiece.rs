@@ -142,7 +142,7 @@ impl Launcher {
 					let body = if a.label.is_empty() {
 						time
 					} else {
-						format!("{time} · {}", a.label)
+						crate::tongue::mine(format!("{time} · {}", a.label))
 					};
 					self.local_note("Clock", "clock", "Missed alarm", &body);
 				}

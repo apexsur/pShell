@@ -217,7 +217,7 @@ impl Contacts {
 	fn showing(&self, c: &Contact, modem: bool) -> View {
 		let mut body = vec![Item::Hero {
 			top: if c.star { "Favourite" } else { "" }.into(),
-			name: c.name.clone(),
+			name: mine(&c.name),
 			sub: c.number.clone(),
 		}];
 		if !c.number.is_empty() {
@@ -235,13 +235,13 @@ impl Contacts {
 			body.push(Item::row(
 				"mail",
 				"Write an email",
-				c.mail.clone(),
+				mine(&c.mail),
 				(DO, POST),
 			));
 		}
 		if !c.note.is_empty() {
 			body.push(Item::Head("Note".into()));
-			body.push(Item::text(c.note.clone()));
+			body.push(Item::text(mine(&c.note)));
 		}
 		body.push(Item::Gap(8.0));
 		body.push(Item::switch(
@@ -352,12 +352,11 @@ impl App for Contacts {
 			Item::Row(Row {
 				glyph: "person",
 				title: mine(&c.name),
-				sub: if c.number.is_empty() {
+				sub: mine(if c.number.is_empty() {
 					&c.mail
 				} else {
 					&c.number
-				}
-				.clone(),
+				}),
 				msg: Some((PERSON, c.id)),
 				..Default::default()
 			})

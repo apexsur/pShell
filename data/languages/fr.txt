@@ -519,6 +519,7 @@ No calls yet	Aucun appel
 No contacts yet	Aucun contact
 Not sent	Non envoyé
 Sending	Envoi
+You can't answer this sender	Vous ne pouvez pas répondre à cet expéditeur
 Text message	SMS
 Send	Envoyer
 Delete this conversation?	Supprimer cette conversation ?

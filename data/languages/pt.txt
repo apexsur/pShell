@@ -519,6 +519,7 @@ No calls yet	Nenhuma ligação ainda
 No contacts yet	Nenhum contato ainda
 Not sent	Não enviada
 Sending	Enviando
+You can't answer this sender	Você não pode responder a este remetente
 Text message	Mensagem de texto
 Send	Enviar
 Delete this conversation?	Apagar esta conversa?
