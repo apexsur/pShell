@@ -48,6 +48,10 @@ use wayland_protocols::wp::viewporter::client::{
 use wayland_protocols::xdg::activation::v1::client::{
 	xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
 };
+use wayland_protocols::xdg::decoration::zv1::client::{
+	zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+	zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+};
 use wayland_protocols::xdg::dialog::v1::client::{
 	xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
 };
@@ -61,6 +65,27 @@ use wayland_protocols::xdg::shell::client::{
 	xdg_wm_base::XdgWmBase,
 };
 use wayland_server::ListeningSocket;
+
+/// The second version of the text field protocol, as Qt speaks it.
+#[allow(
+	dead_code,
+	non_camel_case_types,
+	unused,
+	non_upper_case_globals,
+	missing_docs,
+	clippy::all
+)]
+pub mod text2 {
+	use wayland_client;
+	use wayland_client::protocol::*;
+	pub mod __interfaces {
+		use wayland_client::protocol::__interfaces::*;
+		wayland_scanner::generate_interfaces!("data/protocols/text-input-unstable-v2.xml");
+	}
+	use self::__interfaces::*;
+	wayland_scanner::generate_client_code!("data/protocols/text-input-unstable-v2.xml");
+}
+use text2::{zwp_text_input_manager_v2::ZwpTextInputManagerV2, zwp_text_input_v2::ZwpTextInputV2};
 
 // --- the shell ----------------------------------------------------------
 
@@ -194,6 +219,8 @@ hears!(
 	Buffer: WlBuffer,
 	Callback: WlCallback,
 	Compositor: WlCompositor,
+	Decoration: ZxdgToplevelDecorationV1,
+	Decorations: ZxdgDecorationManagerV1,
 	Device: WlDataDevice => WlDataOffer,
 	DeviceManager: WlDataDeviceManager,
 	Dialog: XdgDialogV1,
@@ -224,7 +251,9 @@ hears!(
 	Subsurface: WlSubsurface,
 	Surface: WlSurface,
 	Text: ZwpTextInputV3,
+	Text2: ZwpTextInputV2,
 	Texts: ZwpTextInputManagerV3,
+	Texts2: ZwpTextInputManagerV2,
 	Token: XdgActivationTokenV1,
 	Toplevel: XdgToplevel,
 	Touch: WlTouch,

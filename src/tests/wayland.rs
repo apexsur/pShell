@@ -3,6 +3,9 @@
 
 mod client;
 mod nonsense;
+mod share;
+mod typing;
+mod wishes;
 
 use super::{Look, Region, key_for};
 use crate::draw::cursor::Shape;

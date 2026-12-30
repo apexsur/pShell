@@ -6159,6 +6159,38 @@ fn passwords_and_terminals_are_left_alone() {
 }
 
 #[test]
+fn a_field_that_turns_into_a_password_takes_the_words_away() {
+	use super::typing::Sort;
+	let mut a = typing_in("touch", "swipes");
+	a.press(200.0, 300.0);
+	a.l.set_sort(Sort::Plain);
+	a.l.show_keys(Typing::App);
+	a.wait(1.0);
+	let slots = |a: &Hand| {
+		let mut all = a.l.keys.list.iter();
+		all.any(|k| matches!(k.1, Key::Offer(_)))
+	};
+	let with = a.l.keys.up.x;
+	for c in "becau".chars() {
+		let (x, y) = key_at(&a, Key::Char(c));
+		a.press(x, y);
+	}
+	assert!(slots(&a) && !a.l.keys.more.offers.is_empty());
+	a.l.set_sort(Sort::Quiet);
+	a.wait(1.0);
+	assert!(!slots(&a) && a.l.keys.more.offers.is_empty());
+	assert!(a.l.keys.up.x < with, "there is nothing in that row");
+	// It can be read again, and begins with nothing.
+	a.l.set_sort(Sort::Plain);
+	a.wait(1.0);
+	assert!(slots(&a) && a.l.keys.more.offers.is_empty());
+	assert_eq!(a.l.keys.up.x, with);
+	let (x, y) = key_at(&a, Key::Char('h'));
+	a.press(x, y);
+	assert!(!a.l.keys.more.offers.contains(&"because".into()));
+}
+
+#[test]
 fn only_a_touch_brings_the_keyboard() {
 	let mut a = typing_in("touch", "swipes");
 	a.wait(3.0);
