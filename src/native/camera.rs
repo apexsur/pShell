@@ -3,6 +3,7 @@
 use super::storage as disk;
 use super::*;
 use crate::services::camera::{self, Camera, Facing, Stream};
+use crate::tongue::mine;
 
 const DO: u16 = 1;
 const SHOOT: i64 = 0;
@@ -15,6 +16,8 @@ const WAITS: [u8; 3] = [0, 3, 10];
 #[derive(Default)]
 pub struct Cam {
 	all: Vec<Camera>,
+	/// Whether somebody looks at it. Without that no camera goes on.
+	open: bool,
 	/// Whether it was looked for cameras yet.
 	ready: bool,
 	now: usize,
@@ -73,6 +76,7 @@ impl Cam {
 
 impl App for Cam {
 	fn opened(&mut self, _: &str, cx: &mut Cx) {
+		self.open = true;
 		self.said.clear();
 		self.find(cx);
 	}
@@ -120,7 +124,7 @@ impl App for Cam {
 				self.said = match self.all.get(self.now) {
 					Some(c) if c.facing == Facing::Front => "Front".into(),
 					Some(c) if c.facing == Facing::Back => "Back".into(),
-					Some(c) => c.name.clone(),
+					Some(c) => mine(&c.name),
 					None => String::new(),
 				};
 				self.start(cx);
@@ -147,7 +151,9 @@ impl App for Cam {
 			self.all = f.0;
 			let same = self.all.iter().position(|c| Some(&c.path) == last.as_ref());
 			(self.now, self.ready) = (same.unwrap_or(0), true);
-			self.start(cx);
+			if self.open {
+				self.start(cx);
+			}
 		}
 	}
 	fn every(&self) -> Option<f64> {
@@ -183,6 +189,7 @@ impl App for Cam {
 	}
 	fn left(&mut self, _: &mut Cx) {
 		// Off, and nothing of it stays.
+		self.open = false;
 		(self.stream, self.seen, self.since) = (None, None, None);
 	}
 }
