@@ -974,6 +974,7 @@ Your places	Tus lugares
 Units	Unidades
 Asking for the weather…	Consultando el tiempo…
 Feels like {}	Sensación de {}
+between {} and {}	entre {} y {}
 Next hours	Próximas horas
 Now	Ahora
 Wind	Viento

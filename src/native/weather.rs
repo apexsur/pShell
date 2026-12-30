@@ -4,8 +4,9 @@
 //! `apps/weather-last.json`, which the widget reads too.
 use super::*;
 use crate::services::tube::{escape, get};
-use crate::tongue::mine;
+use crate::tongue::{mine, say};
 use serde_json::{Value, json};
+use std::cell;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,11 +246,17 @@ pub fn picture(of: Sky, px: i32) -> Pic {
 }
 
 fn seconds() -> i64 {
-	chrono::Utc::now().timestamp()
+	let now = chrono::Utc::now().timestamp();
+	#[cfg(test)]
+	let now = now + LATER.get();
+	now
 }
-/// Pictures for the handbook are the same every time, and tests ask nobody.
+// So much later it is for a test.
+#[cfg(test)]
+thread_local!(pub static LATER: cell::Cell<i64> = const { cell::Cell::new(0) });
+/// Pictures for the handbook are the same every time.
 fn still() -> bool {
-	cfg!(test) || std::env::var_os("PSHELL_STILL").is_some()
+	std::env::var_os("PSHELL_STILL").is_some()
 }
 
 fn ask(p: &Place) -> Result<Value, String> {
@@ -372,8 +379,8 @@ pub fn glance(dir: &Path) -> Option<Glance> {
 }
 /// Asks again for the widget, on a thread and only when what is there is old. Without a place nobody is asked.
 pub fn freshen(dir: &Path) {
-	static BUSY: AtomicBool = AtomicBool::new(false);
-	static TRIED: Mutex<i64> = Mutex::new(0);
+	// When it was tried last, and whether that goes on.
+	thread_local!(static TRIED: (cell::Cell<i64>, Arc<AtomicBool>) = Default::default());
 	if still() {
 		return;
 	}
@@ -384,30 +391,36 @@ pub fn freshen(dir: &Path) {
 	else {
 		return;
 	};
-	if last(dir, &p).is_some_and(|r| seconds() - r.at < OLD) {
+	let now = seconds();
+	if last(dir, &p).is_some_and(|r| now - r.at < OLD) {
 		return;
 	}
 	// Without a network there is no use in trying every minute.
-	let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
-	if seconds() - *tried < 5 * 60 || BUSY.swap(true, Ordering::Relaxed) {
+	let busy = TRIED.with(|(tried, busy)| {
+		let free = now - tried.get() >= 5 * 60 && !busy.swap(true, Ordering::Relaxed);
+		free.then(|| {
+			tried.set(now);
+			busy.clone()
+		})
+	});
+	let Some(busy) = busy else {
 		return;
-	}
-	*tried = seconds();
-	let dir = dir.to_owned();
+	};
+	let (dir, done) = (dir.to_owned(), busy.clone());
 	let job = move || {
 		if let Ok(v) = ask(&p)
 			&& Report::read(&v, 0).is_some()
 		{
-			keep(&dir, &p, &v, seconds());
+			keep(&dir, &p, &v, now);
 		}
-		BUSY.store(false, Ordering::Relaxed);
+		done.store(false, Ordering::Relaxed);
 	};
 	if std::thread::Builder::new()
 		.name(WORK.into())
 		.spawn(job)
 		.is_err()
 	{
-		BUSY.store(false, Ordering::Relaxed);
+		busy.store(false, Ordering::Relaxed);
 	}
 }
 
@@ -417,7 +430,9 @@ pub struct Weather {
 	/// The file makes no sense: it stays as it is.
 	broken: bool,
 	report: Option<Report>,
-	busy: bool,
+	/// How often the weather was asked for, and which of these questions still matters.
+	asks: u32,
+	busy: Option<u32>,
 	said: String,
 	/// When it was asked last, whether or not that went well.
 	asked: i64,
@@ -425,8 +440,9 @@ pub struct Weather {
 	words: Option<String>,
 	found: Vec<Place>,
 	looked: String,
+	looking: bool,
 }
-struct Came(Place, Result<Value, String>);
+struct Came(u32, Place, Result<Value, String>);
 struct Places(String, Result<Vec<Place>, String>);
 
 impl Weather {
@@ -449,15 +465,19 @@ impl Weather {
 		if still() {
 			return;
 		}
-		self.busy = true;
+		self.asks += 1;
+		let n = self.asks;
+		self.busy = Some(n);
 		cx.work(move || {
 			let r = ask(&p);
-			Came(p, r)
+			Came(n, p, r)
 		});
 	}
 	/// Another place, or the first one.
 	fn turn(&mut self, cx: &mut Cx) {
 		self.said.clear();
+		// What was asked before is about a place that was left.
+		self.busy = None;
 		self.report = self.place().and_then(|p| last(cx.cfg.dir(), p));
 		if self.report.as_ref().is_none_or(|r| seconds() - r.at > OLD) {
 			self.ask(cx);
@@ -478,14 +498,14 @@ impl Weather {
 			v.body.push(Item::Row(Row {
 				glyph: "place",
 				title: mine(&p.name),
-				sub: p.area.clone(),
+				sub: mine(&p.area),
 				msg: Some((FOUND, i as i64)),
 				..Default::default()
 			}));
 		}
 		if !self.said.is_empty() {
 			v.body.push(Item::text(self.said.clone()));
-		} else if self.busy {
+		} else if self.looking {
 			v.body.push(Item::text("Looking…"));
 		} else if self.found.is_empty() {
 			v.body.push(Item::text(
@@ -498,7 +518,7 @@ impl Weather {
 				v.body.push(Item::Row(Row {
 					glyph: "place",
 					title: mine(&p.name),
-					sub: p.area.clone(),
+					sub: mine(&p.area),
 					msg: Some((PLACE, i as i64)),
 					end: End::Buttons(vec![("delete", (DROP, i as i64))]),
 					..Default::default()
@@ -541,7 +561,7 @@ impl App for Weather {
 		v.actions = vec![("replay", (DO, AGAIN)), ("place", (DO, ADD))];
 		if self.kept.places.len() > 1 {
 			let list = (self.kept.places.iter().enumerate())
-				.map(|(i, p)| (p.name.clone(), i == self.kept.now, (PLACE, i as i64)))
+				.map(|(i, p)| (mine(&p.name), i == self.kept.now, (PLACE, i as i64)))
 				.collect();
 			v.body.push(Item::Chips {
 				title: String::new(),
@@ -560,13 +580,15 @@ impl App for Weather {
 		let deg = |c| degrees(c, f);
 		let (words, _) = sky(r.code, r.day);
 		let today = r.days.first();
+		let mut feels = say(&format!("Feels like {}", deg(r.feels)));
+		if let Some(d) = today {
+			let range = format!("between {} and {}", deg(d.low), deg(d.high));
+			feels = format!("{feels}, {}", say(&range));
+		}
 		v.body.push(Item::Hero {
-			top: self.place().map(|p| p.name.clone()).unwrap_or_default(),
-			name: format!("{}  {words}", deg(r.warm)),
-			sub: format!("Feels like {}", deg(r.feels))
-				+ &today.map_or_else(String::new, |d| {
-					format!(", between {} and {}", deg(d.low), deg(d.high))
-				}),
+			top: self.place().map(|p| mine(&p.name)).unwrap_or_default(),
+			name: mine(format!("{}  {}", deg(r.warm), say(words))),
+			sub: mine(feels),
 		});
 		let clock24 = cx.cfg.on("clock24");
 		let px = (44.0 * cx.k).round() as i32;
@@ -655,7 +677,7 @@ impl App for Weather {
 				self.said.clear();
 				cx.out.push(Out::Top);
 			}
-			(DO, AGAIN) if !self.busy => {
+			(DO, AGAIN) if self.busy.is_none() => {
 				self.said.clear();
 				self.ask(cx);
 			}
@@ -710,7 +732,7 @@ impl App for Weather {
 		cx.focus(None);
 		self.said.clear();
 		self.found.clear();
-		(self.busy, self.looked) = (true, words.clone());
+		(self.looking, self.looked) = (true, words.clone());
 		cx.work(move || {
 			let r = search(&words);
 			Places(words, r)
@@ -728,12 +750,11 @@ impl App for Weather {
 	fn done(&mut self, r: Done, cx: &mut Cx) {
 		let r = match r.downcast::<Came>() {
 			Ok(c) => {
-				let Came(p, answer) = *c;
-				// About a place that was left meanwhile.
-				if !self.place().is_some_and(|o| o.same(&p)) {
+				let Came(n, p, answer) = *c;
+				if self.busy != Some(n) {
 					return;
 				}
-				self.busy = false;
+				self.busy = None;
 				match answer.map(|v| (Report::read(&v, seconds()), v)) {
 					Ok((Some(r), v)) => {
 						keep(cx.cfg.dir(), &p, &v, r.at);
@@ -750,7 +771,7 @@ impl App for Weather {
 		if let Ok(p) = r.downcast::<Places>()
 			&& p.0 == self.looked
 		{
-			self.busy = false;
+			self.looking = false;
 			match p.1 {
 				Ok(l) if l.is_empty() => self.said = "No town has that name".into(),
 				Ok(l) => self.found = l,
@@ -763,7 +784,7 @@ impl App for Weather {
 	}
 	fn beat(&mut self, cx: &mut Cx) {
 		let old = self.report.as_ref().is_none_or(|r| seconds() - r.at > OLD);
-		if old && !self.busy && self.words.is_none() && seconds() - self.asked > 300 {
+		if old && self.busy.is_none() && self.words.is_none() && seconds() - self.asked > 300 {
 			self.ask(cx);
 		}
 	}
@@ -860,7 +881,7 @@ mod tests {
 		let v = json!({"places": [p.saved()], "now": 5, "fahrenheit": false}).to_string();
 		write(&dir.join("apps/weather.json"), v.as_bytes()).unwrap();
 		assert!(glance(&dir).is_none(), "nobody has answered yet");
-		keep(&dir, &p, &example(), 1);
+		keep(&dir, &p, &example(), seconds());
 		let g = glance(&dir).unwrap();
 		assert_eq!((g.place.as_str(), g.warm.as_str()), ("Lima", "21°"));
 		assert_eq!((g.words, g.range.as_str()), ("Partly cloudy", "24° / 14°"));
