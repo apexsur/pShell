@@ -6,7 +6,7 @@
 //! the new build has started, and can be undone. Downloads go through `curl`, which every distribution has.
 
 use crate::native::{Item, storage};
-use crate::services::{about::run, programs};
+use crate::services::{about::run, programs, stage};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -172,7 +172,7 @@ fn curl(args: &[&str]) -> Result<String, String> {
 
 /// Whether the system's C library is musl: a program built for glibc can't start there.
 fn musl() -> bool {
-	std::fs::read_dir("/lib")
+	std::fs::read_dir(stage::root("/lib"))
 		.into_iter()
 		.flatten()
 		.flatten()
@@ -630,19 +630,26 @@ fn packages_open_without_dpkg() {
 	let _ = std::fs::remove_dir_all(&dir);
 	std::fs::create_dir_all(dir.join("tree/usr/bin")).unwrap();
 	std::fs::write(dir.join("tree/usr/bin/poopterm"), "hi").unwrap();
-	let tar = dir.join("data.tar");
-	assert!(
-		Command::new("tar")
-			.arg("-cf")
-			.arg(&tar)
-			.arg("-C")
-			.arg(dir.join("tree"))
-			.arg("usr")
-			.status()
-			.unwrap()
-			.success()
+	std::fs::write(dir.join("p.deb"), package(&dir.join("tree"))).unwrap();
+	unpack(&dir.join("p.deb"), &dir.join("out")).unwrap();
+	assert_eq!(
+		std::fs::read_to_string(dir.join("out/usr/bin/poopterm")).unwrap(),
+		"hi"
 	);
-	let tar = std::fs::read(&tar).unwrap();
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Debian package with the files of a folder.
+#[cfg(test)]
+fn package(tree: &Path) -> Vec<u8> {
+	let tar = Command::new("tar")
+		.arg("-c")
+		.arg("-C")
+		.arg(tree)
+		.arg("usr")
+		.output()
+		.unwrap();
+	assert!(tar.status.success());
 	let member = |name: &str, body: &[u8]| {
 		let mut m = format!(
 			"{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
@@ -663,12 +670,8 @@ fn packages_open_without_dpkg() {
 	let mut deb = b"!<arch>\n".to_vec();
 	deb.extend(member("debian-binary", b"2.0\n"));
 	deb.extend(member("control.tar", b"x"));
-	deb.extend(member("data.tar", &tar));
-	std::fs::write(dir.join("p.deb"), deb).unwrap();
-	unpack(&dir.join("p.deb"), &dir.join("out")).unwrap();
-	assert_eq!(
-		std::fs::read_to_string(dir.join("out/usr/bin/poopterm")).unwrap(),
-		"hi"
-	);
-	let _ = std::fs::remove_dir_all(&dir);
+	deb.extend(member("data.tar", &tar.stdout));
+	deb
 }
+#[cfg(test)]
+mod releases;

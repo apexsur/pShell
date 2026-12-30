@@ -5,12 +5,16 @@
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 
+/// Something in the system, by its whole path. In a test it is below the home folder.
+pub fn root(path: &str) -> PathBuf {
+	#[cfg(test)]
+	return crate::native::storage::home().join(path.trim_start_matches('/'));
+	#[cfg(not(test))]
+	path.into()
+}
 /// Where the kernel tells of the device, such as `sys("class/net")`.
 pub fn sys(what: &str) -> PathBuf {
-	#[cfg(test)]
-	return crate::native::storage::home().join("sys").join(what);
-	#[cfg(not(test))]
-	std::path::Path::new("/sys").join(what)
+	root("/sys").join(what)
 }
 
 /// Does something on a thread of its own.
