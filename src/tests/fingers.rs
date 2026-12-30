@@ -221,15 +221,16 @@ fn a_new_finger_never_replaces_one_that_is_known() {
 fn a_finger_that_cant_be_added_says_why() {
 	let s = reader(&["right-thumb"], &["enroll-duplicate"]);
 	let mut a = page();
+	// It says so while it still ends, and then it can be tried again.
+	let told = |a: &mut Held, why: &str| a.says(why) && a.offers("Add a finger");
 	a.tap("Add a finger");
 	until(&mut a, "says so", |a| {
-		a.says("That finger is already added")
+		told(a, "That finger is already added")
 	});
 	assert!(a.says("One is known") && !hold(&s).claimed);
 	hold(&s).taken = true;
 	a.tap("Add a finger");
-	until(&mut a, "says so", |a| a.says("Device was already claimed"));
-	assert!(a.offers("Add a finger"));
+	until(&mut a, "says so", |a| told(a, "Device was already claimed"));
 }
 
 #[test]
