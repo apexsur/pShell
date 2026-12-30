@@ -352,6 +352,9 @@ impl Screen {
 		!self.state.flips.is_empty() || !self.state.events.is_empty()
 	}
 
+	pub fn mirrored(&self) -> bool {
+		false
+	}
 	pub fn mode(&self) -> display::Mode {
 		display::Mode {
 			w: self.w,

@@ -141,14 +141,31 @@ pub fn identity(edid: &[u8]) -> Option<String> {
 
 /// The biggest centered picture that fits a second screen without stretching it.
 #[cfg(any(target_os = "linux", test))]
-pub fn mirror_area((_sw, _sh): (i32, i32), (w, h): (i32, i32)) -> crate::draw::surface::Rect {
-	crate::draw::surface::Rect::new(0, 0, w, h)
+pub fn mirror_area((sw, sh): (i32, i32), (w, h): (i32, i32)) -> crate::draw::surface::Rect {
+	let (dw, dh) = if i64::from(sw) * i64::from(h) <= i64::from(w) * i64::from(sh) {
+		(
+			((i64::from(sw) * i64::from(h) / i64::from(sh)) as i32).max(1),
+			h,
+		)
+	} else {
+		(
+			w,
+			((i64::from(sh) * i64::from(w) / i64::from(sw)) as i32).max(1),
+		)
+	};
+	crate::draw::surface::Rect::new((w - dw) / 2, (h - dh) / 2, dw, dh)
 }
 
 /// Whether a monitor that came or went changes desktop mode, and whether it now owns that choice.
 /// `had` and `now`: whether a monitor is here; `on`: the setting; `mine`: the monitor turned it on.
-pub fn monitor_desktop(_had: bool, _now: bool, _on: bool, mine: bool) -> (Option<bool>, bool) {
-	(None, mine)
+pub fn monitor_desktop(had: bool, now: bool, on: bool, mine: bool) -> (Option<bool>, bool) {
+	if now && !had && !on {
+		(Some(true), true)
+	} else if !now && had && mine {
+		(Some(false), false)
+	} else {
+		(None, mine)
+	}
 }
 
 #[cfg(test)]

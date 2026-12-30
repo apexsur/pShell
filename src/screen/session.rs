@@ -94,6 +94,9 @@ struct Session<'a> {
 	copied: Option<String>,
 	/// It was started as a desktop, whatever the settings say, and nobody turned that off since.
 	as_desktop: bool,
+	/// Another monitor is showing the picture, and desktop mode was turned on for it.
+	monitor: bool,
+	monitor_desktop: bool,
 	device: Device,
 	/// The app that was started last, and the one whose window is to come to the front by itself, or any.
 	started: Option<(String, Instant)>,
@@ -172,6 +175,7 @@ impl<'a> Session<'a> {
 		// Before the screen, so that no change after it is missed.
 		let mut plugs = Plugs::new();
 		let mut screen = Screen::wait(plugs.as_mut(), &cfg.all["modes"])?;
+		let monitor = screen.mirrored();
 		// The one before may have ended while the screen slept. The output itself is on since the line above.
 		if !cfg!(feature = "nested") {
 			backlight::set(backlight::ALL.as_ref(), true);
@@ -185,6 +189,12 @@ impl<'a> Session<'a> {
 		if as_desktop {
 			// As if it were set, so that the switch shows it and turns it off.
 			l.cfg.all.insert("desktop".into(), true.into());
+		}
+		let mut monitor_desktop = false;
+		if !o.greeter && monitor && !l.cfg.on("desktop") {
+			// A monitor plugged in beside the phone is a desktop by itself.
+			l.cfg.all.insert("desktop".into(), true.into());
+			monitor_desktop = true;
 		}
 		let desktop = !o.greeter && l.cfg.on("desktop");
 		if desktop {
@@ -272,6 +282,8 @@ impl<'a> Session<'a> {
 			live: None,
 			copied: None,
 			as_desktop,
+			monitor,
+			monitor_desktop,
 			device,
 			started: None,
 			awaits: None,
@@ -416,6 +428,9 @@ impl<'a> Session<'a> {
 		if self.as_desktop {
 			new.all.insert("desktop".into(), true.into());
 		}
+		if self.monitor_desktop {
+			new.all.insert("desktop".into(), true.into());
+		}
 		let repaint = self.l.cfg.redraw_needed(&new);
 		self.again |= self.l.cfg.all["modes"] != new.all["modes"];
 		self.l.cfg = new;
@@ -434,6 +449,22 @@ impl<'a> Session<'a> {
 		if let Some(p) = &self.portal {
 			p.tell(looks(&self.l));
 		}
+	}
+
+	/// A monitor turns desktop mode on while it is here, and off again when it leaves.
+	fn follow_monitor(&mut self) {
+		let now = self.screen.mirrored();
+		let had = std::mem::replace(&mut self.monitor, now);
+		if self.o.greeter {
+			return;
+		}
+		let on = self.l.cfg.on("desktop");
+		let (set, mine) = display::monitor_desktop(had, now, on, self.monitor_desktop);
+		self.monitor_desktop = mine;
+		if let Some(on) = set {
+			self.l.cfg.all.insert("desktop".into(), on.into());
+		}
+		self.follow_desktop();
 	}
 
 	/// Goes over to windows or back, as the settings have it now.
@@ -494,6 +525,7 @@ impl<'a> Session<'a> {
 				return self.show_display();
 			}
 		}
+		self.follow_monitor();
 		self.screen.turn = self.screen.turned(self.l.turn(), &self.l.cfg);
 		// Another screen is not warm yet.
 		self.warm = (0.0, 0.0);
@@ -975,8 +1007,9 @@ impl<'a> Session<'a> {
 				self.tell_looks();
 				crate::draw::motion::set_scale(self.l.cfg.num("animScale"));
 				crate::draw::round::set(self.l.cfg.num("corners"));
-				// Whoever turned it off meant it, however it was started.
+				// Whoever turned it off meant it, however it was started or for which monitor.
 				self.as_desktop &= self.l.cfg.on("desktop");
+				self.monitor_desktop &= self.l.cfg.on("desktop");
 				self.follow_desktop();
 				self.follow_size();
 				// All settings may be as they were at first.

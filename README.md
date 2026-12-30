@@ -59,7 +59,8 @@ Everything fits larger screens, both ways round, and a tablet's dock keeps the a
 **Desktop mode** (Settings > Desktop and tablet) makes a laptop, or a tablet with a keyboard, a computer: windows
 that snap side by side, several desktops, a dock, a start menu, all apps with a search, and notifications and quick settings at the top.
 It works with a mouse, a touchpad, a finger or the [keyboard](docs/guide.md#desktop-mode). GTK, Qt and other Wayland
-apps get matching frames and colours.
+apps get matching frames and colours. A monitor plugged in beside the phone turns desktop mode on by itself and shows
+the same picture, centered and without stretching it.
 
 ### And the rest
 

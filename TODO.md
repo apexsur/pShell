@@ -72,7 +72,7 @@ Everything people see or operate also has to follow [ACCESSIBILITY.md](ACCESSIBI
 *Needs a design.*
 
 - [ ] **More than one screen.** [Decision 16](docs/decisions/0016-screens-and-sharing.md)
-  - [ ] The same picture on both
+  - [x] The same picture on both
   - [ ] The phone stays a phone, and the monitor is a desktop
   - [ ] Windows on every monitor, each with its own scale and desktops. They return when a monitor comes back
 - [ ] **Screenshots and sharing the screen** for apps: pShell asks in its own look which screen or window, and shows a
