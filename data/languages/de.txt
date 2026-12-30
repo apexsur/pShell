@@ -974,6 +974,7 @@ Your places	Deine Orte
 Units	Einheiten
 Asking for the weather…	Wetter wird abgerufen…
 Feels like {}	Gefühlt {}
+between {} and {}	zwischen {} und {}
 Next hours	Nächste Stunden
 Now	Jetzt
 Wind	Wind
