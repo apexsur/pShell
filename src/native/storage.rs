@@ -330,18 +330,25 @@ pub fn bytes(n: u64) -> String {
 	}
 }
 
+/// How long a name can be, in bytes.
+const LONGEST: usize = 255;
+
 pub fn fits(name: &str) -> bool {
 	!name.trim().is_empty()
 		&& !name.contains(['/', '\0'])
 		&& name != "."
 		&& name != ".."
-		&& name.len() <= 255
+		&& name.len() <= LONGEST
 }
 fn there(p: &Path) -> bool {
 	std::fs::symlink_metadata(p).is_ok()
 }
 
-/// The name, or "name (2)" and so on when it is taken.
+/// As much of the beginning as fits into this many bytes.
+fn cut(text: &str, most: usize) -> &str {
+	&text[..text.floor_char_boundary(most)]
+}
+/// The name, or "name (2)" and so on when it is taken. A long one loses its end for that, but not what it is.
 pub fn free_name(folder: &Path, name: &str) -> PathBuf {
 	let p = Path::new(name);
 	let (stem, end) = match (p.file_stem(), p.extension()) {
@@ -356,7 +363,8 @@ pub fn free_name(folder: &Path, name: &str) -> PathBuf {
 			folder.join(if n == 1 {
 				name.to_owned()
 			} else {
-				format!("{stem} ({n}){end}")
+				let more = format!(" ({n}){end}");
+				cut(&stem, LONGEST.saturating_sub(more.len())).to_owned() + &more
 			})
 		})
 		.find(|p| !there(p))
@@ -435,7 +443,7 @@ pub fn transfer(paths: &[PathBuf], folder: &Path, moving: bool) -> Result<(), St
 			}
 		}
 		// Under another name until it is whole.
-		let part = free_name(folder, &format!(".{name}.part"));
+		let part = free_name(folder, &format!(".{}.part", cut(&name, 200)));
 		if let Err(e) = copy_all(p, &part).and_then(|_| std::fs::rename(&part, &to)) {
 			let _ = remove(&part);
 			return Err(trouble(e));

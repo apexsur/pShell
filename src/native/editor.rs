@@ -3,6 +3,7 @@
 //! it doesn't open.
 use super::storage as disk;
 use super::*;
+use crate::tongue::{mine, say};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::SystemTime;
@@ -255,7 +256,10 @@ impl Editor {
 impl App for Editor {
 	fn opened(&mut self, what: &str, cx: &mut Cx) {
 		self.read(cx);
-		if what.is_empty() || self.file.as_deref() == Some(Path::new(what)) {
+		let p = Path::new(what);
+		// It is open already. If another program wrote to it, it is read again.
+		let same = self.file.as_deref() == Some(p);
+		if what.is_empty() || same && (self.changed || time_of(p) == self.stamp) {
 			return;
 		}
 		if self.changed {
@@ -268,14 +272,14 @@ impl App for Editor {
 	fn view(&mut self, _: &Cx) -> View {
 		if self.open {
 			let name = self.file.as_ref().and_then(|p| p.file_name());
-			let name = name.map_or("New text".into(), |n| n.to_string_lossy().into_owned());
+			let name = name.map_or(say("New text"), |n| n.to_string_lossy().into_owned());
 			let words = self.text.split_whitespace().count();
 			return View {
-				title: if self.changed {
+				title: mine(if self.changed {
 					format!("{name} •")
 				} else {
 					name
-				},
+				}),
 				back: true,
 				full: true,
 				actions: vec![("check", (DO, SAVE))],
@@ -289,11 +293,16 @@ impl App for Editor {
 						digits: false,
 					},
 					Item::text(if self.said.is_empty() || self.ask.is_some() {
-						let some = |n: usize, what: &str| {
-							format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+						let words = match words {
+							1 => "1 word".into(),
+							n => format!("{n} words"),
 						};
-						let lines = self.text.matches('\n').count() + 1;
-						format!("{}, {}", some(words, "word"), some(lines, "line"))
+						let lines = match self.text.matches('\n').count() + 1 {
+							1 => "1 line".into(),
+							n => format!("{n} lines"),
+						};
+						// "{} lines" would take the words for a part of its number.
+						mine(format!("{}, {}", say(&words), say(&lines)))
 					} else {
 						self.said.clone()
 					}),
@@ -315,8 +324,7 @@ impl App for Editor {
 		}
 		v.body.push(Item::Head("Last opened".into()));
 		for (i, p) in self.last.iter().enumerate() {
-			let word =
-				|o: Option<&std::ffi::OsStr>| o.unwrap_or_default().to_string_lossy().into_owned();
+			let word = |o: Option<&std::ffi::OsStr>| mine(o.unwrap_or_default().to_string_lossy());
 			v.body.push(Item::Row(Row {
 				glyph: "draft",
 				title: word(p.file_name()),
@@ -397,8 +405,14 @@ impl App for Editor {
 			Ok((text, stamp)) => {
 				self.close(cx);
 				self.open = true;
-				self.windows = text.contains("\r\n");
-				self.text = text.replace("\r\n", "\n");
+				// With both kinds of lines, each stays what it is.
+				let all = text.matches('\n').count();
+				self.windows = all > 0 && text.matches("\r\n").count() == all;
+				self.text = if self.windows {
+					text.replace("\r\n", "\n")
+				} else {
+					text
+				};
 				(self.file, self.stamp) = (Some(p.clone()), stamp);
 				self.used(p, cx);
 			}
