@@ -57,7 +57,8 @@ mod linux {
 		use super::*;
 		use std::cell::RefCell;
 		use std::os::unix::net::UnixStream;
-		use std::sync::Arc;
+		use std::sync::mpsc::{Receiver, Sender, channel};
+		use std::sync::{Arc, Mutex};
 
 		/// Puts the services onto the other end of a connection.
 		type Serve = Arc<dyn Fn(Builder<'static>) -> Result<Builder<'static>> + Send + Sync>;
@@ -65,7 +66,7 @@ mod linux {
 		pub enum Bus {
 			#[default]
 			None,
-			Pretend(Serve),
+			Pretend(Serve, Option<Arc<Mutex<Sender<Connection>>>>),
 			/// Where `DBUS_SYSTEM_BUS_ADDRESS` and `DBUS_SESSION_BUS_ADDRESS` say.
 			Real,
 		}
@@ -75,7 +76,17 @@ mod linux {
 		pub fn plug(
 			serve: impl Fn(Builder<'static>) -> Result<Builder<'static>> + Send + Sync + 'static,
 		) {
-			BUS.set(Bus::Pretend(Arc::new(serve)));
+			BUS.set(Bus::Pretend(Arc::new(serve), None));
+		}
+		/// The same, with the services' end of each connection: they say something by themselves, or are a program that
+		/// asks the shell.
+		pub fn plug_and_meet(
+			serve: impl Fn(Builder<'static>) -> Result<Builder<'static>> + Send + Sync + 'static,
+		) -> Receiver<Connection> {
+			let (meet, met) = channel();
+			let meet = Some(Arc::new(Mutex::new(meet)));
+			BUS.set(Bus::Pretend(Arc::new(serve), meet));
+			met
 		}
 		/// For tests that somebody runs by hand, or on a bus with tests/fakes.py.
 		pub fn real() {
@@ -99,16 +110,20 @@ mod linux {
 				}
 			}
 			pub fn builder(&self) -> Result<Builder<'static>> {
-				let serve = match self {
+				let (serve, meet) = match self {
 					Bus::None => return Err(zbus::Error::InterfaceNotFound),
 					Bus::Real => return Builder::system(),
-					Bus::Pretend(s) => s.clone(),
+					Bus::Pretend(s, m) => (s.clone(), m.clone()),
 				};
 				let (theirs, ours) = UnixStream::pair()?;
 				// Each end waits for the other to say who it is. Theirs stays for as long as ours does.
 				std::thread::spawn(move || -> Result<()> {
 					let b = Builder::async_io_unix_stream(theirs).server(zbus::Guid::generate())?;
-					serve(b.p2p())?.build()?.closed();
+					let c = serve(b.p2p())?.build()?;
+					if let Some(m) = meet {
+						drop(m.lock().unwrap().send(c.clone()));
+					}
+					c.closed();
 					Ok(())
 				});
 				Ok(Builder::async_io_unix_stream(ours).p2p())

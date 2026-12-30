@@ -647,6 +647,8 @@ fn listen(out: Out) -> zbus::Result<zbus::blocking::Connection> {
 }
 
 #[cfg(test)]
+mod switches;
+#[cfg(test)]
 mod tests {
 	use super::*;
 

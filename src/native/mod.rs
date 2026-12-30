@@ -199,4 +199,4 @@ pub fn make(id: &str) -> Option<(&'static str, Box<dyn App>)> {
 
 #[cfg(test)]
 #[path = "../tests/apps.rs"]
-mod tests;
+pub mod tests;
