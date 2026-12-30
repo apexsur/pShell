@@ -179,6 +179,18 @@ pub mod pretend {
 			stderr: vec![],
 		})
 	}
+	/// What a program says that asks the web by itself. Its page is at its name, a space and what it was asked.
+	pub fn program(name: &str, what: &str) -> Output {
+		let (code, stdout) = match at(&format!("{name} {what}"), &AtomicBool::new(false)) {
+			Page::Says(_, page) => (0, page),
+			_ => (1, vec![]),
+		};
+		Output {
+			status: ExitStatus::from_raw(code << 8),
+			stdout,
+			stderr: vec![],
+		}
+	}
 	pub fn save(url: &str, to: &Path, _: u32, gone: &AtomicBool) -> bool {
 		match at(url, gone) {
 			Page::Says(200, page) => std::fs::write(to, page).is_ok(),

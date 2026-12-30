@@ -136,7 +136,11 @@ impl Held {
 		for o in todo {
 			self.wants.push(match o {
 				Out::Close => "close".into(),
-				Out::Save(k) => format!("save {}", k.join(" ")),
+				Out::Save(k) => {
+					let keys: Vec<_> = k.iter().map(|k| k.as_ref()).collect();
+					self.cfg.save(&keys).unwrap();
+					format!("save {}", k.join(" "))
+				}
 				Out::Host(c) => format!("{:?}", c.downcast::<Change>().unwrap()),
 				Out::Go(app, what) => format!("go {app} {what}").trim_end().into(),
 				Out::Open(p) => format!("open {}", p.display()),

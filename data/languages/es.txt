@@ -1163,3 +1163,42 @@ doas doesn't let this account do that	doas no permite eso a esta cuenta
 {} words	{} palabras
 1 line	1 línea
 {} lines	{} líneas
+Getting it ready…	Preparando…
+Playing	Reproduciendo
+Paused	En pausa
+Looking for music…	Buscando música…
+Songs in {} show here: MP3, AAC, FLAC, Ogg and WAV.	Las canciones de {} aparecen aquí: MP3, AAC, FLAC, Ogg y WAV.
+Songs from YouTube come through an Invidious or Piped server, without an account. Type the address of one you trust, or several with spaces between them.	Las canciones de YouTube llegan a través de un servidor de Invidious o Piped, sin cuenta. Escribe la dirección de uno de confianza, o varias separadas por espacios.
+Every address has to begin with https:// or http://	Cada dirección debe empezar por https:// o http://
+Server: {}	Servidor: {}
+Servers: {} and {} more	Servidores: {} y {} más
+Choose an Invidious or Piped server first.	Elige primero un servidor de Invidious o Piped.
+None of the servers answered. The last one said: {}	Ningún servidor respondió. El último dijo: {~}
+The server could not be reached.	No se pudo contactar con el servidor.
+The server name could not be resolved.	No se encontró el nombre del servidor.
+The server timed out.	El servidor tardó demasiado en responder.
+The server did not provide an HTTP status.	El servidor no envió un estado HTTP.
+The server returned an invalid HTTP status.	El servidor envió un estado HTTP no válido.
+The server returned HTTP {}.	El servidor respondió con HTTP {}.
+The server returned a page instead of API data.	El servidor envió una página web en lugar de datos de la API.
+Unexpected API data.	Datos de la API inesperados.
+Invidious: {} Piped: {}	Invidious: {~} Piped: {~}
+This video has no sound that can be played here.	Este vídeo no tiene sonido que se pueda reproducir aquí.
+Invalid YouTube video ID.	Identificador de vídeo de YouTube no válido.
+Install yt-dlp to use Direct YouTube.	Instala yt-dlp para usar YouTube directo.
+YouTube took too long to answer.	YouTube tardó demasiado en responder.
+Something else was asked for meanwhile.	Mientras tanto se pidió otra cosa.
+YouTube requires sign-in for this request. Open it in your browser.	YouTube exige iniciar sesión para esto. Ábrelo en el navegador.
+YouTube turned this server away for now. Another server may work.	YouTube rechaza este servidor por ahora. Puede que otro funcione.
+This video isn't available.	Este vídeo no está disponible.
+The server couldn't get this video.	El servidor no pudo obtener este vídeo.
+There is no sound in this file.	No hay sonido en este archivo.
+No way to play sound was found: install PipeWire or PulseAudio.	No se encontró cómo reproducir sonido: instala PipeWire o PulseAudio.
+The sound stopped.	El sonido se detuvo.
+Couldn't start.	No se pudo iniciar.
+The helper pshell-usb isn't installed.	El programa auxiliar pshell-usb no está instalado.
+The helper pshell-usb didn't answer: {}	El programa auxiliar pshell-usb no respondió: {}
+There is no folder {}.	No existe la carpeta {}.
+{} is not a folder.	{} no es una carpeta.
+Your folder for music is your whole home folder, so it isn't shown.	Tu carpeta de música es toda tu carpeta personal, así que no se muestra.
+Your folder for music is a hidden one, so it isn't shown.	Tu carpeta de música está oculta, así que no se muestra.
