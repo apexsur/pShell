@@ -388,55 +388,99 @@ fn remember(p: &Path) -> io::Result<()> {
 		crate::native::write(&none, b"")
 	}
 }
-fn restore(p: &Path, id: &str) {
+/// Takes out of a file what the shell put in, with `out` of what is there now and what was there before. What somebody
+/// changed since stays.
+fn undo(p: &Path, id: &str, out: impl Fn(&str, &str) -> String) {
 	let (kept, none) = kept(p, id);
-	if kept.exists() {
-		let _ = std::fs::rename(kept, p);
-	} else if none.exists() {
-		let _ = std::fs::remove_file(p);
-		let _ = std::fs::remove_file(none);
+	if !kept.exists() && !none.exists() {
+		return;
 	}
+	let read = |p: &Path| match std::fs::read_to_string(p) {
+		Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+		r => r,
+	};
+	let words = |t: &str| -> Vec<String> {
+		let l = t.lines().map(|l| l.trim().to_owned());
+		l.filter(|l| !l.is_empty()).collect()
+	};
+	let done = match (read(p), read(&kept)) {
+		// It is no text any more. The original stays beside it.
+		(Err(e), _) => Err(e),
+		(_, Err(_)) => std::fs::rename(&kept, p),
+		(Ok(now), Ok(before)) => {
+			let new = out(&now, &before);
+			if kept.exists() && words(&new) == words(&before) {
+				std::fs::rename(&kept, p)
+			} else if words(&new).is_empty() {
+				std::fs::remove_file(p)
+			} else {
+				put(p, &new)
+			}
+		}
+	};
+	match done {
+		Err(e) if e.kind() != io::ErrorKind::NotFound => eprintln!("{}: {e}", p.display()),
+		_ => {
+			let _ = std::fs::remove_file(kept);
+			let _ = std::fs::remove_file(none);
+		}
+	}
+}
+/// The section that a line of an ini file begins.
+fn section(l: &str) -> Option<&str> {
+	l.trim().strip_prefix('[')?.strip_suffix(']')
+}
+fn key(l: &str) -> Option<&str> {
+	l.split_once('=').map(|l| l.0.trim())
+}
+/// Where the lines of a section are, without its name.
+fn within(lines: &[String], name: &str) -> Option<std::ops::Range<usize>> {
+	let start = lines.iter().position(|l| section(l) == Some(name))? + 1;
+	let end = lines[start..].iter().position(|l| section(l).is_some());
+	Some(start..end.map_or(lines.len(), |n| start + n))
+}
+/// The opposite of `merge`: these keys are again as they were, or gone if there were none.
+fn unmerge(now: &str, before: &str, sections: &[Section]) -> String {
+	let [mut now, before] = [now, before].map(|t| t.lines().map(String::from).collect::<Vec<_>>());
+	for (name, values) in sections {
+		let old = within(&before, name).map(|r| &before[r]);
+		for (k, _) in values {
+			let Some(r) = within(&now, name) else { break };
+			let Some(at) = r.clone().find(|i| key(&now[*i]) == Some(k)) else {
+				continue;
+			};
+			match old.and_then(|o| o.iter().find(|l| key(l) == Some(k))) {
+				Some(l) => now[at] = l.clone(),
+				None => drop(now.remove(at)),
+			}
+		}
+		if let Some(r) = within(&now, name)
+			&& old.is_none()
+			&& now[r.clone()].iter().all(|l| l.trim().is_empty())
+		{
+			now.drain(r.start - 1..r.end);
+		}
+	}
+	format!("{}\n", now.join("\n").trim())
 }
 /// Sets keys in an ini file and leaves everything else as it is, comments too.
 fn merge(old: &str, sections: &[Section]) -> String {
 	let mut lines: Vec<String> = old.lines().map(String::from).collect();
-	let name = |l: &str| {
-		l.trim()
-			.strip_prefix('[')
-			.and_then(|l| l.strip_suffix(']'))
-			.map(String::from)
-	};
-	for (section, values) in sections {
-		let start = match lines
-			.iter()
-			.position(|l| name(l).as_deref() == Some(section))
-		{
-			Some(i) => i + 1,
-			None => {
-				if lines.last().is_some_and(|l| !l.trim().is_empty()) {
-					lines.push(String::new());
-				}
-				lines.push(format!("[{section}]"));
-				lines.len()
+	for (name, values) in sections {
+		if within(&lines, name).is_none() {
+			if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+				lines.push(String::new());
 			}
-		};
+			lines.push(format!("[{name}]"));
+		}
 		for (k, v) in values {
-			let end = lines[start..]
-				.iter()
-				.position(|l| name(l).is_some())
-				.map_or(lines.len(), |n| start + n);
+			let r = within(&lines, name).unwrap_or_default();
 			let new = format!("{k}={v}");
-			match lines[start..end]
-				.iter()
-				.position(|l| l.split_once('=').is_some_and(|l| l.0.trim() == k))
-			{
-				Some(i) => lines[start + i] = new,
+			match r.clone().find(|i| key(&lines[*i]) == Some(k)) {
+				Some(i) => lines[i] = new,
 				None => {
-					let at = lines[start..end]
-						.iter()
-						.rposition(|l| !l.trim().is_empty())
-						.map_or(start, |n| start + n + 1);
-					lines.insert(at, new);
+					let last = r.clone().rfind(|i| !lines[*i].trim().is_empty());
+					lines.insert(last.map_or(r.start, |i| i + 1), new);
 				}
 			}
 		}
@@ -476,6 +520,27 @@ pub fn env() -> Vec<(&'static str, String)> {
 	]
 }
 
+fn import(id: &str) -> String {
+	format!("@import url(\"{id}.css\");")
+}
+/// What qt5ct and qt6ct need to use these files.
+fn qt(colours: &Path, sheet: &Path) -> [Section; 2] {
+	let one = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+	[
+		(
+			"Appearance".into(),
+			vec![
+				one("color_scheme_path", &colours.to_string_lossy()),
+				one("custom_palette", "true"),
+				one("style", "Fusion"),
+			],
+		),
+		(
+			"Interface".into(),
+			vec![one("stylesheets", &sheet.to_string_lossy())],
+		),
+	]
+}
 fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::Result<()> {
 	// What Harpia changes comes after the rest.
 	let more = |css: &'static str| if steel { css } else { "" };
@@ -522,10 +587,7 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::
 		),
 	)?;
 	for v in ["gtk-3.0", "gtk-4.0"] {
-		let (p, line) = (
-			c.join(v).join("gtk.css"),
-			format!("@import url(\"{ID}.css\");"),
-		);
+		let (p, line) = (c.join(v).join("gtk.css"), import(ID));
 		let old = std::fs::read_to_string(&p).unwrap_or_default();
 		if !old.contains(&line) {
 			remember(&p)?;
@@ -556,24 +618,7 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::
 			qss = qss.replace(&format!("{{{r}}}"), &hex(s[r]));
 		}
 		put(&sheet, &qss)?;
-		let one = |k: &str, v: &str| (k.to_owned(), v.to_owned());
-		merge_file(
-			&c.join(v).join(format!("{v}.conf")),
-			&[
-				(
-					"Appearance".into(),
-					vec![
-						one("color_scheme_path", &colours.to_string_lossy()),
-						one("custom_palette", "true"),
-						one("style", "Fusion"),
-					],
-				),
-				(
-					"Interface".into(),
-					vec![one("stylesheets", &sheet.to_string_lossy())],
-				),
-			],
-		)?;
+		merge_file(&c.join(v).join(format!("{v}.conf")), &qt(&colours, &sheet))?;
 	}
 	merge_file(&c.join("kdeglobals"), &kde(s))?;
 	put(
@@ -588,15 +633,27 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::
 			.collect::<String>(),
 	)
 }
-fn remove_all(c: &Path, data: &Path, id: &str) {
-	for p in [
-		"gtk-3.0/gtk.css",
-		"gtk-4.0/gtk.css",
-		"kdeglobals",
-		"qt5ct/qt5ct.conf",
-		"qt6ct/qt6ct.conf",
+/// `font`: whether the shell's font is in those files too.
+fn remove_all(c: &Path, data: &Path, id: &str, font: bool) {
+	for p in ["gtk-3.0/gtk.css", "gtk-4.0/gtk.css"] {
+		undo(&c.join(p), id, |now, _| {
+			let lines = now.lines().filter(|l| *l != import(id));
+			lines.map(|l| format!("{l}\n")).collect()
+		});
+	}
+	let nothing = Path::new("");
+	let mut qt = qt(nothing, nothing).to_vec();
+	let mut kde = kde(&scheme(0, false, ""));
+	if font {
+		qt.push(qt_font("", ""));
+		kde.push(kde_font(""));
+	}
+	for (p, keys) in [
+		("kdeglobals", &kde),
+		("qt5ct/qt5ct.conf", &qt),
+		("qt6ct/qt6ct.conf", &qt),
 	] {
-		restore(&c.join(p), id);
+		undo(&c.join(p), id, |now, before| unmerge(now, before, keys));
 	}
 	let ours = [
 		"gtk-3.0/ID.css",
@@ -661,19 +718,25 @@ const BUTTONS: [&str; 2] = ["org.gnome.desktop.wm.preferences", "button-layout"]
 fn there(c: &Path, id: &str) -> bool {
 	c.join("gtk-4.0").join(format!("{id}.css")).exists()
 }
-/// The same font for other apps. Qt writes one down as its name, size and much that nobody chose.
+/// Qt writes a font down as its name, size and much that nobody chose.
+fn described(font: &str, weight: &str) -> String {
+	format!("{font},10,-1,5,{weight},0,0,0,0,0")
+}
+fn qt_font(font: &str, weight: &str) -> Section {
+	let v = format!("\"{}\"", described(font, weight));
+	("Fonts".into(), vec![("general".into(), v)])
+}
+fn kde_font(font: &str) -> Section {
+	let v = described(font, "50");
+	("General".into(), vec![("font".into(), v)])
+}
+/// The same font for other apps.
 fn write_font(c: &Path, font: &str) -> io::Result<()> {
-	let one = |k: &str, v: String| vec![(k.to_owned(), v)];
-	let qt = |weight: &str| format!("\"{font},10,-1,5,{weight},0,0,0,0,0\"");
 	for (v, weight) in [("qt5ct", "50"), ("qt6ct", "400")] {
 		let to = c.join(v).join(format!("{v}.conf"));
-		merge_file(&to, &[("Fonts".into(), one("general", qt(weight)))])?;
+		merge_file(&to, &[qt_font(font, weight)])?;
 	}
-	let kde = qt("50").replace('"', "");
-	merge_file(
-		&c.join("kdeglobals"),
-		&[("General".into(), one("font", kde))],
-	)?;
+	merge_file(&c.join("kdeglobals"), &[kde_font(font)])?;
 	put(&c.join(ID).join("font"), font)
 }
 fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str) {
@@ -684,14 +747,14 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str
 	let schema = "org.gnome.desktop.interface";
 	// Those with the old name go, and the user's originals are back before any are written.
 	if there(&c, OLD) {
-		remove_all(&c, &data, OLD);
+		remove_all(&c, &data, OLD, false);
 		gsettings(&["reset", schema, "gtk-theme"]);
 		gsettings(&["reset", schema, "color-scheme"]);
 	}
 	let (chosen, key) = (c.join(ID).join("font"), "font-name");
 	if chosen.exists() && (!on || font.is_empty()) {
 		// The user's own files come back, and with them their fonts.
-		remove_all(&c, &data, ID);
+		remove_all(&c, &data, ID, true);
 		let _ = std::fs::remove_file(&chosen);
 		gsettings(&["reset", schema, key]);
 	}
@@ -731,7 +794,7 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str
 		};
 		gsettings(&["set", BUTTONS[0], BUTTONS[1], layout]);
 	} else if there(&c, ID) {
-		remove_all(&c, &data, ID);
+		remove_all(&c, &data, ID, false);
 		gsettings(&["reset", schema, "gtk-theme"]);
 		gsettings(&["reset", schema, "color-scheme"]);
 		gsettings(&["reset", BUTTONS[0], BUTTONS[1]]);
@@ -811,7 +874,7 @@ mod tests {
 				&& css.contains("red")
 				&& css.matches("@import").count() == 1
 		);
-		remove_all(&c, &data, ID);
+		remove_all(&c, &data, ID, false);
 		assert_eq!(
 			std::fs::read_to_string(c.join("gtk-3.0/gtk.css")).unwrap(),
 			"window { color: red; }\n"
