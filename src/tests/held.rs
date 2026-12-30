@@ -267,6 +267,25 @@ impl Held {
 	pub fn swipe(&mut self, by: i32) {
 		self.act(|a, cx| a.swipe(by, cx));
 	}
+	/// After how many seconds it wants to `beat`.
+	pub fn every(&self) -> Option<f64> {
+		self.app.every()
+	}
+	/// Somebody looks at the page from its top to its end.
+	pub fn look(&mut self) {
+		let all = self.view().body.len();
+		self.act(|a, cx| a.seen(0..all, cx));
+	}
+	/// Which of the rows and cells have a small picture.
+	pub fn small(&mut self) -> Vec<bool> {
+		let v = self.view();
+		let of = |i: &&Item| match i {
+			Item::Row(r) => vec![r.pic.is_some()],
+			Item::Cells { list, .. } => list.iter().map(|c| c.pic.is_some()).collect(),
+			_ => vec![],
+		};
+		items(&v).iter().flat_map(of).collect()
+	}
 	pub fn beat(&mut self) {
 		self.act(|a, cx| a.beat(cx));
 	}

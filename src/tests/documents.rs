@@ -718,3 +718,64 @@ fn wallpapers_come_from_the_folder_for_pictures() {
 	let all = crate::launcher::wallpapers();
 	assert!(all.contains(&mine.join("sea.jpg")), "{all:?}");
 }
+
+// --- small pictures -----------------------------------------------------
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn pictures_show_what_is_in_them() {
+	let d = folder("files-in");
+	let mut s = crate::draw::surface::Surface::new(8, 8);
+	s.clear(s.bounds(), 0xff33_6699);
+	fs::write(d.join("a.png"), crate::screen::screenshot::png(&s).unwrap()).unwrap();
+	fs::write(d.join("b.txt"), "text").unwrap();
+	fs::write(d.join("c.png"), "no picture").unwrap();
+	let mut a = Held::new("files");
+	show(&mut a, &d);
+	assert_eq!(a.small(), [false; 3], "nobody saw them yet");
+	a.look();
+	a.wait();
+	assert_eq!(a.small(), [true, false, false]);
+	// Side by side too, and several fit into a row.
+	a.tap("sort");
+	a.tap("As a grid");
+	a.tap("Name");
+	a.look();
+	a.wait();
+	assert_eq!(a.small(), [true, false, false]);
+	a.wide = true;
+	assert_eq!(a.small(), [true, false, false]);
+	let _ = fs::remove_dir_all(d);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_text_isnt_lost_by_opening_another() {
+	let (mut a, p) = editor("a.txt", "one");
+	let other = p.with_file_name("b.txt");
+	fs::write(&other, "two").unwrap();
+	a.write(PAPER, "changed");
+	a.open(other.to_str().unwrap());
+	assert!(!a.busy());
+	assert!(a.says("Save this text before you open another"));
+	assert!(a.says("Write something: changed"));
+	// The same one again is no other.
+	a.write(PAPER, "changed twice");
+	a.open(p.to_str().unwrap());
+	assert!(!a.busy() && a.says("Write something: changed twice"));
+	a.tap("check");
+	a.open(other.to_str().unwrap());
+	a.wait();
+	assert_eq!(a.page()[..2], ["b.txt", "Write something: two"]);
+	a.back();
+	a.tap("folder");
+	assert_eq!(a.asked(), ["go files"]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_program_isnt_opened_as_a_text() {
+	let (mut a, _) = editor("tool", "ELF\0\u{1}");
+	assert!(a.says("This isn't a text file"));
+	assert_eq!(a.page()[0], "Editor");
+}
