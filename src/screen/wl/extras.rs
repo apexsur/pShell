@@ -628,6 +628,14 @@ impl Dispatch<XdgActivationV1, ()> for State {
 		}
 	}
 }
+/// A word that no other app can guess.
+fn secret() -> Option<String> {
+	use std::io::Read;
+	let mut b = [0; 16];
+	let mut from = std::fs::File::open("/dev/urandom").ok()?;
+	from.read_exact(&mut b).ok()?;
+	Some(format!("pshell-{:032x}", u128::from_ne_bytes(b)))
+}
 impl Dispatch<XdgActivationTokenV1, ()> for State {
 	fn request(
 		st: &mut State,
@@ -639,9 +647,10 @@ impl Dispatch<XdgActivationTokenV1, ()> for State {
 		_: &mut DataInit<'_, State>,
 	) {
 		if let xdg_activation_token_v1::Request::Commit = r {
-			let token = format!("pshell-{}", st.serial());
+			let word = secret();
+			let token = word.clone().unwrap_or_default();
 			// One that isn't in front can't bring anything there.
-			if st.focus.as_ref().is_some_and(|f| f.same_client_as(&t.id())) {
+			if word.is_some() && st.focus.as_ref().is_some_and(|f| f.same_client_as(&t.id())) {
 				st.extras.tokens.push(token.clone());
 				if st.extras.tokens.len() > 16 {
 					st.extras.tokens.remove(0);

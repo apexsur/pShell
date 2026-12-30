@@ -327,6 +327,8 @@ struct TextInput {
 	wanted: Option<bool>,
 	commits: u32,
 	sort: Sort,
+	/// It became another sort, and the keyboard doesn't know yet.
+	turned: bool,
 }
 
 pub struct State {
@@ -2889,6 +2891,7 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for State {
 				wanted: None,
 				commits: 0,
 				sort: Sort::Plain,
+				turned: false,
 			});
 		}
 	}
@@ -2914,16 +2917,22 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			// Every field says anew what it is.
 			zwp_text_input_v3::Request::Enable => (t.wanted, t.sort) = (Some(true), Sort::Plain),
 			zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
-				t.sort = sort(hint.into(), purpose.into(), 13)
+				let new = sort(hint.into(), purpose.into(), 13);
+				t.turned |= new != t.sort;
+				t.sort = new;
 			}
 			zwp_text_input_v3::Request::Disable => t.wanted = Some(false),
 			zwp_text_input_v3::Request::Commit => {
 				t.commits = t.commits.wrapping_add(1);
+				let turned = std::mem::take(&mut t.turned);
 				if let Some(on) = t.wanted.take() {
 					t.enabled = on;
 					if focused {
 						st.news.extend([News::Sort(t.sort), News::Keys(on)]);
 					}
+				} else if turned && t.enabled && focused {
+					// Such as when somebody hides a password that could be read until then.
+					st.news.push(News::Sort(t.sort));
 				}
 			}
 			_ => {}
@@ -2960,6 +2969,7 @@ impl Dispatch<ZwpTextInputManagerV2, ()> for State {
 				wanted: None,
 				commits: 0,
 				sort: Sort::Plain,
+				turned: false,
 			});
 		}
 	}
@@ -2997,7 +3007,11 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
 		match r {
 			Request::Enable { .. } => t.enabled = true,
 			Request::SetContentType { hint, purpose } => {
-				t.sort = sort(hint.into(), purpose.into(), 12)
+				let new = sort(hint.into(), purpose.into(), 12);
+				if new != t.sort && t.enabled && focused {
+					st.news.push(News::Sort(new));
+				}
+				t.sort = new;
 			}
 			Request::Disable { .. } => {
 				t.enabled = false;
