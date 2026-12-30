@@ -2,6 +2,7 @@
 //! Fingerprints through fprintd. A reader belongs to one connection at a time, and gives itself free when that closes.
 
 use crate::native::{Cx, Item};
+use crate::services::bus::{self, Bus};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,11 +38,11 @@ struct Progress {
 }
 
 #[cfg(target_os = "linux")]
-pub use bus::{Job, count};
+pub use reader::{Job, count};
 #[cfg(target_os = "linux")]
-use bus::{forget, watch};
+use reader::{forget, watch};
 #[cfg(target_os = "linux")]
-mod bus {
+mod reader {
 	use super::*;
 
 	/// Something the reader is doing. It stops when this goes.
@@ -67,8 +68,8 @@ mod bus {
 		zbus::blocking::Proxy::new(b, "net.reactivated.Fprint", path, DEVICE)
 	}
 	/// How many fingers are known; nothing without a reader.
-	pub fn count() -> Option<usize> {
-		let r = reader(&zbus::blocking::Connection::system().ok()?).ok()?;
+	pub fn count(bus: &Bus) -> Option<usize> {
+		let r = reader(&bus.connect().ok()?).ok()?;
 		// "None enrolled" comes as an error too.
 		Some(
 			r.call::<_, _, Vec<String>>(
@@ -78,8 +79,8 @@ mod bus {
 			.map_or(0, |l| l.len()),
 		)
 	}
-	pub fn forget() -> zbus::Result<()> {
-		let r = reader(&zbus::blocking::Connection::system()?)?;
+	pub fn forget(bus: &Bus) -> zbus::Result<()> {
+		let r = reader(&bus.connect()?)?;
 		r.call::<_, _, ()>("Claim", &("",))?;
 		let done = r.call::<_, _, ()>("DeleteEnrolledFingers2", &());
 		let _ = r.call::<_, _, ()>("Release", &());
@@ -96,10 +97,10 @@ mod bus {
 		failed: impl FnOnce(String) + Send + 'static,
 	) -> Job {
 		let slot = Arc::new(Mutex::new(None));
-		let mine = Arc::downgrade(&slot);
+		let (mine, bus) = (Arc::downgrade(&slot), bus::here());
 		std::thread::spawn(move || {
 			let go = || -> zbus::Result<()> {
-				let b = zbus::blocking::Connection::system()?;
+				let b = bus.connect()?;
 				match mine.upgrade() {
 					Some(s) => *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.clone()),
 					None => return Ok(()), // stopped already
@@ -137,11 +138,11 @@ mod bus {
 #[cfg(not(target_os = "linux"))]
 pub struct Job;
 #[cfg(not(target_os = "linux"))]
-pub fn count() -> Option<usize> {
+pub fn count(_: &Bus) -> Option<usize> {
 	None
 }
 #[cfg(not(target_os = "linux"))]
-fn forget() -> Result<(), String> {
+fn forget(_: &Bus) -> Result<(), String> {
 	Ok(())
 }
 #[cfg(not(target_os = "linux"))]
@@ -191,7 +192,8 @@ pub struct Told(Option<usize>);
 
 impl Fingers {
 	pub fn look(&mut self, cx: &mut Cx) {
-		cx.work(|| Told(count()));
+		let bus = bus::here();
+		cx.work(move || Told(count(&bus)));
 	}
 	pub fn busy(&self) -> bool {
 		self.adding.is_some()
@@ -298,11 +300,12 @@ impl Fingers {
 			}
 			1 if self.sure => {
 				self.sure = false;
-				cx.work(|| {
-					if let Err(e) = forget() {
+				let bus = bus::here();
+				cx.work(move || {
+					if let Err(e) = forget(&bus) {
 						eprintln!("fingerprints: {e}");
 					}
-					Told(count())
+					Told(count(&bus))
 				});
 			}
 			1 => self.sure = true,

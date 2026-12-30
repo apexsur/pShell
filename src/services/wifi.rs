@@ -83,6 +83,11 @@ fn merge(points: Vec<Net>) -> Vec<Net> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn look(_scan: bool) -> Option<Vec<Net>> {
+	Some(examples())
+}
+/// Some of each kind.
+#[cfg(any(test, not(target_os = "linux")))]
+pub fn examples() -> Vec<Net> {
 	let n = |name: &str, strength, kind, known| Net {
 		raw: name.into(),
 		kind,
@@ -91,13 +96,13 @@ pub fn look(_scan: bool) -> Option<Vec<Net>> {
 		known,
 		path: name.into(),
 	};
-	Some(merge(vec![
+	merge(vec![
 		n("Garden", 70, Kind::Psk, false),
 		n("Example Wi-Fi", 90, Kind::Psk, true),
 		n("Library", 70, Kind::Open, false),
 		n("Office", 40, Kind::Other, false),
 		n("Upstairs", 10, Kind::Sae, false),
-	]))
+	])
 }
 #[cfg(not(target_os = "linux"))]
 pub fn join(n: &Net, password: &str) -> Result<(), String> {
@@ -122,6 +127,7 @@ pub use linux::{forget, join, look, password};
 #[cfg(target_os = "linux")]
 mod linux {
 	use super::*;
+	use crate::services::bus;
 	use std::collections::HashMap;
 	use zbus::blocking::{Connection, Proxy};
 	use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
@@ -185,7 +191,7 @@ mod linux {
 	}
 
 	pub fn look(scan: bool) -> Option<Vec<Net>> {
-		let b = Connection::system().ok()?;
+		let b = bus::connect().ok()?;
 		let dev = device(&b)?;
 		let wireless = at(&b, dev.as_str(), ".Device.Wireless").ok()?;
 		if scan {
@@ -257,7 +263,7 @@ mod linux {
 
 	/// Waits until it is connected or not. Without a password a known network uses the one it has.
 	pub fn join(n: &Net, password: &str) -> Result<(), String> {
-		let b = Connection::system().map_err(|_| "Wi-Fi is not available")?;
+		let b = bus::connect().map_err(|_| "Wi-Fi is not available")?;
 		let dev = device(&b).ok_or("Wi-Fi is not available")?;
 		let known = saved(&b).remove(&n.raw).filter(|_| password.is_empty());
 		let r = match &known {
@@ -295,7 +301,8 @@ mod linux {
 			}
 		})?;
 		for _ in 0..90 {
-			std::thread::sleep(std::time::Duration::from_millis(500));
+			let moment = if cfg!(test) { 2 } else { 500 };
+			std::thread::sleep(std::time::Duration::from_millis(moment));
 			// It is thrown away when it fails.
 			match all(&b, active.as_str(), ".Connection.Active").map_or(4, |p| num(&p, "State")) {
 				2 => return Ok(()),
@@ -322,7 +329,7 @@ mod linux {
 			return Ok(String::new());
 		}
 		const PART: &str = "802-11-wireless-security";
-		let b = Connection::system().map_err(|_| "Wi-Fi is not available")?;
+		let b = bus::connect().map_err(|_| "Wi-Fi is not available")?;
 		let p = saved(&b).remove(&n.raw).ok_or("It isn't saved any more")?;
 		let c: HashMap<String, Part> = at(&b, p.as_str(), ".Settings.Connection")
 			.and_then(|c| c.call("GetSecrets", &(PART,)))
@@ -339,7 +346,7 @@ mod linux {
 	}
 
 	pub fn forget(n: &Net) -> Result<(), String> {
-		let b = Connection::system().map_err(|e| e.to_string())?;
+		let b = bus::connect().map_err(|e| e.to_string())?;
 		let Some(p) = saved(&b).remove(&n.raw) else {
 			return Ok(());
 		};

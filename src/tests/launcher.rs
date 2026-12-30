@@ -5180,10 +5180,7 @@ fn holding_wifi_shows_the_networks() {
 		// It wasn't switched off, and looks for networks.
 		assert_eq!(a.l.system.wifi, Some(true));
 		assert_eq!(a.l.actions, [Action::Radio(Radio::Watch(Which::Wifi))]);
-		let nets = wifi::look(true).unwrap_or_default();
-		if nets.is_empty() {
-			return; // a real device without a radio
-		}
+		let nets = wifi::examples();
 		a.l.radio_news(News::Nets(nets.clone()));
 		a.l.actions.clear();
 		// Nothing sticks out of the screen, and what is below can't be touched.
