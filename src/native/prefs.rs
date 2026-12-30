@@ -995,7 +995,7 @@ impl Prefs {
 			} else if page == "Hidden" {
 				"Apps"
 			} else if page == "Layout" {
-				"Keyboard"
+				"Keys"
 			} else if page == "IconPicker" {
 				"Icons"
 			} else if page == "Icon" {
