@@ -138,6 +138,39 @@ fn own_shelf(id: &str) -> usize {
 	}
 }
 
+/// A text as it was meant: every text in an entry can have these escapes. In a command they come before its own.
+fn plain(s: &str) -> String {
+	let (mut out, mut it) = (String::new(), s.chars());
+	while let Some(c) = it.next() {
+		if c != '\\' {
+			out.push(c);
+			continue;
+		}
+		match it.next() {
+			Some('s') => out.push(' '),
+			Some('n') => out.push('\n'),
+			Some('t') => out.push('\t'),
+			Some('r') => out.push('\r'),
+			Some('\\') => out.push('\\'),
+			// None of these. It may be meant for the command.
+			c => out.extend(std::iter::once('\\').chain(c)),
+		}
+	}
+	out
+}
+/// A part of a command without the codes for files. Nothing is left of one that is only a code.
+fn bare(word: &str) -> Option<String> {
+	let (mut out, mut it, mut code) = (String::new(), word.chars().peekable(), false);
+	while let Some(c) = it.next() {
+		match (c, it.peek()) {
+			('%', Some('%')) => out.extend(it.next()),
+			('%', Some(n)) if n.is_ascii_alphabetic() => (_, code) = (it.next(), true),
+			_ => out.push(c),
+		}
+	}
+	(!out.is_empty() || !code).then_some(out)
+}
+
 /// Splits a command the way the desktop entry rules say, without the codes for files (%U and the like).
 fn command(s: &str) -> Option<Vec<String>> {
 	let (mut out, mut word, mut any, mut quote) = (Vec::new(), String::new(), false, None);
@@ -162,8 +195,7 @@ fn command(s: &str) -> Option<Vec<String>> {
 	if any || !word.is_empty() {
 		out.push(word);
 	}
-	out.retain(|a| !(a.len() == 2 && a.starts_with('%') && a != "%%"));
-	Some(out.into_iter().map(|a| a.replace("%%", "%")).collect())
+	Some(out.iter().filter_map(|a| bare(a)).collect())
 }
 
 fn in_path(program: &str) -> bool {
@@ -196,7 +228,7 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
 	}
 	if (!get("OnlyShowIn").is_empty() && !has("OnlyShowIn"))
 		|| has("NotShowIn")
-		|| (!get("TryExec").is_empty() && !in_path(get("TryExec")))
+		|| (!get("TryExec").is_empty() && !in_path(&plain(get("TryExec"))))
 	{
 		return None;
 	}
@@ -209,7 +241,7 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
 	.iter()
 	.map(|k| get(k))
 	.find(|n| !n.is_empty())?;
-	let argv = command(get("Exec")).filter(|a| !a.is_empty())?;
+	let argv = command(&plain(get("Exec"))).filter(|a| !a.is_empty())?;
 	let categories: HashSet<&str> = get("Categories").split(';').collect();
 	let glyph = GLYPHS
 		.iter()
@@ -217,8 +249,8 @@ pub fn parse(id: &str, text: &str, lang: &str) -> Option<App> {
 		.map_or("apps", |g| g.1);
 	Some(App {
 		id: id.into(),
-		name: name.into(),
-		icon: get("Icon").into(),
+		name: plain(name),
+		icon: plain(get("Icon")),
 		glyph: glyph.into(),
 		color: None,
 		argv,
@@ -261,9 +293,9 @@ fn installed_in(roots: &[String], lang: &str, out: &mut Vec<App>) {
 				.to_string_lossy()
 				.into_owned();
 			if seen.insert(id.clone())
-				&& let Some(mut a) = std::fs::read_to_string(&f)
+				&& let Some(mut a) = std::fs::read(&f)
 					.ok()
-					.and_then(|t| parse(&id, &t, lang))
+					.and_then(|t| parse(&id, &String::from_utf8_lossy(&t), lang))
 			{
 				a.file = f;
 				if terminal::id(&id) == terminal::ID {
