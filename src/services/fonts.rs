@@ -4,6 +4,7 @@
 //! The kit takes Inter, or what is like it, and looks into the folder that `PSHELL_FONTS` names before all others.
 //! So a chosen font lies there under Inter's names.
 
+use super::programs;
 use crate::native::storage::{own, xdg};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -76,15 +77,15 @@ fn complete() -> bool {
 
 /// The families that are installed and have letters for reading, by name.
 pub fn installed() -> Vec<Family> {
-	let o = Command::new("fc-list")
-		.args([
-			"--format",
-			"%{file}\t%{family[0]}\t%{weight}\t%{slant}\t%{width}\t%{index}\n",
-			":lang=en:scalable=true:color=false",
-		])
-		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output();
+	let mut c = Command::new("fc-list");
+	c.args([
+		"--format",
+		"%{file}\t%{family[0]}\t%{weight}\t%{slant}\t%{width}\t%{index}\n",
+		":lang=en:scalable=true:color=false",
+	])
+	.stdin(Stdio::null())
+	.stderr(Stdio::null());
+	let o = programs::output(&mut c, "");
 	o.map(|o| families(&String::from_utf8_lossy(&o.stdout)))
 		.unwrap_or_default()
 }

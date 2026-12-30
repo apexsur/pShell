@@ -2,6 +2,7 @@
 //! Each app's own volume, as Sound Assistant on Samsung phones has it: what `pactl` lists as playing,
 //! which PipeWire and PulseAudio both answer.
 
+use super::programs;
 use std::process::{Command, Stdio};
 
 /// One app playing sound.
@@ -17,12 +18,11 @@ pub struct Stream {
 
 /// What plays now, loudest first. Empty when there is no sound server.
 pub fn streams() -> Vec<Stream> {
-	let out = Command::new("pactl")
-		.args(["-f", "json", "list", "sink-inputs"])
+	let mut c = Command::new("pactl");
+	c.args(["-f", "json", "list", "sink-inputs"])
 		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output();
-	match out {
+		.stderr(Stdio::null());
+	match programs::output(&mut c, "") {
 		Ok(o) if o.status.success() => parse(&String::from_utf8_lossy(&o.stdout)),
 		_ => vec![],
 	}
@@ -39,12 +39,12 @@ pub fn set(id: u32, v: f32) {
 			if v > 0.0 { "0" } else { "1" }.into(),
 		],
 	] {
-		let _ = Command::new("pactl")
-			.args(argv)
+		let mut c = Command::new("pactl");
+		c.args(argv)
 			.stdin(Stdio::null())
 			.stderr(Stdio::null())
-			.stdout(Stdio::null())
-			.status();
+			.stdout(Stdio::null());
+		let _ = programs::output(&mut c, "");
 	}
 }
 

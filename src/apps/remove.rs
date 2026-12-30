@@ -2,6 +2,7 @@
 //! Removing programs: finds out what an app came with, and has that taken away.
 
 use super::App;
+use crate::services::programs;
 use crate::users::people::root;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -26,14 +27,13 @@ impl Source {
 
 /// What a package manager prints, when it knows.
 fn told(argv: &[&str], file: &str) -> Option<String> {
-	let o = Command::new(argv[0])
-		.args(&argv[1..])
+	let mut c = Command::new(argv[0]);
+	c.args(&argv[1..])
 		.arg(file)
 		.env("LC_ALL", "C.UTF-8")
 		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output()
-		.ok()?;
+		.stderr(Stdio::null());
+	let o = programs::output(&mut c, "").ok()?;
 	let t = String::from_utf8_lossy(&o.stdout).trim().to_owned();
 	(o.status.success() && !t.is_empty()).then_some(t)
 }
@@ -120,12 +120,11 @@ pub fn remove(a: &App, from: &Source, password: &str) -> Result<(), String> {
 		}
 		Source::Flatpak(id, mine) => {
 			let whose = if *mine { "--user" } else { "--system" };
-			let o = Command::new("flatpak")
-				.args(["uninstall", whose, "--noninteractive", id])
+			let mut c = Command::new("flatpak");
+			c.args(["uninstall", whose, "--noninteractive", id])
 				.env("LC_ALL", "C.UTF-8")
-				.stdin(Stdio::null())
-				.output()
-				.map_err(|e| e.to_string())?;
+				.stdin(Stdio::null());
+			let o = programs::output(&mut c, "").map_err(|e| e.to_string())?;
 			let e = String::from_utf8_lossy(&o.stderr);
 			o.status.success().then_some(()).ok_or_else(|| {
 				e.trim()

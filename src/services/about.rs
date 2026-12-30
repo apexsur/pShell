@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facts for Settings > About this device, from sysfs, procfs and a few standard tools.
 
+use super::programs;
 use crate::native::storage::{bytes, home, space};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -23,12 +24,12 @@ pub fn read(p: impl AsRef<Path>) -> String {
 		.unwrap_or_default()
 }
 pub fn run(argv: &[&str]) -> String {
-	let o = Command::new(argv[0])
-		.args(&argv[1..])
+	let mut c = Command::new(argv[0]);
+	c.args(&argv[1..])
 		.env("LC_ALL", "C.UTF-8")
 		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output();
+		.stderr(Stdio::null());
+	let o = programs::output(&mut c, "");
 	o.ok()
 		.filter(|o| o.status.success())
 		.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())

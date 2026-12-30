@@ -458,11 +458,11 @@ fn put(p: &Path, text: &str) -> io::Result<()> {
 	}
 }
 fn gsettings(args: &[&str]) {
-	let _ = std::process::Command::new("gsettings")
-		.args(args)
+	let mut c = std::process::Command::new("gsettings");
+	c.args(args)
 		.stdout(std::process::Stdio::null())
-		.stderr(std::process::Stdio::null())
-		.status();
+		.stderr(std::process::Stdio::null());
+	let _ = crate::services::programs::output(&mut c, "");
 }
 
 /// What Qt programs need to find it.

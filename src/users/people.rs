@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Accounts on this device.
 
+use crate::services::programs;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -108,7 +109,7 @@ pub(crate) fn root(password: &str, argv: &[&str], input: &str) -> Result<(), Str
 	let real = |p: &PathBuf| p.metadata().is_ok_and(|m| m.mode() & 0o4000 != 0);
 	// Alpine has doas, and may have a script named sudo that only passes everything on to it.
 	match program("doas") {
-		Some(doas) if !program("sudo").is_some_and(|s| real(&s)) => {
+		Some(doas) if !cfg!(test) && !program("sudo").is_some_and(|s| real(&s)) => {
 			with_doas(&doas, password, argv, input)
 		}
 		_ => with_sudo(password, argv, input),
@@ -116,19 +117,14 @@ pub(crate) fn root(password: &str, argv: &[&str], input: &str) -> Result<(), Str
 }
 
 fn with_sudo(password: &str, argv: &[&str], input: &str) -> Result<(), String> {
-	let mut c = Command::new("sudo")
-		.args(["-S", "-k", "-p", "", "--"])
+	let mut c = Command::new("sudo");
+	c.args(["-S", "-k", "-p", "", "--"])
 		.args(argv)
 		.env("LC_ALL", "C.UTF-8")
-		.stdin(Stdio::piped())
 		.stdout(Stdio::null())
-		.stderr(Stdio::piped())
-		.spawn()
-		.map_err(|_| "This needs sudo or doas")?;
-	if let Some(mut i) = c.stdin.take() {
-		let _ = i.write_all(format!("{password}\n{input}").as_bytes());
-	}
-	let o = c.wait_with_output().map_err(|e| e.to_string())?;
+		.stderr(Stdio::piped());
+	let o = programs::output(&mut c, &format!("{password}\n{input}"));
+	let o = o.map_err(|_| "This needs sudo or doas")?;
 	ended(o.status.success(), &o.stderr)
 }
 

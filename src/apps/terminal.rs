@@ -6,7 +6,7 @@
 //! the new build has started, and can be undone. Downloads go through `curl`, which every distribution has.
 
 use crate::native::{Item, storage};
-use crate::services::about::run;
+use crate::services::{about::run, programs};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -150,20 +150,19 @@ impl State {
 }
 
 fn curl(args: &[&str]) -> Result<String, String> {
-	let o = Command::new("curl")
-		.args([
-			"-fsSL",
-			"--proto",
-			"=https",
-			"--max-time",
-			"600",
-			"-A",
-			"updater",
-		])
-		.args(args)
-		.stdin(Stdio::null())
-		.output()
-		.map_err(|_| "This needs curl")?;
+	let mut c = Command::new("curl");
+	c.args([
+		"-fsSL",
+		"--proto",
+		"=https",
+		"--max-time",
+		"600",
+		"-A",
+		"updater",
+	])
+	.args(args)
+	.stdin(Stdio::null());
+	let o = programs::output(&mut c, "").map_err(|_| "This needs curl")?;
 	if o.status.success() {
 		Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 	} else {
