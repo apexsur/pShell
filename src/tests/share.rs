@@ -331,7 +331,7 @@ fn a_drag_ends_with_the_app_it_came_from() {
 	device(&mail).start_drag(Some(&source(&mail)), &from.surface, None, 0);
 	sh.talk(&mut mail);
 	sh.server.s.pointer_on(b, 660.0, 120.0);
-	drop(mail);
+	sh.ends(mail);
 	sh.talk(&mut notes);
 	assert!(!sh.server.s.dragging());
 	assert_eq!(dragged(&notes), ["in 10 20", "out"]);

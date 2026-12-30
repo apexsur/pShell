@@ -12,6 +12,7 @@ use std::os::fd::{AsFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use wayland_client::protocol::{
 	wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
 	wl_data_device::WlDataDevice, wl_data_device_manager::WlDataDeviceManager,
@@ -64,7 +65,7 @@ use wayland_protocols::xdg::shell::client::{
 	xdg_toplevel::XdgToplevel,
 	xdg_wm_base::XdgWmBase,
 };
-use wayland_server::ListeningSocket;
+use wayland_server::{ListeningSocket, Resource};
 
 /// The second version of the text field protocol, as Qt speaks it.
 #[allow(
@@ -171,6 +172,21 @@ impl Shell {
 			if !matches!(read, Some(Ok(1..))) {
 				break;
 			}
+		}
+	}
+
+	/// The app ends, and the shell has noticed. It does when the connection closes, which can take a moment: a program
+	/// that another test starts just then has a copy of it at first.
+	pub fn ends(&mut self, app: App) {
+		let there = |s: &Shell| s.server.s.outputs.iter().filter(|o| o.is_alive()).count();
+		let (before, since) = (there(self), Instant::now());
+		assert_eq!(app.error(), None, "the shell has hung up already");
+		drop(app);
+		self.server.read();
+		while there(self) == before {
+			assert!(since.elapsed().as_secs() < 60, "the shell didn't notice");
+			std::thread::sleep(Duration::from_millis(1));
+			self.server.read();
 		}
 	}
 
