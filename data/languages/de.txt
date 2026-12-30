@@ -1088,3 +1088,73 @@ Office	Büro
 Games	Spiele
 Only the icons	Nur die Symbole
 With only the icons, or with none, the search bar is wide and at the very bottom.	Nur mit Symbolen oder ganz ohne Dock liegt die Suchleiste breit am unteren Rand.
+in {} min	in {} Min.
+in {} h	in {} Std.
+in {} h {} min	in {} Std. {} Min.
+in {} d	in {} T.
+in {} d {} h	in {} T. {} Std.
+10 min before	10 Min. vorher
+1 hour before	1 Stunde vorher
+1 day before	1 Tag vorher
+every day	jeden Tag
+every week	jede Woche
+every month	jeden Monat
+every year	jedes Jahr
+1 view	1 Aufruf
+{} thousand views	{} Tsd. Aufrufe
+{} million views	{} Mio. Aufrufe
+{} billion views	{} Mrd. Aufrufe
+{} was told to end	{} wurde aufgefordert, sich zu beenden
+{} can't be ended	{} lässt sich nicht beenden
+{} minutes	{} Minuten
+1 second	1 Sekunde
+{} min	{} Min.
+{} min {} s	{} Min. {} Sek.
+24-hour clock	24-Stunden-Uhr
+5G or LTE beside it, without Wi-Fi	5G oder LTE daneben, ohne WLAN
+4 to 16 digits	4 bis 16 Ziffern
+{} in this file.	{} in dieser Datei.
+{} in this file, {} of them new.	{} in dieser Datei, davon {} neu.
+Playing {}	{} wird abgespielt
+The answer about the weather makes no sense	Die Antwort zum Wetter ergibt keinen Sinn
+Direct YouTube	YouTube direkt
+Source: Direct YouTube	Quelle: YouTube direkt
+Flick finds videos on YouTube through an Invidious or Piped server, without an account. Enter the API address of one you trust, or several with spaces between them: when one fails, the next is asked. Or use Direct YouTube with yt-dlp. Direct mode sends your requests to YouTube.	Flick findet Videos auf YouTube über einen Invidious- oder Piped-Server, ohne Konto. Gib die API-Adresse eines Servers ein, dem du vertraust, oder mehrere mit Leerzeichen dazwischen: Wenn einer ausfällt, wird der nächste gefragt. Oder nimm YouTube direkt mit yt-dlp. Dann gehen deine Anfragen an YouTube.
+Headphones can show up twice, and the one with LE in its name plays no sound. Set them to pairing mode and choose “{}”.	Kopfhörer können doppelt auftauchen, und der mit LE im Namen spielt keinen Ton. Schalte sie in den Kopplungsmodus und wähle „{}“.
+Waydroid needs the binder driver, which has to be part of the kernel	Waydroid braucht den Binder-Treiber, der Teil des Kernels sein muss
+Waydroid needs its Android system	Waydroid braucht sein Android-System
+Run this once in the terminal. It downloads about 1 GB: sudo waydroid init	Führe das einmal im Terminal aus. Es lädt etwa 1 GB herunter: sudo waydroid init
+Sound is not running	Der Ton läuft nicht
+Waydroid needs PulseAudio, or PipeWire with its PulseAudio part (pipewire-pulse)	Waydroid braucht PulseAudio, oder PipeWire mit seinem PulseAudio-Teil (pipewire-pulse)
+Forgetting {}	{} wird vergessen
+{}. You can use a PIN.	{~}. Du kannst eine PIN benutzen.
+Stones	Stone
+Gallons, US	Gallonen, US
+Quarts, US	Quarts, US
+Pints, US	Pints, US
+Cups, US	Tassen, US
+Fluid ounces, US	Flüssigunzen, US
+Tablespoons, US	Esslöffel, US
+Teaspoons, US	Teelöffel, US
+Bytes	Byte
+Kilobytes	Kilobyte
+Megabytes	Megabyte
+Gigabytes	Gigabyte
+Terabytes	Terabyte
+Kibibytes	Kibibyte
+Mebibytes	Mebibyte
+Gibibytes	Gibibyte
+Megabits	Megabit
+Kilojoules	Kilojoule
+Joules	Joule
+Kilocalories	Kilokalorien
+Kilowatt-hours	Kilowattstunden
+Hectopascals	Hektopascal
+Bars	Bar
+Pounds on a square inch	Pfund pro Quadratzoll
+Atmospheres	Atmosphären
+Millimetres of mercury	Millimeter Quecksilbersäule
+curl is needed to reach the server.	Um den Server zu erreichen, braucht es curl.
+yt-dlp could not reach YouTube or read this video. Check the connection and yt-dlp version.	yt-dlp konnte YouTube nicht erreichen oder dieses Video nicht lesen. Prüfe die Verbindung und die Version von yt-dlp.
+yt-dlp did not return valid video data.	yt-dlp lieferte keine gültigen Videodaten.
+doas doesn't let this account do that	doas lässt dieses Konto das nicht tun

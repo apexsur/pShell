@@ -34,7 +34,10 @@ def texts():
 		for t in re.findall(r'"((?:[^"\\]|\\.)*)"', s, re.DOTALL):
 			t = re.sub(r"\\\n\s*", "", t).replace('\\"', '"').replace("\\n", "\n")
 			t = re.sub(r"\{[^{}]*\}", "{}", t)
-			if not re.search(r"[A-Z{(].*[a-z]{2}", t) or not re.match(r"[A-Z{(]", t) or "\n" in t or NAMES.match(t):
+			# One that begins small is a text if it has several words, but not the words that a search in Settings finds.
+			small = re.match(r"[a-z0-9]", t) and " " in t and "/" not in t and "=" not in t and f.name != "settings.rs"
+			large = re.match(r"[A-Z{(]", t) and re.search(r"[A-Z{(].*[a-z]{2}", t)
+			if not (small or large) or "\n" in t or NAMES.match(t):
 				continue
 			if not re.search(r"[A-Za-z]{2}", t.replace("{}", "")):
 				continue
