@@ -264,8 +264,15 @@ impl Held {
 	pub fn back(&mut self) -> bool {
 		self.act(|a, cx| a.back(cx))
 	}
+	pub fn swipe(&mut self, by: i32) {
+		self.act(|a, cx| a.swipe(by, cx));
+	}
 	pub fn beat(&mut self) {
 		self.act(|a, cx| a.beat(cx));
+	}
+	/// Another program changed something in the usual folders.
+	pub fn files_changed(&mut self) {
+		self.act(|a, cx| a.files_changed(cx));
 	}
 	/// Until everything that it does on threads is done.
 	pub fn wait(&mut self) {
@@ -294,9 +301,10 @@ fn items(v: &View) -> Vec<&Item> {
 		None => v.side.iter().chain(&v.body).collect(),
 	}
 }
-/// What can be tapped, by its words.
+/// What can be tapped, by its words. What has none, such as a photo, is called `picture 1`, `picture 2` and so on.
 fn targets(v: &View) -> Vec<(String, Msg)> {
 	let mut out: Vec<(String, Msg)> = vec![];
+	let mut bare = 0;
 	for i in items(v) {
 		match i {
 			Item::Row(r) => {
@@ -313,7 +321,11 @@ fn targets(v: &View) -> Vec<(String, Msg)> {
 				for c in list {
 					let words = [c.text.as_str(), &c.label, c.glyph];
 					let words = words.into_iter().find(|w| !w.is_empty());
-					out.extend(c.msg.map(|m| (words.unwrap_or("").to_owned(), m)));
+					let words = words.map(str::to_owned).unwrap_or_else(|| {
+						bare += 1;
+						format!("picture {bare}")
+					});
+					out.extend(c.msg.map(|m| (words, m)));
 				}
 			}
 			_ => {}

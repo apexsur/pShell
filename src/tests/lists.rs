@@ -138,6 +138,44 @@ fn a_file_that_makes_no_sense_is_left_alone() {
 	}
 }
 
+/// A drive that went wrong, or a program that wrote another encoding.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn one_broken_letter_doesnt_cost_the_other_notes_and_tasks() {
+	for (id, hint) in [("notes", PAPER), ("tasks", "Add a task")] {
+		let all = json!([{"text": "Caf~"}, {"text": "Milk"}]).to_string();
+		let mut a = Held::with(id, |d| {
+			store(d, id, "");
+			let bytes = all.bytes().map(|b| if b == b'~' { 0xe9 } else { b });
+			let file = d.join(format!("apps/{id}.json"));
+			std::fs::write(file, bytes.collect::<Vec<_>>()).unwrap();
+		});
+		if id == "notes" {
+			a.tap("add");
+		}
+		a.write(hint, "Bread");
+		a.enter(hint);
+		a.leave();
+		let mut left = texts(&a, id);
+		left.sort();
+		assert_eq!(left, ["Bread", "Caf\u{fffd}", "Milk"]);
+	}
+}
+
+/// It is there, but the drive doesn't give it.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_file_that_cant_be_opened_is_not_an_empty_one() {
+	for id in ["notes", "tasks"] {
+		let file = format!("apps/{id}.json");
+		let mut a = Held::with(id, |d| {
+			std::fs::create_dir_all(d.join(&file)).unwrap();
+		});
+		assert!(a.says("can't be read. It was left as it is."));
+		assert!(!a.offers("add"));
+	}
+}
+
 // --- tasks --------------------------------------------------------------
 
 #[test]
