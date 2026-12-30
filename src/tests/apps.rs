@@ -4,6 +4,7 @@
 mod camera;
 mod days;
 mod documents;
+mod fingers;
 mod held;
 mod lists;
 mod people;
