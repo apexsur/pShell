@@ -1158,3 +1158,7 @@ curl is needed to reach the server.	curl est nécessaire pour joindre le serveur
 yt-dlp could not reach YouTube or read this video. Check the connection and yt-dlp version.	yt-dlp n'a pas pu joindre YouTube ou lire cette vidéo. Vérifiez la connexion et la version de yt-dlp.
 yt-dlp did not return valid video data.	yt-dlp n'a pas renvoyé de données vidéo valides.
 doas doesn't let this account do that	doas ne permet pas cela à ce compte
+1 word	1 mot
+{} words	{} mots
+1 line	1 ligne
+{} lines	{} lignes

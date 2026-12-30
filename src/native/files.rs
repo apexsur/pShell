@@ -3,7 +3,7 @@
 use super::pictures::{Loaded, Small};
 use super::storage::{self as disk, Entry, Kind, Order};
 use super::*;
-use crate::tongue::mine;
+use crate::tongue::{mine, say, with};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -174,21 +174,15 @@ impl Files {
 				.unwrap_or_default()
 				.to_string_lossy()
 				.into_owned();
-			let mine = [
+			let ours = [
 				("Home folder".to_owned(), "home", home),
 				("Whole system".into(), "smartphone", "/".into()),
 			];
 			for (name, glyph, path) in
-				mine.into_iter()
+				ours.into_iter()
 					.chain(disk::cards(&user).into_iter().map(|c| {
-						(
-							c.file_name()
-								.unwrap_or_default()
-								.to_string_lossy()
-								.into_owned(),
-							"sd_card",
-							c,
-						)
+						let name = mine(c.file_name().unwrap_or_default().to_string_lossy());
+						(name, "sd_card", c)
 					})) {
 				let space = disk::space(&path);
 				self.places.push(Place {
@@ -232,17 +226,17 @@ impl Files {
 		cx.out.push(Out::Top);
 		self.load(cx);
 	}
+	/// A place is called what the shell calls it, and everything else what it is called.
 	fn name(&self, p: &Path) -> String {
 		self.places
 			.iter()
 			.find(|q| q.path == p)
 			.map(|q| q.name.clone())
-			.unwrap_or_else(|| {
-				p.file_name()
-					.unwrap_or_default()
-					.to_string_lossy()
-					.into_owned()
-			})
+			.unwrap_or_else(|| mine(p.file_name().unwrap_or_default().to_string_lossy()))
+	}
+	/// The same in the gap of a text.
+	fn about(&self, text: &str, p: &Path) -> String {
+		with(text, &say(&self.name(p)))
 	}
 	fn across(&self, cx: &Cx) -> usize {
 		if self.look.1 {
@@ -339,7 +333,7 @@ impl Files {
 			}
 			Ask::Delete => Dialog {
 				title: if n == 1 {
-					format!("Move {} to the trash?", self.name(self.picked.first()?))
+					self.about("Move {} to the trash?", self.picked.first()?)
 				} else {
 					format!("Move {n} items to the trash?")
 				},
@@ -405,7 +399,7 @@ impl Files {
 					.collect();
 				self.said = left
 					.first()
-					.map(|p| format!("{} can't be deleted", self.name(p)))
+					.map(|p| self.about("{} can't be deleted", p))
 					.unwrap_or_default();
 				true
 			}
@@ -541,7 +535,7 @@ impl App for Files {
 		if let Some(w) = &self.words {
 			v.body.push(Item::Field {
 				id: WORDS,
-				hint: format!("Search in {}", self.name(folder)),
+				hint: self.about("Search in {}", folder),
 				text: w.clone(),
 				secret: false,
 				lines: 1,
@@ -557,7 +551,7 @@ impl App for Files {
 					.map(|(i, e)| Cell {
 						glyph: glyph(e.kind),
 						pic: self.small.get(&e.path),
-						label: e.name.clone(),
+						label: mine(&e.name),
 						on: self.picked.contains(&e.path),
 						msg: Some((ENTRY, (r * cols + i) as i64)),
 						..Default::default()
