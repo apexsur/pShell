@@ -18,7 +18,7 @@ use crate::services::fonts::{self, Family};
 use crate::services::mixer;
 use crate::services::sounds;
 use crate::services::wifi::{self, Kind, Net};
-use crate::tongue;
+use crate::tongue::{self, mine, with};
 use crate::users::lock::{Method, Vault};
 use crate::users::people::{self, Person};
 use std::collections::HashSet;
@@ -1506,7 +1506,7 @@ impl Prefs {
 			let i = i as i64;
 			Item::Row(Row {
 				glyph: g.glyph,
-				title: g.name.clone(),
+				title: mine(&g.name),
 				sub: if self.busy && self.joins == g.path {
 					"One moment…".into()
 				} else {
@@ -1599,7 +1599,7 @@ impl Prefs {
 				let on = apps.contains(&self.app);
 				body.push(Item::Row(Row {
 					glyph: "folder",
-					title: name.clone(),
+					title: mine(name),
 					sub: match apps.len() {
 						1 => "1 app".into(),
 						n => format!("{n} apps"),
@@ -1670,10 +1670,10 @@ impl Prefs {
 
 	fn font_page(&self, body: &mut Vec<Item>, cx: &Cx) {
 		let now = cx.cfg.str("font");
-		let row = |name: &str, sub: &str, on: bool, n: i64| {
+		let row = |name: String, sub: &str, on: bool, n: i64| {
 			Item::Row(Row {
 				glyph: if on { "check" } else { "draft" },
-				title: name.into(),
+				title: name,
 				sub: sub.into(),
 				on,
 				msg: Some((FONT, n)),
@@ -1681,7 +1681,7 @@ impl Prefs {
 			})
 		};
 		let auto = "Inter, Noto Sans or DejaVu Sans, whichever is there first";
-		body.push(row("Automatic", auto, now.is_empty(), -1));
+		body.push(row("Automatic".into(), auto, now.is_empty(), -1));
 		body.push(Item::Head("Installed".into()));
 		match &self.fonts {
 			None => body.push(Item::text("Looking for fonts…")),
@@ -1690,7 +1690,8 @@ impl Prefs {
 			)),
 			Some(l) => {
 				body.extend(
-					(l.iter().enumerate()).map(|(i, f)| row(&f.name, "", f.name == now, i as i64)),
+					(l.iter().enumerate())
+						.map(|(i, f)| row(mine(&f.name), "", f.name == now, i as i64)),
 				);
 				body.push(Item::text(
 					"Programs made with GTK and Qt use it too, from their next start, if they follow the shell's colours.",
@@ -1737,7 +1738,7 @@ impl Prefs {
 				};
 				Item::Row(Row {
 					glyph: if n.kind == Kind::Open { "wifi" } else { "lock" },
-					title: n.name(),
+					title: mine(n.name()),
 					sub: sub.into(),
 					end,
 					on: n.active,
@@ -1872,14 +1873,18 @@ impl Prefs {
 		let f = |i: usize| self.fields[i].as_str();
 		let (title, mut body, ok) = match &self.ask {
 			Ask::Nothing => return None,
-			Ask::Join(n) => (n.name(), vec![field(0, "Password", f(0), true)], "Connect"),
+			Ask::Join(n) => (
+				mine(n.name()),
+				vec![field(0, "Password", f(0), true)],
+				"Connect",
+			),
 			Ask::Share(n, Some(pic)) => {
 				let code = Cell {
 					pic: Some(pic.clone()),
 					..Default::default()
 				};
 				return Some(Dialog {
-					title: n.name(),
+					title: mine(n.name()),
 					body: vec![
 						Item::Cells {
 							cols: 1,
@@ -1892,7 +1897,7 @@ impl Prefs {
 					],
 				});
 			}
-			Ask::Share(n, None) => (format!("Share {}", n.name()), self.key(cx), "Show"),
+			Ask::Share(n, None) => (with("Share {}", &n.name()), self.key(cx), "Show"),
 			Ask::Reveal => ("Hidden apps".into(), self.key(cx), "Show"),
 			Ask::Lock(to) => {
 				let now = self.secure(cx);
@@ -1965,7 +1970,7 @@ impl Prefs {
 				(format!("Remove {}?", a.name), b, ok)
 			}
 			Ask::Remove(p) => (
-				format!("Remove {}?", p.full),
+				with("Remove {}?", &p.full),
 				vec![
 					Item::text("This deletes their files for good."),
 					field(3, "Your own password", f(3), true),
@@ -2118,13 +2123,17 @@ impl Prefs {
 		for (i, d) in u.drives.iter().enumerate() {
 			let used = d.all.saturating_sub(d.free);
 			if i > 0 {
-				body.push(Item::Head(d.name.clone()));
+				// The system's own is called that by the shell, the others by somebody.
+				body.push(Item::Head(match d.path.parent() {
+					None => d.name.clone(),
+					Some(_) => mine(&d.name),
+				}));
 			}
 			body.push(Item::Hero {
 				top: format!("{} of {} used", bytes(used), bytes(d.all)),
 				name: format!("{} free", bytes(d.free)),
 				sub: if i > 0 {
-					d.path.to_string_lossy().into_owned()
+					mine(d.path.to_string_lossy())
 				} else {
 					d.name.clone()
 				},
@@ -2199,7 +2208,7 @@ impl Prefs {
 				value: if o.name.is_empty() {
 					o.model.clone()
 				} else {
-					o.name.clone()
+					mine(&o.name)
 				},
 				meter: None,
 			},
@@ -2237,6 +2246,8 @@ impl Prefs {
 					title: f.name.into(),
 					sub: if hidden {
 						"Tap to show".into()
+					} else if f.name == "Name" {
+						mine(&f.value)
 					} else {
 						f.value.clone()
 					},
@@ -2474,6 +2485,7 @@ impl App for Prefs {
 			.map(|p| p.full)
 			.filter(|n| !n.is_empty())
 			.or_else(|| std::env::var("USER").ok())
+			.map(mine)
 			.unwrap_or_else(|| "You".into());
 		if name == "Icon" {
 			// Straight from the app's menu: going back leads to all icons, not to the list of apps.
@@ -2606,11 +2618,11 @@ impl App for Prefs {
 					Item::Row(Row {
 						glyph: "person",
 						pic: self.face.clone().filter(|_| p.me),
-						title: p.full.clone(),
+						title: mine(&p.full),
 						sub: if p.me {
 							"You · Tap to choose a picture".into()
 						} else {
-							p.name.clone()
+							mine(&p.name)
 						},
 						msg: p.me.then_some((FACE, 0)),
 						end,
@@ -2922,7 +2934,7 @@ impl App for Prefs {
 				};
 				if net.active || self.busy {
 				} else if net.known || net.kind == Kind::Open {
-					self.note = format!("Connecting to {}…", net.name());
+					self.note = with("Connecting to {}…", &net.name());
 					self.busy = true;
 					cx.work(move || Joined(wifi::join(&net, "")));
 				} else {
@@ -3028,7 +3040,7 @@ impl App for Prefs {
 			}
 			FORGET => {
 				if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned() {
-					self.note = format!("Forgetting {}", net.name());
+					self.note = with("Forgetting {}", &net.name());
 					cx.work(move || Joined(wifi::forget(&net)));
 				}
 			}
