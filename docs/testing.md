@@ -97,9 +97,10 @@ Try it with names that are also words of the interface, such as "Settings" and "
 
 ## System services
 
-Everything that talks to the system goes through `src/services/bus.rs`. A test has nothing there, so it can't reach the
-real Wi-Fi by mistake. It can bring services of its own: a `struct` that answers as NetworkManager, BlueZ or fprintd
-does. What they share with the test shows what arrived, and lets it say what happens next:
+Wi-Fi, Bluetooth, fingerprints, power and accounts reach the system through `src/services/bus.rs`; the others still
+connect by themselves. A test has nothing there, so it can't reach the real Wi-Fi by mistake. It can bring services of
+its own: a `struct` that answers as NetworkManager, BlueZ or fprintd does. What they share with the test shows what
+arrived, and lets it say what happens next:
 
 ```rust
 let s = air(&[("Home", PSK, 90)], &[("Home", "old")]);
