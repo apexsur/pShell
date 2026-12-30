@@ -7,12 +7,17 @@ use super::{Region, key_for};
 use crate::draw::surface::Rect;
 use crate::launcher::{Key, Touch};
 use client::{App, EMPTY, Heard, Shell, Window};
-use wayland_client::WEnum;
 use wayland_client::protocol::{
-	wl_callback, wl_keyboard, wl_seat::WlSeat, wl_shm, wl_subcompositor::WlSubcompositor, wl_touch,
+	wl_callback, wl_keyboard, wl_seat::WlSeat, wl_shm, wl_subcompositor,
+	wl_subcompositor::WlSubcompositor, wl_touch,
 };
-use wayland_protocols::xdg::shell::client::xdg_popup;
-use wayland_protocols::xdg::shell::client::xdg_toplevel::State::{Activated, Maximized};
+use wayland_client::{Proxy, WEnum};
+use wayland_protocols::xdg::shell::client::{
+	xdg_popup, xdg_surface,
+	xdg_toplevel::State::{Activated, Maximized},
+	xdg_wm_base,
+	xdg_wm_base::XdgWmBase,
+};
 
 const RED: u32 = 0xffff_0000;
 const GREEN: u32 = 0xff00_ff00;
@@ -65,6 +70,11 @@ fn fingers(app: &App) -> Vec<String> {
 		Heard::Touch(_, wl_touch::Event::Up { id, .. }) => Some(format!("{id} up")),
 		_ => None,
 	})
+}
+
+/// What `App::error` says after this mistake.
+fn wrong(about: &impl Proxy, what: impl Into<u32>) -> Option<(String, u32)> {
+	Some((about.id().interface().name.into(), what.into()))
 }
 
 // --- a phone ------------------------------------------------------------
@@ -290,6 +300,116 @@ fn a_picture_that_is_larger_than_its_memory_shows_what_there_is() {
 	let [above, below] = colours(&mut sh, [(9, 48 + 647), (9, 48 + 648)]);
 	assert_eq!(above, BLUE);
 	assert_ne!(below, BLUE);
+}
+
+// --- a surface is one thing at a time -----------------------------------
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn nothing_is_a_part_twice() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let (s, parts) = (app.surface(), app.get::<WlSubcompositor>());
+	parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	sh.talk(&mut app);
+	assert_eq!(
+		app.error(),
+		wrong(&parts, wl_subcompositor::Error::BadSurface)
+	);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn nothing_is_a_part_of_itself() {
+	for between in [0, 1, 3] {
+		let mut sh = Shell::phone();
+		let mut app = sh.start("mail");
+		let parts = app.get::<WlSubcompositor>();
+		let first = app.surface();
+		let mut last = first.clone();
+		for _ in 0..between {
+			let next = app.surface();
+			parts.get_subsurface(&next, &last, &app.hand(), ());
+			last = next;
+		}
+		sh.talk(&mut app);
+		assert_eq!(app.error(), None);
+		parts.get_subsurface(&first, &last, &app.hand(), ());
+		sh.talk(&mut app);
+		let want = wrong(&parts, wl_subcompositor::Error::BadParent);
+		assert_eq!(app.error(), want, "{between} between");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_window_isnt_a_part_as_well() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let parts = app.get::<WlSubcompositor>();
+	parts.get_subsurface(&win.surface, &app.surface(), &app.hand(), ());
+	sh.talk(&mut app);
+	assert_eq!(
+		app.error(),
+		wrong(&parts, wl_subcompositor::Error::BadSurface)
+	);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_part_isnt_a_window_as_well() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let (s, parts) = (app.surface(), app.get::<WlSubcompositor>());
+	parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	let wm = app.get::<XdgWmBase>();
+	wm.get_xdg_surface(&s, &app.hand(), ());
+	sh.talk(&mut app);
+	assert_eq!(app.error(), wrong(&wm, xdg_wm_base::Error::Role));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_part_isnt_made_a_window_or_a_menu_later() {
+	for menu in [false, true] {
+		let mut sh = Shell::phone();
+		let (mut app, win) = open(&mut sh, "mail", RED);
+		let (s, wm) = (app.surface(), app.get::<XdgWmBase>());
+		let xdg = wm.get_xdg_surface(&s, &app.hand(), ());
+		let parts = app.get::<WlSubcompositor>();
+		parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+		if menu {
+			let place = wm.create_positioner(&app.hand(), ());
+			xdg.get_popup(Some(&win.xdg), &place, &app.hand(), ());
+		} else {
+			xdg.get_toplevel(&app.hand(), ());
+		}
+		sh.talk(&mut app);
+		let want = wrong(&xdg, xdg_surface::Error::AlreadyConstructed);
+		assert_eq!(app.error(), want, "a menu: {menu}");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_part_that_was_taken_away_can_go_elsewhere() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let (s, parts) = (app.surface(), app.get::<WlSubcompositor>());
+	let first = parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	app.draw(&s, (10, 10), BLUE);
+	win.surface.commit();
+	sh.talk(&mut app);
+	assert_eq!(colours(&mut sh, [(0, 48), (40, 88)]), [BLUE, RED]);
+	first.destroy();
+	let again = parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	again.set_position(20, 20);
+	app.draw(&s, (10, 10), BLUE);
+	win.surface.commit();
+	sh.talk(&mut app);
+	assert_eq!(app.error(), None);
+	assert_eq!(colours(&mut sh, [(0, 48), (40, 88)]), [RED, BLUE]);
 }
 
 // --- the desktop --------------------------------------------------------
