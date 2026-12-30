@@ -221,6 +221,22 @@ mod tests {
 		assert!(!real_save(&server(1, gone).0, &f, 10));
 		assert!(!f.exists());
 	}
+	/// Anything else is no address, such as an option for `curl`.
+	#[test]
+	fn an_address_begins_with_http() {
+		for bad in [
+			"",
+			"-V",
+			"--config=x",
+			"file:///etc/passwd",
+			"ftp://a.test",
+			"a.test",
+		] {
+			assert!(ask(bad).is_err(), "{bad}");
+			assert!(pretend::asked(bad).iter().all(|a| a != bad), "{bad}");
+		}
+		assert!(ask("http://nobody.test").is_ok() && ask("https://nobody.test").is_ok());
+	}
 	/// A server may name an address that is a file on this device.
 	#[test]
 	#[cfg_attr(miri, ignore = "Miri can't start programs")]
