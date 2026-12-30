@@ -213,6 +213,7 @@ fn a_phone_that_goes_home_shows_nothing_of_its_apps() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri knows no parents")]
 fn whose_child_a_process_is() {
 	let me = std::process::id() as i32;
 	let parent = std::os::unix::process::parent_id() as i32;
