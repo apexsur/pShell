@@ -388,6 +388,63 @@ mod tests {
 		assert_eq!(command(r#"x "open"#), None);
 	}
 
+	fn starts(exec: &str) -> Vec<String> {
+		let e = format!("[Desktop Entry]\nType=Application\nName=X\nExec={exec}\n");
+		parse("x", &e, "").unwrap().argv
+	}
+	/// As Wine writes them: every backslash of the path four times, and two before a space.
+	#[test]
+	fn a_windows_program_is_started_with_its_whole_path() {
+		assert_eq!(
+			starts(r#"env WINEPREFIX="/home/ann/.wine" wine C:\\\\Start\\ Menu\\\\Paint.lnk"#),
+			[
+				"env",
+				"WINEPREFIX=/home/ann/.wine",
+				"wine",
+				r"C:\Start Menu\Paint.lnk"
+			]
+		);
+		// And in quotes, where a dollar sign needs one too.
+		assert_eq!(
+			starts(r#"sh -c "echo \\$HOME \\"hi\\"""#),
+			["sh", "-c", r#"echo $HOME "hi""#]
+		);
+		// Many write only one.
+		assert_eq!(starts(r"my\ program"), ["my program"]);
+	}
+	/// There is no file yet when somebody only opens the app.
+	#[test]
+	fn codes_for_files_never_reach_the_program() {
+		assert_eq!(
+			starts("app --open=%u --new %F"),
+			["app", "--open=", "--new"]
+		);
+		assert_eq!(starts(r#"app "%f" 100%% %%u"#), ["app", "100%", "%u"]);
+	}
+	#[test]
+	fn a_name_can_have_escapes() {
+		let e = r"[Desktop Entry]
+Type=Application
+Name=Tic\sTac \\o/
+Exec=x";
+		assert_eq!(parse("x", e, "").unwrap().name, r"Tic Tac \o/");
+	}
+	/// A comment in an old encoding, in a language that nobody here reads.
+	#[test]
+	fn an_entry_with_a_broken_letter_is_still_an_app() {
+		let top = std::env::temp_dir().join(format!("pshell-entry-{}", std::process::id()));
+		let dir = top.join("applications");
+		std::fs::create_dir_all(&dir).unwrap();
+		let text =
+			b"[Desktop Entry]\nType=Application\nComment[de]=F\xfcr alle\nName=Old\nExec=old\n";
+		std::fs::write(dir.join("old.desktop"), text).unwrap();
+		let mut out = vec![];
+		installed_in(&[top.to_string_lossy().into_owned()], "", &mut out);
+		std::fs::remove_dir_all(&top).unwrap();
+		assert_eq!(out.len(), 1);
+		assert_eq!(out[0].name, "Old");
+	}
+
 	#[test]
 	fn the_terminal_is_one_app_under_either_name() {
 		let top = std::env::temp_dir().join(format!("pshell-apps-{}", std::process::id()));
