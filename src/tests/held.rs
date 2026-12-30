@@ -210,7 +210,7 @@ impl Held {
 		for c in text.chars() {
 			let v = self.view();
 			let is = |i: &Item| match i {
-				Item::Field { hint: h, text, .. } if h == hint => Some(text.clone()),
+				Item::Field { hint: h, text, .. } if tongue::bare(h) == hint => Some(text.clone()),
 				_ => None,
 			};
 			let mut all = items(&v).iter().find_map(|i| is(i)).unwrap();
@@ -225,7 +225,7 @@ impl Held {
 	fn field(&mut self, hint: &str) -> u16 {
 		let v = self.view();
 		let is = |i: &Item| match i {
-			Item::Field { id, hint: h, .. } if h == hint => Some(*id),
+			Item::Field { id, hint: h, .. } if tongue::bare(h) == hint => Some(*id),
 			_ => None,
 		};
 		let found = items(&v).iter().find_map(|i| is(i));
@@ -235,7 +235,7 @@ impl Held {
 	pub fn slide(&mut self, title: &str, to: f32) {
 		let v = self.view();
 		let is = |i: &Item| match i {
-			Item::Slide { title: t, msg, .. } if t == title => Some(*msg),
+			Item::Slide { title: t, msg, .. } if tongue::bare(t) == title => Some(*msg),
 			_ => None,
 		};
 		let found = items(&v).iter().find_map(|i| is(i));
