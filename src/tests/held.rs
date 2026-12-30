@@ -2,6 +2,7 @@
 //! One of the built-in apps in somebody's hand, without a screen: they tap on what is written there, type into a field
 //! with this hint, and read the page. Where things are and how they look is for the tests of the launcher.
 
+use super::super::storage::HOME;
 use super::super::*;
 use crate::config::Config;
 use crate::launcher::{Change, System};
@@ -41,6 +42,7 @@ impl Drop for Held {
 			eprintln!("What {} showed:", self.id);
 			self.page().iter().for_each(|l| eprintln!("\t{l}"));
 		}
+		HOME.set(None);
 		let _ = std::fs::remove_dir_all(&self.dir);
 	}
 }
@@ -85,6 +87,15 @@ impl Held {
 		};
 		h.open("");
 		h
+	}
+	/// The same with a home folder of its own, in which the usual folders have these names.
+	pub fn at_home(id: &str, dirs: &str) -> Held {
+		Held::with(id, |dir| {
+			let home = dir.join("home");
+			std::fs::create_dir_all(home.join(".config")).unwrap();
+			std::fs::write(home.join(".config/user-dirs.dirs"), dirs).unwrap();
+			HOME.set(Some(home));
+		})
 	}
 	/// The shell ended, and starts again.
 	pub fn again(&mut self) {

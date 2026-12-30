@@ -660,3 +660,61 @@ fn the_editor_speaks_german_but_the_files_dont() {
 	assert_eq!(a.german()[0], "Neuer Text •");
 	let _ = fs::remove_dir_all(p.parent().unwrap());
 }
+
+// --- the usual folders --------------------------------------------------
+
+/// A German one: people find there what they save, not beside it in a folder "Documents" that nobody made.
+const GERMAN: &str = "XDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\nXDG_PICTURES_DIR=\"$HOME/Bilder\"\n";
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_new_text_goes_into_the_folder_for_documents() {
+	let mut a = Held::at_home("editor", GERMAN);
+	a.tap("add");
+	a.write(PAPER, "milk");
+	a.tap("check");
+	a.write("Name", "list.txt");
+	a.tap("Save");
+	let home = a.dir.join("home");
+	assert_eq!(there(&home), [".config", "Dokumente"]);
+	assert_eq!(read(home.join("Dokumente/list.txt")), "milk");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn contacts_go_into_the_folder_for_documents() {
+	let mut a = Held::at_home("contacts", GERMAN);
+	a.line.keep_all(vec![crate::services::line::Contact {
+		name: "Ana".into(),
+		number: "555".into(),
+		..Default::default()
+	}]);
+	a.tap("download");
+	a.wait();
+	let docs = a.dir.join("home/Dokumente");
+	assert!(docs.is_dir(), "{:?}", there(&a.dir.join("home")));
+	assert_eq!(there(&docs).len(), 1);
+	assert!(read(docs.join(&there(&docs)[0])).contains("FN:Ana"));
+}
+
+/// Somebody who doesn't want such a folder has their home folder there. That is no place for all of this.
+#[test]
+fn without_a_folder_for_documents() {
+	let off = "XDG_DOCUMENTS_DIR=\"$HOME/\"\n";
+	let a = Held::at_home("files", off);
+	assert_eq!(
+		disk::usual("DOCUMENTS", "Documents"),
+		a.dir.join("home/Documents")
+	);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn wallpapers_come_from_the_folder_for_pictures() {
+	let a = Held::at_home("files", GERMAN);
+	let mine = a.dir.join("home/Bilder/Wallpapers");
+	fs::create_dir_all(&mine).unwrap();
+	fs::write(mine.join("sea.jpg"), "").unwrap();
+	let all = crate::launcher::wallpapers();
+	assert!(all.contains(&mine.join("sea.jpg")), "{all:?}");
+}
