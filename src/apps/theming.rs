@@ -501,12 +501,38 @@ fn put(p: &Path, text: &str) -> io::Result<()> {
 		crate::native::write(p, text.as_bytes())
 	}
 }
-fn gsettings(args: &[&str]) {
+fn gsettings(args: &[&str]) -> String {
 	let mut c = std::process::Command::new("gsettings");
-	c.args(args)
-		.stdout(std::process::Stdio::null())
-		.stderr(std::process::Stdio::null());
-	let _ = crate::services::programs::output(&mut c, "");
+	let o = crate::services::programs::output(c.args(args), "");
+	let o = o.ok().filter(|o| o.status.success());
+	o.map_or_else(String::new, |o| {
+		String::from_utf8_lossy(&o.stdout).trim().to_owned()
+	})
+}
+
+const LOOKS: &str = "org.gnome.desktop.interface";
+const THEME: [&str; 2] = [LOOKS, "gtk-theme"];
+const SCHEME: [&str; 2] = [LOOKS, "color-scheme"];
+const FONT: [&str; 2] = [LOOKS, "font-name"];
+const BUTTONS: [&str; 2] = ["org.gnome.desktop.wm.preferences", "button-layout"];
+
+/// Keeps GNOME's settings as somebody had them, before the shell changes them for the first time.
+fn remember_gnome(file: &Path) -> io::Result<()> {
+	let line = |[schema, key]: [&str; 2]| {
+		let v = gsettings(&["get", schema, key]);
+		(!v.is_empty()).then(|| format!("{schema} {key} {v}\n"))
+	};
+	let all = [THEME, SCHEME, FONT, BUTTONS].into_iter().filter_map(line);
+	put(file, &all.collect::<String>())
+}
+/// One of them as it was before, or as it is at first if that isn't known.
+fn gnome_back(file: &Path, [schema, key]: [&str; 2]) {
+	let all = std::fs::read_to_string(file).unwrap_or_default();
+	let was = |l: &str| Some(l.strip_prefix(&format!("{schema} {key} "))?.to_owned());
+	match all.lines().find_map(was) {
+		Some(v) => gsettings(&["set", schema, key, &v]),
+		None => gsettings(&["reset", schema, key]),
+	};
 }
 
 /// What Qt programs need to find it.
@@ -714,7 +740,6 @@ pub fn follow(cfg: &crate::config::Config) {
 		}
 	});
 }
-const BUTTONS: [&str; 2] = ["org.gnome.desktop.wm.preferences", "button-layout"];
 fn there(c: &Path, id: &str) -> bool {
 	c.join("gtk-4.0").join(format!("{id}.css")).exists()
 }
@@ -744,60 +769,54 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str
 		xdg("XDG_CONFIG_HOME", ".config"),
 		xdg("XDG_DATA_HOME", ".local/share"),
 	);
-	let schema = "org.gnome.desktop.interface";
+	let gnome = c.join(ID).join("gnome-before");
+	let ours = there(&c, ID);
 	// Those with the old name go, and the user's originals are back before any are written.
 	if there(&c, OLD) {
 		remove_all(&c, &data, OLD, false);
-		gsettings(&["reset", schema, "gtk-theme"]);
-		gsettings(&["reset", schema, "color-scheme"]);
+		gnome_back(&gnome, THEME);
+		gnome_back(&gnome, SCHEME);
 	}
-	let (chosen, key) = (c.join(ID).join("font"), "font-name");
+	let chosen = c.join(ID).join("font");
 	if chosen.exists() && (!on || font.is_empty()) {
 		// The user's own files come back, and with them their fonts.
 		remove_all(&c, &data, ID, true);
 		let _ = std::fs::remove_file(&chosen);
-		gsettings(&["reset", schema, key]);
+		gnome_back(&gnome, FONT);
 	}
 	if on {
-		if let Err(e) = write_all(
-			&c,
-			&data,
-			&scheme(seed, dark, style),
-			dark,
-			style == "harpia",
-		) {
+		if !ours && let Err(e) = remember_gnome(&gnome) {
+			eprintln!("GNOME's settings: {e}");
+		}
+		let scheme = scheme(seed, dark, style);
+		if let Err(e) = write_all(&c, &data, &scheme, dark, style == "harpia") {
 			eprintln!("colours for other apps: {e}");
 		}
+		let set = |[schema, key]: [&str; 2], v: &str| drop(gsettings(&["set", schema, key, v]));
 		if !font.is_empty() {
 			match write_font(&c, font) {
-				Ok(()) => gsettings(&["set", schema, key, &format!("{font} 11")]),
+				Ok(()) => set(FONT, &format!("{font} 11")),
 				Err(e) => eprintln!("font for other apps: {e}"),
 			}
 		}
-		gsettings(&[
-			"set",
-			schema,
-			"gtk-theme",
+		set(
+			THEME,
 			&format!("{ID}-{}", if dark { "dark" } else { "light" }),
-		]);
-		gsettings(&[
-			"set",
-			schema,
-			"color-scheme",
-			if dark { "prefer-dark" } else { "default" },
-		]);
+		);
+		set(SCHEME, if dark { "prefer-dark" } else { "default" });
 		// Apps with title bars of their own have the buttons where the shell's windows have them.
 		let layout = if desktop {
 			"icon:maximize,minimize,close"
 		} else {
 			"icon:close"
 		};
-		gsettings(&["set", BUTTONS[0], BUTTONS[1], layout]);
-	} else if there(&c, ID) {
+		set(BUTTONS, layout);
+	} else if ours {
 		remove_all(&c, &data, ID, false);
-		gsettings(&["reset", schema, "gtk-theme"]);
-		gsettings(&["reset", schema, "color-scheme"]);
-		gsettings(&["reset", BUTTONS[0], BUTTONS[1]]);
+		for s in [THEME, SCHEME, BUTTONS] {
+			gnome_back(&gnome, s);
+		}
+		let _ = std::fs::remove_file(&gnome);
 	}
 }
 
