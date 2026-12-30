@@ -19,10 +19,21 @@ pub struct Person {
 
 /// People's accounts: not system ones, and able to log in.
 pub fn everyone() -> Vec<Person> {
+	#[cfg(not(test))]
 	let me = crate::users::lock::user();
-	read(&passwd(Path::new(PASSWD)), me.as_deref().unwrap_or(""))
+	#[cfg(test)]
+	let me = Some("me".to_owned());
+	read(&passwd(&file()), me.as_deref().unwrap_or(""))
 }
-const PASSWD: &str = "/etc/passwd";
+#[cfg(not(test))]
+fn file() -> PathBuf {
+	"/etc/passwd".into()
+}
+/// Tests have accounts of their own, and "me" is who uses the shell.
+#[cfg(test)]
+fn file() -> PathBuf {
+	crate::native::storage::home().join("passwd")
+}
 fn passwd(file: &Path) -> String {
 	// One letter that is broken must not hide everybody.
 	let all = std::fs::read(file).unwrap_or_default();
@@ -254,7 +265,7 @@ pub fn add(mine: &str, name: &str, full: &str, password: &str) -> Result<(), Str
 			"Start the login name with a letter; use small letters, digits, - and _".into(),
 		);
 	}
-	if passwd(Path::new(PASSWD))
+	if passwd(&file())
 		.lines()
 		.any(|l| l.split(':').next() == Some(name))
 	{

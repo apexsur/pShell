@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 const AGENT: &str = "org.bluez.Agent1";
-const FIRST: &str = "/org/bluez/hci0";
-const SECOND: &str = "/org/bluez/hci1";
+pub const FIRST: &str = "/org/bluez/hci0";
+pub const SECOND: &str = "/org/bluez/hci1";
 type Part = HashMap<String, OwnedValue>;
 
 #[derive(Debug, zbus::DBusError)]
@@ -28,7 +28,7 @@ enum Wrong {
 
 /// What a device asks when it is paired.
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Asks {
+pub enum Asks {
 	#[default]
 	Nothing,
 	/// The old way: four digits that never change.
@@ -39,31 +39,31 @@ enum Asks {
 	Typed(u32),
 }
 #[derive(Clone, Default)]
-struct Dev {
-	name: &'static str,
-	icon: &'static str,
-	paired: bool,
-	connected: bool,
-	trusted: bool,
-	near: bool,
-	battery: Option<u8>,
-	uuids: Vec<&'static str>,
-	asks: Asks,
+pub struct Dev {
+	pub name: &'static str,
+	pub icon: &'static str,
+	pub paired: bool,
+	pub connected: bool,
+	pub trusted: bool,
+	pub near: bool,
+	pub battery: Option<u8>,
+	pub uuids: Vec<&'static str>,
+	pub asks: Asks,
 	/// It refuses to connect.
-	busy: bool,
+	pub busy: bool,
 }
 #[derive(Default)]
-struct Room {
+pub struct Room {
 	/// Each radio, and whether it is on and searches.
-	radios: BTreeMap<&'static str, (bool, bool)>,
-	devices: BTreeMap<String, Dev>,
+	pub radios: BTreeMap<&'static str, (bool, bool)>,
+	pub devices: BTreeMap<String, Dev>,
 	/// Which PIN the agent gave.
-	pin: String,
-	agent: String,
-	cancelled: usize,
+	pub pin: String,
+	pub agent: String,
+	pub cancelled: usize,
 }
-type Shared = Arc<Mutex<Room>>;
-fn hold(s: &Shared) -> MutexGuard<'_, Room> {
+pub type Shared = Arc<Mutex<Room>>;
+pub fn hold(s: &Shared) -> MutexGuard<'_, Room> {
 	s.lock().unwrap_or_else(|e| e.into_inner())
 }
 fn own(v: impl Into<Value<'static>>) -> OwnedValue {
@@ -213,7 +213,7 @@ impl Thing {
 }
 
 /// A room with one radio that is on, and with these around: which radio hears them, and what they are.
-fn room(devices: &[(&str, Dev)]) -> Shared {
+pub fn room(devices: &[(&str, Dev)]) -> Shared {
 	let s = Shared::default();
 	{
 		let mut room = hold(&s);
@@ -236,7 +236,7 @@ fn room(devices: &[(&str, Dev)]) -> Shared {
 	});
 	s
 }
-fn buds() -> Dev {
+pub fn buds() -> Dev {
 	Dev {
 		name: "Buds",
 		icon: "audio-headset",
@@ -271,7 +271,7 @@ fn asked(g: Gadget, then: impl FnOnce((String, bool))) -> Result<(), String> {
 	t.join().unwrap()
 }
 /// There is one question at a time in the whole program, so tests with one take turns.
-fn turn() -> MutexGuard<'static, ()> {
+pub fn turn() -> MutexGuard<'static, ()> {
 	static ONE: Mutex<()> = Mutex::new(());
 	ONE.lock().unwrap_or_else(|e| e.into_inner())
 }

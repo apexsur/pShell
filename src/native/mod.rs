@@ -43,6 +43,19 @@ impl Cx<'_> {
 	pub fn change(&mut self, c: Change) {
 		self.kit.out.push(Out::Host(Box::new(c)));
 	}
+	/// Does something slow on a thread, where a test has all that it made up too.
+	#[cfg(test)]
+	pub fn work<T: Any + Send>(&mut self, f: impl FnOnce() -> T + Send + 'static) {
+		use crate::services::{bus, programs::pretend as programs};
+		let (home, bus, all) = (storage::HOME.take(), bus::here(), programs::here());
+		storage::HOME.set(home.clone());
+		self.kit.work(move || {
+			storage::HOME.set(home);
+			bus.stay();
+			all.stay();
+			f()
+		});
+	}
 	/// What this app keeps under this name.
 	pub fn load(&self, name: &str) -> Option<String> {
 		kept(self.cfg.dir(), name)
@@ -150,7 +163,7 @@ mod phone;
 pub mod pictures;
 mod prefs;
 #[cfg(test)]
-pub(crate) use prefs::Able;
+pub(crate) use prefs::{Able, Droid, Facts, Room};
 mod recorder;
 mod setup;
 pub mod storage;

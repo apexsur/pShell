@@ -316,6 +316,10 @@ impl Held {
 		assert!(!r.is::<()>(), "its thread failed");
 		self.act(|a, cx| a.done(r, cx));
 	}
+	/// Something that it does on a thread came to this, whatever the device it runs on would say.
+	pub fn told(&mut self, r: impl std::any::Any + Send) {
+		self.act(|a, cx| a.done(Box::new(r), cx));
+	}
 	/// Whether it still does something on a thread.
 	pub fn busy(&self) -> bool {
 		self.busy > 0

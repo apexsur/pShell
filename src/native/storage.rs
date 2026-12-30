@@ -128,7 +128,7 @@ pub fn listing(folder: &Path, order: Order, hidden: bool, words: &str) -> io::Re
 }
 
 // Tests tap around at random, so they never get to see the real one. One that needs a home folder of its own puts it
-// here. The threads it starts don't see that.
+// here. Work that an app does on a thread sees it too, and other threads don't.
 #[cfg(test)]
 thread_local!(pub static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
 #[cfg(test)]

@@ -371,7 +371,7 @@ mod linux {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod joins;
+pub mod joins;
 
 #[cfg(test)]
 mod tests {

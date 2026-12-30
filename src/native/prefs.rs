@@ -837,8 +837,8 @@ struct Revealed(Result<(), String>);
 pub(crate) struct Able(pub(crate) Result<(), String>);
 struct Did(Result<(), String>);
 struct Langs(Vec<(String, String)>);
-struct Droid(&'static str, String);
-struct Facts(Vec<Group>, about::Overview);
+pub(crate) struct Droid(pub(crate) &'static str, pub(crate) String);
+pub(crate) struct Facts(pub(crate) Vec<Group>, pub(crate) about::Overview);
 struct Papers(Vec<PathBuf>);
 struct Themes(Vec<String>);
 struct Families(Vec<Family>);
@@ -846,7 +846,7 @@ struct Families(Vec<Family>);
 struct Lettered(Result<String, String>);
 struct Face(Option<Pic>);
 struct Faced(Result<(), String>);
-struct Room(disk::Usage);
+pub(crate) struct Room(pub(crate) disk::Usage);
 struct Term(crate::apps::terminal::State);
 
 #[derive(Default)]

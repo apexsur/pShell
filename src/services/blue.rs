@@ -396,7 +396,7 @@ mod linux {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod pairs;
+pub mod pairs;
 
 #[cfg(test)]
 mod tests {

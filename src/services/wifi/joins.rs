@@ -10,9 +10,9 @@ use zbus::ObjectServer;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 const ROOT: &str = "/org/freedesktop/NetworkManager";
-const PSK: [u32; 3] = [1, 0, 0x188];
+pub const PSK: [u32; 3] = [1, 0, 0x188];
 const SAE: [u32; 3] = [1, 0, 0x488];
-const OPEN: [u32; 3] = [0, 0, 0];
+pub const OPEN: [u32; 3] = [0, 0, 0];
 
 type Part = HashMap<String, OwnedValue>;
 type Settings = HashMap<String, Part>;
@@ -28,24 +28,24 @@ enum Wrong {
 
 /// What there is on the air and in the settings.
 #[derive(Default)]
-struct Air {
+pub struct Air {
 	/// Name, flags and strength of each access point.
-	points: Vec<(Vec<u8>, [u32; 3], u8)>,
-	active: Option<usize>,
-	saved: BTreeMap<u32, Settings>,
+	pub points: Vec<(Vec<u8>, [u32; 3], u8)>,
+	pub active: Option<usize>,
+	pub saved: BTreeMap<u32, Settings>,
 	/// The password that all of them take.
-	right: String,
+	pub right: String,
 	/// Only what belongs to one user may be saved, or nothing at all.
-	only_own: bool,
-	locked: bool,
-	scans: usize,
+	pub only_own: bool,
+	pub locked: bool,
+	pub scans: usize,
 	/// How often somebody tried to connect.
-	tries: u32,
-	next: u32,
-	no_radio: bool,
+	pub tries: u32,
+	pub next: u32,
+	pub no_radio: bool,
 }
-type Shared = Arc<Mutex<Air>>;
-fn hold(s: &Shared) -> MutexGuard<'_, Air> {
+pub type Shared = Arc<Mutex<Air>>;
+pub fn hold(s: &Shared) -> MutexGuard<'_, Air> {
 	s.lock().unwrap_or_else(|e| e.into_inner())
 }
 fn path(what: &str, n: impl std::fmt::Display) -> OwnedObjectPath {
@@ -256,7 +256,7 @@ impl Point {
 }
 
 /// A device with these around, and with these passwords saved for some of them, the newest last.
-fn air(points: &[(&str, [u32; 3], u8)], saved: &[(&str, &str)]) -> Shared {
+pub fn air(points: &[(&str, [u32; 3], u8)], saved: &[(&str, &str)]) -> Shared {
 	let s = Shared::default();
 	{
 		let mut air = hold(&s);
