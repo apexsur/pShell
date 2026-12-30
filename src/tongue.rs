@@ -398,12 +398,91 @@ mod tests {
 		let mut left = vec![];
 		for (id, _, _, text) in ALL {
 			let mut t = Tongue::read(id, text);
-			for l in SHOWN.lines().filter(|l| t.look(l).is_none()) {
+			let all = SHOWN.lines().chain(ABOUT.lines()).chain(WRONG.lines());
+			for l in all.filter(|l| t.look(l).is_none()) {
 				left.push(format!("{id}: {l}"));
 			}
 		}
 		assert!(left.is_empty(), "{}", left.join("\n"));
 	}
+	/// What Settings knows about the device.
+	const ABOUT: &str = "\
+Virtual machine
+Hardware
+Software
+Device
+64 GB, 12 GB free
+85%, charging
+85%, discharging
+85%, not charging
+100%, full
+2 d 3 h 4 min
+2 d 4 min
+3 h 4 min
+4 min
+Charge
+Health
+92% of original capacity
+Capacity
+Charge cycles
+Voltage
+Type
+Wi-Fi MAC address
+MAC address
+IP addresses
+Model
+Running for
+Cores
+Architecture
+Graphics driver
+Mobile
+Modem
+Modem firmware";
+	/// What people read when something doesn't work.
+	const WRONG: &str = "\
+Music can't go inside itself
+a.txt doesn't fit
+a.txt couldn't be moved
+a.txt couldn't be copied
+a.txt was copied, but the original couldn't be removed
+Paired, but this device has nothing to use it with
+You may not change Bluetooth devices
+This camera needs GStreamer: gst-launch-1.0
+The camera doesn't start
+The camera doesn't start: No such file (os error 2)
+The camera sends no pictures
+The camera stopped
+The camera stopped: No such file (os error 2)
+This camera needs PipeWire's plugin for GStreamer
+PipeWire's plugin for GStreamer
+GStreamer's base plugins
+Its pictures can't be read
+Cameras only work on Linux
+Your account isn't in the group video
+The camera doesn't open
+No memory for the camera
+The camera doesn't stop
+Lift your finger and try again
+The reader was disconnected
+The reader has no room left
+That finger is already added
+The reader doesn't answer
+The font couldn't be set: No such file (os error 2)
+You may not change networks
+It isn't saved any more
+You may not read this password
+Its password couldn't be read
+There is no password saved for it
+The login service failed: Couldn't log in
+No login service: No such file (os error 2)
+Couldn't log in
+Passwords can't be checked here: unix_chkpwd, a part of PAM, is missing
+Your account has no password. The command passwd sets one
+The picture can't be removed
+This needs sudo or doas
+Start the login name with a letter; use small letters, digits, - and _
+Use a password of at least 4 characters
+That user can't be removed here";
 	/// As they are on the screen, with something in the gaps.
 	const SHOWN: &str = "\
 Once, in 22 min
