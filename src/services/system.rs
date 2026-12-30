@@ -600,6 +600,11 @@ impl Notes {
 		_expire_timeout: i32,
 	) -> u32 {
 		let id = if replaces_id > 0 {
+			// It may have this number since before the shell started, so nothing new must get it. Those far away are
+			// never reached.
+			if replaces_id < u32::MAX / 2 {
+				self.last.fetch_max(replaces_id, Ordering::Relaxed);
+			}
 			replaces_id
 		} else {
 			self.last.fetch_add(1, Ordering::Relaxed) + 1
