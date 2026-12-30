@@ -701,7 +701,7 @@ fn contacts_go_into_the_folder_for_documents() {
 #[test]
 fn without_a_folder_for_documents() {
 	let off = "XDG_DOCUMENTS_DIR=\"$HOME/\"\n";
-	let a = Held::at_home("files", off);
+	let a = Held::at_home("notes", off);
 	assert_eq!(
 		disk::usual("DOCUMENTS", "Documents"),
 		a.dir.join("home/Documents")
@@ -711,7 +711,7 @@ fn without_a_folder_for_documents() {
 #[test]
 #[cfg_attr(miri, ignore = "Too slow in Miri")]
 fn wallpapers_come_from_the_folder_for_pictures() {
-	let a = Held::at_home("files", GERMAN);
+	let a = Held::at_home("notes", GERMAN);
 	let mine = a.dir.join("home/Bilder/Wallpapers");
 	fs::create_dir_all(&mine).unwrap();
 	fs::write(mine.join("sea.jpg"), "").unwrap();
