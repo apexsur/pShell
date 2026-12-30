@@ -112,7 +112,10 @@ fn server() -> Result<String, String> {
 }
 
 pub fn get(url: &str) -> Result<Value, String> {
-	let o = web::ask(url).map_err(|_| "curl is needed to reach the server.".to_string())?;
+	let o = web::ask(url).map_err(|e| match e.kind() {
+		std::io::ErrorKind::InvalidInput => "The server could not be reached.",
+		_ => "curl is needed to reach the server.",
+	})?;
 	if !o.status.success() {
 		let reason = match o.status.code() {
 			Some(6) => "The server name could not be resolved.",
@@ -264,7 +267,7 @@ const LONGEST: Duration = Duration::from_secs(90);
 
 /// Runs yt-dlp, one at a time: each takes much memory, and several at once can bring a small phone down.
 /// Who asks next ends the one before, whose answer nobody waits for any more. The `patient` wait for their
-/// turn instead, and are left to finish.
+/// turn instead, and are left to finish, unless this says that nobody waits for them either.
 fn alone(
 	mut cmd: Command,
 	patient: Option<&AtomicBool>,
@@ -275,7 +278,10 @@ fn alone(
 	let mine = patient
 		.is_none()
 		.then(|| NEWEST.fetch_add(1, Ordering::SeqCst) + 1);
-	let old = || mine.is_some_and(|m| m != NEWEST.load(Ordering::SeqCst));
+	let old = || match patient {
+		Some(gone) => gone.load(Ordering::SeqCst),
+		None => mine.is_some_and(|m| m != NEWEST.load(Ordering::SeqCst)),
+	};
 	let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
 	if old() {
 		return Err(LATER.into());

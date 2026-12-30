@@ -5,9 +5,10 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
@@ -108,9 +109,9 @@ pub fn skip(by: i32) {
 
 /// Whether anything was ever started, without starting the player to find out.
 pub fn started() -> bool {
-	PLAYED.load(std::sync::atomic::Ordering::Relaxed)
+	PLAYED.load(SeqCst)
 }
-static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PLAYED: AtomicBool = AtomicBool::new(false);
 
 /// Where songs from the web are kept, so the next time is quick.
 pub fn cache() -> PathBuf {
@@ -133,7 +134,7 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 		};
 		match d {
 			Do::Play(q, at) => {
-				if !PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+				if !PLAYED.swap(true, SeqCst) {
 					#[cfg(all(target_os = "linux", not(test)))]
 					super::media::offer();
 				}
@@ -148,8 +149,10 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 				set(&state, |s| *s = State::default());
 				continue;
 			}
+			// The one that is over, or that couldn't be played, once more.
+			Do::Pause(false) => {}
 			// Only while a song plays.
-			Do::Pause(_) | Do::Seek(_) => continue,
+			Do::Pause(true) | Do::Seek(_) => continue,
 		}
 		// Songs, one after another, until the queue ends or something else is asked.
 		while let Some(song) = state.lock().ok().and_then(|s| s.song().cloned()) {
@@ -157,8 +160,9 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 				(s.loading, s.playing, s.pos, s.len, s.error) =
 					(true, true, 0.0, 0.0, String::new())
 			});
-			let end = match fetch(&song.from) {
-				Ok(file) => one(&file, &state, &todo),
+			let end = match ready(&song.from, &state, &todo) {
+				Ok(Ready::Here(file, paused)) => one(&file, paused, &state, &todo),
+				Ok(Ready::Asked(d)) => Ok(Some(d)),
 				Err(e) => Err(e),
 			};
 			match end {
@@ -185,7 +189,7 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 				}
 				Err(e) => {
 					set(&state, |s| {
-						(s.playing, s.loading, s.error) = (false, false, e);
+						(s.playing, s.loading, s.pos, s.error) = (false, false, 0.0, e);
 					});
 					break;
 				}
@@ -194,27 +198,67 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 	}
 }
 
-/// The song as a file here: downloaded first when it comes from the web.
-fn fetch(from: &From) -> Result<PathBuf, String> {
-	match from {
-		From::File(p) => Ok(p.clone()),
-		From::Tube(id) => {
-			let dir = cache();
-			let file = dir.join(format!("{}.m4a", id.replace(['/', '.'], "_")));
-			if file.exists() {
-				return Ok(file);
+enum Ready {
+	/// The song as a file, and whether it should wait before it starts.
+	Here(PathBuf, bool),
+	/// Something else was asked for meanwhile.
+	Asked(Do),
+}
+/// The song as a file here: downloaded first when it comes from the web. That can take minutes, and this goes on
+/// listening.
+fn ready(from: &From, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Ready, String> {
+	let id = match from {
+		From::File(p) => return Ok(Ready::Here(p.clone(), false)),
+		From::Tube(id) => id.clone(),
+	};
+	let gone = Arc::new(AtomicBool::new(false));
+	let (send, file) = channel();
+	let g = gone.clone();
+	std::thread::Builder::new()
+		.name("song".into())
+		.spawn(move || {
+			let _ = send.send(fetch(&id, &g));
+		})
+		.map_err(|e| e.to_string())?;
+	let mut paused = false;
+	loop {
+		match file.recv_timeout(Duration::from_millis(50)) {
+			Ok(f) => return f.map(|f| Ready::Here(f, paused)),
+			Err(RecvTimeoutError::Timeout) => {}
+			Err(_) => return Err("The song couldn't be downloaded.".into()),
+		}
+		match todo.try_recv() {
+			Ok(Do::Pause(p)) => {
+				paused = p;
+				set(state, |s| s.playing = !p);
 			}
-			let url = super::tube::audio(id, &AtomicBool::new(false))?;
-			std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-			let part = file.with_extension("part");
-			if !super::web::save(&url, &part, 600) {
-				let _ = std::fs::remove_file(&part);
-				return Err("The song couldn't be downloaded.".into());
+			// There is nothing yet to move in.
+			Ok(Do::Seek(_)) | Err(_) => {}
+			Ok(other) => {
+				gone.store(true, SeqCst);
+				return Ok(Ready::Asked(other));
 			}
-			std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
-			Ok(file)
 		}
 	}
+}
+/// Downloads the sound of a video, unless it is here.
+fn fetch(id: &str, gone: &AtomicBool) -> Result<PathBuf, String> {
+	// The same song may be asked for again before the first download has noticed that it isn't wanted.
+	static PARTS: AtomicU32 = AtomicU32::new(0);
+	let dir = cache();
+	let file = dir.join(format!("{}.m4a", id.replace(['/', '.'], "_")));
+	if file.exists() {
+		return Ok(file);
+	}
+	let url = super::tube::audio(id, gone)?;
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	let part = file.with_extension(format!("{}.part", PARTS.fetch_add(1, SeqCst)));
+	if !super::web::save(&url, &part, 600, gone) {
+		let _ = std::fs::remove_file(&part);
+		return Err("The song couldn't be downloaded.".into());
+	}
+	std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+	Ok(file)
 }
 
 /// Where the sound goes, 16 bits a sample.
@@ -289,8 +333,13 @@ use output as speaker;
 #[cfg(test)]
 use pretend::speaker;
 
-/// Plays one file to its end. Gives back what was asked meanwhile that ends it.
-fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<Do>, String> {
+/// Plays one file to its end, from now on or once it is told to. Gives back what was asked meanwhile that ends it.
+fn one(
+	file: &Path,
+	mut paused: bool,
+	state: &Mutex<State>,
+	todo: &Receiver<Do>,
+) -> Result<Option<Do>, String> {
 	let bad = |_| "This song can't be played.".to_string();
 	let f = std::fs::File::open(file).map_err(|_| "The song's file is gone.".to_string())?;
 	let mss = MediaSourceStream::new(Box::new(f), Default::default());
@@ -334,7 +383,6 @@ fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<
 		.ok_or("No way to play sound was found: install PipeWire or PulseAudio.")?;
 	set(state, |s| (s.loading, s.len) = (false, len));
 	let mut played = 0u64;
-	let mut paused = false;
 	let mut buf: Option<SampleBuffer<i16>> = None;
 	let end = loop {
 		// Between pieces: what was asked.
@@ -361,6 +409,8 @@ fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<
 						let t = tb.calc_time(s.actual_ts);
 						played = ((t.seconds as f64 + t.frac) * rate as f64) as u64;
 					}
+					// In a pause nothing else would tell where that is.
+					set(state, |s| s.pos = played as f64 / rate as f64);
 				}
 				continue;
 			}
@@ -401,7 +451,7 @@ fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<
 #[cfg(test)]
 pub mod pretend {
 	use super::*;
-	use std::time::{Duration, Instant};
+	use std::time::Instant;
 
 	/// A song this long with nothing in it, as a WAV file.
 	pub fn song(seconds: f64) -> Vec<u8> {
@@ -468,8 +518,8 @@ mod tests {
 		}
 	}
 	fn songs(all: &[(&str, f64)]) -> Songs {
-		static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-		let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+		static NEXT: AtomicU32 = AtomicU32::new(0);
+		let n = NEXT.fetch_add(1, SeqCst);
 		let d = std::env::temp_dir().join(format!("pshell-play-{}-{n}", std::process::id()));
 		std::fs::create_dir_all(&d).unwrap();
 		let one = |(name, long): &(&str, f64)| {

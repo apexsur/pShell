@@ -5,56 +5,89 @@
 use std::io;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
 
+/// An address may come from a server, and `curl` takes much more than those: files on this device, and options.
+fn web(url: &str) -> bool {
+	url.starts_with("https://") || url.starts_with("http://")
+}
 /// What is at an address, with the status on a line of its own at the end.
-pub fn real(url: &str) -> io::Result<Output> {
-	Command::new("curl")
-		.args([
-			"-sSL",
-			"--max-time",
-			"12",
-			"--connect-timeout",
-			"5",
-			"--write-out",
-			"\n%{http_code}",
-			"--proto",
-			"=http,https",
-			"--proto-redir",
-			"=http,https",
-			"-H",
-			"Accept: application/json",
-			url,
-		])
-		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output()
+pub fn ask(url: &str) -> io::Result<Output> {
+	if !web(url) {
+		return Err(io::ErrorKind::InvalidInput.into());
+	}
+	how::ask(url)
 }
-/// Puts what is at an address into a file. Whether that worked.
-pub fn real_save(url: &str, to: &Path, seconds: u32) -> bool {
-	Command::new("curl")
-		.args([
-			"-fsSL",
-			"--proto",
-			"=http,https",
-			"--proto-redir",
-			"=http,https",
-			"--max-time",
-			&seconds.to_string(),
-			"-o",
-		])
-		.arg(to)
-		.arg(url)
-		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.status()
-		.is_ok_and(|s| s.success())
+/// Puts what is at an address into a file, until nobody waits for it any more. Whether that worked.
+pub fn save(url: &str, to: &Path, seconds: u32, gone: &AtomicBool) -> bool {
+	web(url) && how::save(url, to, seconds, gone)
 }
-
-#[cfg(not(test))]
-pub use {real as ask, real_save as save};
 
 #[cfg(test)]
-pub use pretend::{ask, save};
+use pretend as how;
+#[cfg(not(test))]
+use real as how;
+
+mod real {
+	use super::*;
+
+	pub fn ask(url: &str) -> io::Result<Output> {
+		Command::new("curl")
+			.args([
+				"-sSL",
+				"--max-time",
+				"12",
+				"--connect-timeout",
+				"5",
+				"--write-out",
+				"\n%{http_code}",
+				"--proto",
+				"=http,https",
+				"--proto-redir",
+				"=http,https",
+				"-H",
+				"Accept: application/json",
+				"--url",
+				url,
+			])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.output()
+	}
+	pub fn save(url: &str, to: &Path, seconds: u32, gone: &AtomicBool) -> bool {
+		let c = Command::new("curl")
+			.args([
+				"-fsSL",
+				"--proto",
+				"=http,https",
+				"--proto-redir",
+				"=http,https",
+				"--max-time",
+				&seconds.to_string(),
+				"-o",
+			])
+			.arg(to)
+			.args(["--url", url])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn();
+		let Ok(mut c) = c else {
+			return false;
+		};
+		loop {
+			match c.try_wait() {
+				Ok(Some(s)) => return s.success(),
+				Ok(None) if !gone.load(Relaxed) => std::thread::sleep(Duration::from_millis(50)),
+				_ => {
+					let _ = c.kill();
+					let _ = c.wait();
+					return false;
+				}
+			}
+		}
+	}
+}
 
 /// The web of the tests. It has nothing in it until one of them puts something there, under an address that no other
 /// test uses.
@@ -64,7 +97,7 @@ pub mod pretend {
 	use std::os::unix::process::ExitStatusExt;
 	use std::process::ExitStatus;
 	use std::sync::{Condvar, Mutex};
-	use std::time::Duration;
+	use std::time::Instant;
 
 	#[derive(Clone)]
 	enum Page {
@@ -113,24 +146,26 @@ pub mod pretend {
 		all
 	}
 
-	fn at(url: &str) -> Page {
+	fn at(url: &str, gone: &AtomicBool) -> Page {
+		let start = Instant::now();
 		let mut web = WEB.lock().unwrap();
 		web.asked.push(url.into());
 		loop {
 			let found = web.pages.iter().rev().find(|p| url.contains(&p.0));
 			match found.map(|p| p.1.clone()) {
 				None => return Page::Fails(6),
+				Some(Page::Waits) if gone.load(Relaxed) => return Page::Fails(1),
 				Some(Page::Waits) => {
-					let (w, late) = NEWS.wait_timeout(web, Duration::from_secs(60)).unwrap();
-					assert!(!late.timed_out(), "nobody told what is at {url}");
-					web = w;
+					let late = start.elapsed().as_secs() >= 60;
+					assert!(!late, "nobody told what is at {url}");
+					web = NEWS.wait_timeout(web, Duration::from_millis(50)).unwrap().0;
 				}
 				Some(p) => return p,
 			}
 		}
 	}
 	pub fn ask(url: &str) -> io::Result<Output> {
-		let (code, stdout) = match at(url) {
+		let (code, stdout) = match at(url, &AtomicBool::new(false)) {
 			Page::Says(status, mut page) => {
 				page.extend(format!("\n{status}").into_bytes());
 				(0, page)
@@ -144,8 +179,8 @@ pub mod pretend {
 			stderr: vec![],
 		})
 	}
-	pub fn save(url: &str, to: &Path, _: u32) -> bool {
-		match at(url) {
+	pub fn save(url: &str, to: &Path, _: u32, gone: &AtomicBool) -> bool {
+		match at(url, gone) {
 			Page::Says(200, page) => std::fs::write(to, page).is_ok(),
 			_ => false,
 		}
@@ -158,6 +193,8 @@ mod tests {
 	use super::*;
 	use std::io::{Read, Write};
 	use std::net::TcpListener;
+
+	static NO: AtomicBool = AtomicBool::new(false);
 
 	/// Answers so many questions with this, and gives back what was asked.
 	fn server(times: usize, answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
@@ -198,7 +235,7 @@ mod tests {
 			1,
 			"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
 		);
-		let o = real(&format!("{at}/a?b=c%20d")).unwrap();
+		let o = real::ask(&format!("{at}/a?b=c%20d")).unwrap();
 		assert!(o.status.success());
 		assert_eq!(o.stdout, b"{}\n404");
 		let asked = asked.join().unwrap();
@@ -213,13 +250,33 @@ mod tests {
 		}
 		let f = std::env::temp_dir().join(format!("pshell-web-{}", std::process::id()));
 		let ok = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsound";
-		assert!(real_save(&server(1, ok).0, &f, 10));
+		assert!(real::save(&server(1, ok).0, &f, 10, &NO));
 		assert_eq!(std::fs::read(&f).unwrap(), b"sound");
 		std::fs::remove_file(&f).unwrap();
 		// What isn't there leaves no file with the words of the error in it.
 		let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno";
-		assert!(!real_save(&server(1, gone).0, &f, 10));
+		assert!(!real::save(&server(1, gone).0, &f, 10, &NO));
 		assert!(!f.exists());
+	}
+	/// A song that nobody waits for any more doesn't take the network from the next one.
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
+	fn a_file_nobody_waits_for() {
+		if !curl() {
+			return;
+		}
+		let l = TcpListener::bind("127.0.0.1:0").unwrap();
+		let at = format!("http://{}", l.local_addr().unwrap());
+		let f = std::env::temp_dir().join(format!("pshell-gone-{}", std::process::id()));
+		static GONE: AtomicBool = AtomicBool::new(false);
+		let to = f.clone();
+		let save = std::thread::spawn(move || real::save(&at, &to, 60, &GONE));
+		// It has asked, and hears nothing.
+		let (mut s, _) = l.accept().unwrap();
+		GONE.store(true, Relaxed);
+		assert!(!save.join().unwrap() && !f.exists());
+		let mut rest = vec![];
+		s.read_to_end(&mut rest).unwrap();
 	}
 	/// Anything else is no address, such as an option for `curl`.
 	#[test]
@@ -248,9 +305,9 @@ mod tests {
 		let copy = here.with_extension("copy");
 		std::fs::write(&here, "mine").unwrap();
 		let url = format!("file://{}", here.display());
-		let o = real(&url).unwrap();
+		let o = real::ask(&url).unwrap();
 		assert!(!o.status.success() && !o.stdout.starts_with(b"mine"));
-		assert!(!real_save(&url, &copy, 10) && !copy.exists());
+		assert!(!real::save(&url, &copy, 10, &NO) && !copy.exists());
 		std::fs::remove_file(&here).unwrap();
 	}
 }
