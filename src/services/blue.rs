@@ -226,12 +226,13 @@ mod linux {
 	fn objects(b: &Connection) -> zbus::Result<Objects> {
 		at(b, "/", "org.freedesktop.DBus.ObjectManager")?.call("GetManagedObjects", &())
 	}
+	/// The radio to use: one that is on, when there are several.
 	fn adapter(all: &Objects) -> Option<(&OwnedObjectPath, &Part)> {
 		let mut found: Vec<_> = all
 			.iter()
 			.filter_map(|(p, i)| Some((p, i.get("org.bluez.Adapter1")?)))
 			.collect();
-		found.sort_by_key(|f| f.0.as_str());
+		found.sort_by_key(|(p, a)| (!yes(a, "Powered"), p.as_str()));
 		found.into_iter().next()
 	}
 	fn yes(p: &Part, k: &str) -> bool {
@@ -385,13 +386,10 @@ mod linux {
 	}
 	pub fn forget(g: &Gadget) -> Result<(), String> {
 		let go = || -> zbus::Result<()> {
-			let b = bus()?;
-			let all = objects(&b)?;
-			let Some((a, _)) = adapter(&all) else {
-				return Ok(());
-			};
+			// The radio that knows it, which is not always the one in use.
+			let radio = g.path.rsplit_once('/').map_or("/", |p| p.0);
 			let d = ObjectPath::try_from(g.path.as_str())?;
-			at(&b, a.as_str(), "org.bluez.Adapter1")?.call("RemoveDevice", &(d,))
+			at(&bus()?, radio, "org.bluez.Adapter1")?.call("RemoveDevice", &(d,))
 		};
 		go().map_err(plain)
 	}
