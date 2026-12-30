@@ -186,3 +186,4 @@ one, a tab, and the translation. `src/tongue.rs` looks them up in the two places
 how gaps and dates are written. `tools/texts.py` lists the texts, `tools/texts.py de` those that German doesn't have yet,
 and `tools/texts.py --check` finds mistakes in all files. For a new language, add its file and a line in `ALL`.
 What people wrote themselves has to be marked with `tongue::mine`, or drawn with `Letters::own`, so that it stays as it is.
+The text of a field stays as it is without a mark, and has to be without one: it is what goes on being written.
