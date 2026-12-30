@@ -23,6 +23,7 @@ pub mod portal;
 pub mod programs;
 pub mod qr;
 pub mod sounds;
+pub mod stage;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod status;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The bus of the system, with NetworkManager, BlueZ and others on it. A test brings a bus of its own, with services
-//! that it made up. Without that it has none: nothing that a test does may reach the real ones.
+//! The bus of the system, with NetworkManager, BlueZ and others on it, and the one of who is logged in, for the programs
+//! that they use. A test brings a bus of its own for both, with services that it made up. Without that it has none:
+//! nothing that a test does may reach the real ones.
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
@@ -43,6 +44,10 @@ mod linux {
 		pub fn builder(self) -> Result<Builder<'static>> {
 			Builder::system()
 		}
+		/// The bus of who is logged in.
+		pub fn own(self) -> Result<Builder<'static>> {
+			Builder::session()
+		}
 	}
 	#[cfg(test)]
 	pub use pretend::Bus;
@@ -61,7 +66,7 @@ mod linux {
 			#[default]
 			None,
 			Pretend(Serve),
-			/// Where `DBUS_SYSTEM_BUS_ADDRESS` says.
+			/// Where `DBUS_SYSTEM_BUS_ADDRESS` and `DBUS_SESSION_BUS_ADDRESS` say.
 			Real,
 		}
 		thread_local!(static BUS: RefCell<Bus> = const { RefCell::new(Bus::None) });
@@ -86,6 +91,12 @@ mod linux {
 			}
 			pub fn connect(&self) -> Result<Connection> {
 				self.builder()?.build()
+			}
+			pub fn own(&self) -> Result<Builder<'static>> {
+				match self {
+					Bus::Real => Builder::session(),
+					_ => self.builder(),
+				}
 			}
 			pub fn builder(&self) -> Result<Builder<'static>> {
 				let serve = match self {

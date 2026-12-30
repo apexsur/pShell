@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Calls and messages through ModemManager. One thread listens, another does what it is told.
 
+use crate::services::bus;
 use crate::services::line::{Heard, Order, State, now};
+use crate::services::stage::aside;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -278,8 +280,9 @@ impl Link {
 
 	/// Earpiece and microphone, where callaudiod is installed.
 	fn sound(&self, call: bool) {
-		std::thread::spawn(move || {
-			let _ = Connection::session().and_then(|b| {
+		aside(move || {
+			let own = bus::here().own().and_then(|b| b.build());
+			let _ = own.and_then(|b| {
 				b.call_method(
 					Some("org.mobian_project.CallAudio"),
 					"/org/mobian_project/CallAudio",
@@ -328,7 +331,7 @@ impl Link {
 /// Starts listening. `tell` is called from other threads.
 pub fn start(tell: impl Fn(Heard) + Send + Sync + 'static) -> Sender<Order> {
 	let (send, todo) = channel();
-	std::thread::spawn(move || {
+	aside(move || {
 		if let Err(e) = talk(Arc::new(tell), todo) {
 			eprintln!("no calls or messages: {e}");
 		}
@@ -337,7 +340,8 @@ pub fn start(tell: impl Fn(Heard) + Send + Sync + 'static) -> Sender<Order> {
 }
 
 fn talk(tell: Arc<dyn Fn(Heard) + Send + Sync>, todo: Receiver<Order>) -> zbus::Result<()> {
-	let bus = zbus::blocking::connection::Builder::system()?
+	let bus = bus::here()
+		.builder()?
 		.method_timeout(Duration::from_secs(90))
 		.build()?;
 	let l = Link {
@@ -358,7 +362,7 @@ fn talk(tell: Arc<dyn Fn(Heard) + Send + Sync>, todo: Receiver<Order>) -> zbus::
 		.build();
 	let names = MessageIterator::for_match_rule(names, &bus, Some(16))?;
 	let mine = l.clone();
-	std::thread::spawn(move || {
+	aside(move || {
 		for m in signals.flatten() {
 			if let Err(e) = mine.signal(&m) {
 				eprintln!("modem: {e}");
@@ -366,7 +370,7 @@ fn talk(tell: Arc<dyn Fn(Heard) + Send + Sync>, todo: Receiver<Order>) -> zbus::
 		}
 	});
 	let mine = l.clone();
-	std::thread::spawn(move || {
+	aside(move || {
 		for m in names.flatten() {
 			let Ok((_, _, new)) = m.body().deserialize::<(String, String, String)>() else {
 				continue;
@@ -386,7 +390,7 @@ fn talk(tell: Arc<dyn Fn(Heard) + Send + Sync>, todo: Receiver<Order>) -> zbus::
 	for o in todo {
 		// Each on its own: hanging up mustn't wait until dialling is through.
 		let l = l.clone();
-		std::thread::spawn(move || {
+		aside(move || {
 			let r = l.act(o.clone());
 			let why = r.as_ref().err().map(|e| match e {
 				zbus::Error::MethodError(_, Some(why), _) => why.clone(),
@@ -429,6 +433,7 @@ mod tests {
 	#[test]
 	#[ignore]
 	fn with_a_modem() {
+		bus::pretend::real();
 		let mut fakes = Command::new("python3")
 			.arg(std::env::var("FAKES").unwrap())
 			.stdin(Stdio::piped())

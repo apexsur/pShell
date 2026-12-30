@@ -76,6 +76,7 @@ pub use bus::Portal;
 #[cfg(target_os = "linux")]
 mod bus {
 	use super::{LOOKS, Look, wanted};
+	use crate::services::{bus, stage::aside};
 	use std::collections::HashMap;
 	use std::sync::mpsc::{Receiver, Sender, channel};
 	use zbus::blocking::Connection;
@@ -140,8 +141,9 @@ mod bus {
 		/// `display`: the name of the Wayland server, if there is one.
 		pub fn start(look: Look, display: Option<String>) -> Portal {
 			let (tell, looks) = channel();
-			std::thread::spawn(move || {
-				let done = Connection::session().and_then(|bus| {
+			aside(move || {
+				let own = bus::here().own().and_then(|b| b.build());
+				let done = own.and_then(|bus| {
 					if let Some(d) = &display
 						&& let Err(e) = pass_on(&bus, d)
 					{
@@ -217,6 +219,7 @@ mod bus {
 				dark: true,
 				accent: 0xff0000,
 			};
+			bus::pretend::real();
 			let portal = Portal::start(dark, Some("pshell-test".into()));
 			let bus = Connection::session().unwrap();
 			let there = || {

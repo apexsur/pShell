@@ -46,15 +46,7 @@ impl Cx<'_> {
 	/// Does something slow on a thread, where a test has all that it made up too.
 	#[cfg(test)]
 	pub fn work<T: Any + Send>(&mut self, f: impl FnOnce() -> T + Send + 'static) {
-		use crate::services::{bus, programs::pretend as programs};
-		let (home, bus, all) = (storage::HOME.take(), bus::here(), programs::here());
-		storage::HOME.set(home.clone());
-		self.kit.work(move || {
-			storage::HOME.set(home);
-			bus.stay();
-			all.stay();
-			f()
-		});
+		self.kit.work(crate::services::stage::pretend::along(f));
 	}
 	/// What this app keeps under this name.
 	pub fn load(&self, name: &str) -> Option<String> {

@@ -4,7 +4,8 @@
 
 use crate::launcher::{Change, Leave, News, Note, Radio, System, Which};
 use crate::services::line::{Heard, Order};
-use crate::services::{blue, bus, wifi};
+use crate::services::stage::{aside, sys};
+use crate::services::{blue, bus, programs, wifi};
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -54,8 +55,15 @@ pub struct Device {
 	around: std::sync::Arc<AtomicBool>,
 }
 
+#[cfg(not(test))]
 fn run(argv: &[&str]) -> String {
 	run_for(argv, Duration::from_secs(4)).unwrap_or_default()
+}
+#[cfg(test)]
+fn run(argv: &[&str]) -> String {
+	let o = programs::output(Command::new(argv[0]).args(&argv[1..]), "");
+	let o = o.ok().filter(|o| o.status.success());
+	o.map_or_else(String::new, |o| String::from_utf8(o.stdout).unwrap())
 }
 /// What a program says, if it is done in time. One that waits for a service that isn't there, as bluetoothctl does,
 /// would keep everything else from being known.
@@ -95,15 +103,8 @@ pub fn start(argv: &[String]) {
 	let Some((p, rest)) = argv.split_first() else {
 		return;
 	};
-	match Command::new(p)
-		.args(rest)
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.spawn()
-	{
-		Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
-		Err(e) => eprintln!("{p}: {e}"),
+	if let Err(e) = programs::start(Command::new(p).args(rest)) {
+		eprintln!("{p}: {e}");
 	}
 }
 pub fn open_file(p: &Path) {
@@ -128,7 +129,7 @@ fn network(text: &str) -> String {
 
 /// The light beside the camera, where we may switch it.
 fn torch() -> Option<PathBuf> {
-	let all = std::fs::read_dir("/sys/class/leds")
+	let all = std::fs::read_dir(sys("class/leds"))
 		.ok()?
 		.flatten()
 		.map(|e| e.path());
@@ -146,7 +147,7 @@ fn torch() -> Option<PathBuf> {
 }
 
 fn look() -> System {
-	let has_wifi = std::fs::read_dir("/sys/class/net")
+	let has_wifi = std::fs::read_dir(sys("class/net"))
 		.into_iter()
 		.flatten()
 		.flatten()
@@ -155,7 +156,7 @@ fn look() -> System {
 		.then(|| run(&["nmcli", "-t", "-f", "WIFI", "radio"]))
 		.filter(|s| !s.is_empty())
 		.map(|s| s.trim() == "enabled");
-	let has_blue = std::fs::read_dir("/sys/class/bluetooth").is_ok_and(|mut d| d.next().is_some());
+	let has_blue = std::fs::read_dir(sys("class/bluetooth")).is_ok_and(|mut d| d.next().is_some());
 	let bt = if has_blue {
 		run(&["bluetoothctl", "show"])
 	} else {
@@ -210,7 +211,7 @@ impl Device {
 		let out = Out(send, other.into());
 		let (changes, todo) = channel::<Change>();
 		let mine = out.clone();
-		std::thread::spawn(move || {
+		aside(move || {
 			while let Ok(first) = todo.recv() {
 				// Only the last of each kind counts: a finger on a slider sends many.
 				let mut all = vec![first];
@@ -274,7 +275,7 @@ impl Device {
 				}
 			}
 		});
-		let light = std::fs::read_dir("/sys/class/backlight")
+		let light = std::fs::read_dir(sys("class/backlight"))
 			.into_iter()
 			.flatten()
 			.flatten()
@@ -293,11 +294,11 @@ impl Device {
 		let phone = crate::services::modem::start(move |h| {
 			drop(tell.lock().map(|t| t.send(Report::Phone(h))))
 		});
-		let (mine, bus) = (out.clone(), bus::here());
+		let mine = out.clone();
 		// In a window, the buttons and notifications belong to the desktop around it.
-		std::thread::spawn(move || {
+		aside(move || {
 			if !cfg!(feature = "nested")
-				&& let Err(e) = logind(mine, &bus)
+				&& let Err(e) = logind(mine)
 			{
 				eprintln!("no sleep or power button handling: {e}");
 			}
@@ -359,7 +360,7 @@ impl Device {
 				let Some(tray) = self.tray.clone() else {
 					return;
 				};
-				std::thread::spawn(move || {
+				aside(move || {
 					let r = match &ask {
 						Ask::Open(i) => tray.open(i),
 						Ask::Click(i, id) => tray.click(i, *id),
@@ -382,7 +383,7 @@ impl Device {
 				self.around.store(false, Ordering::Relaxed);
 				self.around = std::sync::Arc::new(AtomicBool::new(true));
 				let on = self.around.clone();
-				std::thread::spawn(move || {
+				aside(move || {
 					for n in 0u32.. {
 						if !on.load(Ordering::Relaxed) {
 							break;
@@ -401,14 +402,14 @@ impl Device {
 				});
 			}
 			Radio::Join(n) => {
-				std::thread::spawn(move || {
+				aside(move || {
 					let r = wifi::join(&n, "");
 					out.send(Report::Radio(seen(Which::Wifi)));
 					done(r);
 				});
 			}
 			Radio::Switch(g) => {
-				std::thread::spawn(move || {
+				aside(move || {
 					let r = if g.connected {
 						blue::leave(&g)
 					} else {
@@ -483,7 +484,7 @@ fn presses() -> u64 {
 		"gpio_keys",
 		"gpio-keys",
 	];
-	let all = std::fs::read_dir("/sys/class/wakeup")
+	let all = std::fs::read_dir(sys("class/wakeup"))
 		.into_iter()
 		.flatten()
 		.flatten()
@@ -497,8 +498,8 @@ fn presses() -> u64 {
 	.sum()
 }
 
-fn logind(out: Out, bus: &bus::Bus) -> zbus::Result<()> {
-	let b = bus.connect()?;
+fn logind(out: Out) -> zbus::Result<()> {
+	let b = bus::connect()?;
 	let m = manager(&b)?;
 	// The shell decides what the button does. Held as long as this thread lives.
 	let _mine: zbus::zvariant::OwnedFd = m.call(
@@ -531,11 +532,8 @@ pub fn leave(what: Leave) {
 		Leave::Off => "PowerOff",
 		Leave::Lock | Leave::Out => return,
 	};
-	let bus = bus::here();
-	std::thread::spawn(move || {
-		let r = bus
-			.connect()
-			.and_then(|b| manager(&b)?.call::<_, _, ()>(name, &false));
+	aside(move || {
+		let r = bus::connect().and_then(|b| manager(&b)?.call::<_, _, ()>(name, &false));
 		if let Err(e) = r {
 			eprintln!("{name}: {e}");
 		}
@@ -635,7 +633,8 @@ impl Notes {
 }
 
 fn listen(out: Out) -> zbus::Result<zbus::blocking::Connection> {
-	zbus::blocking::connection::Builder::session()?
+	bus::here()
+		.own()?
 		.name(NAME)?
 		.serve_at(
 			PATH,

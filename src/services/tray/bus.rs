@@ -4,11 +4,12 @@
 use super::{Item, Row};
 use crate::draw::surface::Surface;
 use crate::native::Pic;
+use crate::services::bus;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use zbus::blocking::{Connection, MessageIterator, Proxy, connection::Builder};
+use zbus::blocking::{Connection, MessageIterator, Proxy};
 use zbus::zvariant::{OwnedValue, Value};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -96,7 +97,8 @@ impl Tray {
 			all: all.clone(),
 			tell: Mutex::new(tell.clone()),
 		};
-		let bus = Builder::session()?
+		let bus = bus::here()
+			.own()?
 			// One that hangs doesn't hold up the others for long.
 			.method_timeout(Duration::from_secs(2))
 			.serve_at(PLACE, watcher)?
@@ -384,6 +386,7 @@ fn one_colour(s: &Surface) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use zbus::blocking::connection::Builder;
 
 	#[test]
 	fn labels_without_marks() {
@@ -478,6 +481,7 @@ mod tests {
 	#[test]
 	#[ignore]
 	fn with_a_tray_app() {
+		bus::pretend::real();
 		let long = Duration::from_secs(5);
 		let (tell, told) = channel();
 		let tray = Tray::new(move |i| drop(tell.send(i))).unwrap();

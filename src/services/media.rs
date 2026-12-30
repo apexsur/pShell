@@ -3,6 +3,8 @@
 
 use crate::launcher::Media;
 use crate::native::{Pic, pictures, storage};
+use crate::services::bus;
+use crate::services::stage::aside;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use zbus::blocking::{Connection, MessageIterator, Proxy, fdo::DBusProxy};
@@ -42,7 +44,7 @@ impl Players {
 	pub fn new(
 		told: impl Fn(Option<Media>) + Send + Clone + 'static,
 	) -> zbus::Result<Arc<Players>> {
-		let bus = Connection::session()?;
+		let bus = bus::here().own()?.build()?;
 		let me = Arc::new(Players {
 			bus: bus.clone(),
 			now: Mutex::default(),
@@ -56,7 +58,7 @@ impl Players {
 		] {
 			let (me, told) = (me.clone(), told.clone());
 			let it = MessageIterator::for_match_rule(rule, &bus, None)?;
-			std::thread::spawn(move || {
+			aside(move || {
 				for _ in it {
 					told(me.look());
 				}

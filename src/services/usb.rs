@@ -369,21 +369,23 @@ fn named(model: &str) -> String {
 #[cfg(target_os = "linux")]
 mod bus {
 	use super::*;
+	use crate::services::bus;
+	use crate::services::stage::{aside, sys};
 	use std::fs::File;
 	use std::os::fd::OwnedFd as Std;
-	use zbus::blocking::{Connection, Proxy, fdo::DBusProxy};
+	use zbus::blocking::{Proxy, fdo::DBusProxy};
 	use zbus::zvariant::OwnedFd;
 
 	const NAME: &str = "io.github.apexsur.pShell.Usb";
 	const PATH: &str = "/io/github/apexsur/pShell/Usb";
 
 	pub fn able() -> Able {
-		let port = std::fs::read_dir("/sys/class/udc").is_ok_and(|mut d| d.next().is_some());
+		let port = std::fs::read_dir(sys("class/udc")).is_ok_and(|mut d| d.next().is_some());
 		if !port {
 			return Able::NoPort;
 		}
 		let there = || -> zbus::Result<bool> {
-			let b = Connection::system()?;
+			let b = bus::connect()?;
 			let all = DBusProxy::new(&b)?.list_activatable_names()?;
 			Ok(all.iter().any(|n| n.as_str() == NAME))
 		};
@@ -396,7 +398,7 @@ mod bus {
 
 	pub fn ask() -> Result<(UnixStream, Ends<File, File, File>), String> {
 		let go = || -> zbus::Result<_> {
-			let b = Connection::system()?;
+			let b = bus::connect()?;
 			let m = Proxy::new(&b, NAME, PATH, NAME)?.call_method("Start", &())?;
 			let (line, to, from, news): (OwnedFd, OwnedFd, OwnedFd, OwnedFd) =
 				m.body().deserialize()?;
@@ -419,8 +421,8 @@ mod bus {
 
 	/// The helper ended without a word. Should it have been killed, starting it again puts USB in order.
 	pub fn tidy() {
-		std::thread::spawn(|| {
-			let b = Connection::system()?;
+		aside(|| {
+			let b = bus::connect()?;
 			let p = Proxy::new(&b, NAME, PATH, "org.freedesktop.DBus.Peer")?;
 			p.call_method("Ping", &()).map(drop)
 		});

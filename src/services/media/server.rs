@@ -5,7 +5,7 @@ use crate::services::player::{self, From, State};
 use std::collections::HashMap;
 #[cfg(not(test))]
 use std::time::Duration;
-use zbus::blocking::{Connection, connection::Builder};
+use zbus::blocking::Connection;
 use zbus::fdo;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
@@ -189,7 +189,8 @@ pub fn start() {
 	});
 }
 fn bus() -> zbus::Result<Connection> {
-	Builder::session()?
+	crate::services::bus::here()
+		.own()?
 		.serve_at(PATH, Shell)?
 		.serve_at(PATH, Music)?
 		.name(NAME)?
@@ -257,6 +258,7 @@ mod tests {
 	#[test]
 	#[ignore = "needs a session bus of its own"]
 	fn with_a_bus_others_find_the_player() {
+		crate::services::bus::pretend::real();
 		let _serving = bus().unwrap();
 		let other = Connection::session().unwrap();
 		let get = |face: &'static str, what: &'static str| -> OwnedValue {

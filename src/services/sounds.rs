@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Event sounds from an installed freedesktop sound theme, or through feedbackd where that runs: it can vibrate too.
 
+use crate::services::stage::aside;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -270,7 +271,7 @@ fn play(event: &str, voice: &Voice) -> Option<Child> {
 
 #[cfg(target_os = "linux")]
 fn feedback() -> Option<zbus::blocking::Proxy<'static>> {
-	let b = zbus::blocking::Connection::session().ok()?;
+	let b = crate::services::bus::here().own().ok()?.build().ok()?;
 	let name = "org.sigxcpu.Feedback";
 	zbus::blocking::fdo::DBusProxy::new(&b)
 		.ok()?
@@ -283,7 +284,7 @@ fn feedback() -> Option<zbus::blocking::Proxy<'static>> {
 /// A thread that plays one sound per event at a time.
 pub fn start() -> Sender<Ask> {
 	let (send, asks) = channel();
-	std::thread::spawn(move || run(asks));
+	aside(move || run(asks));
 	send
 }
 fn run(asks: Receiver<Ask>) {

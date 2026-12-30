@@ -26,6 +26,23 @@ pub fn output(c: &mut Command, input: &str) -> io::Result<Output> {
 	pretend::here().output(c, input)
 }
 
+/// Starts it, and nobody waits for it.
+#[cfg(not(test))]
+pub fn start(c: &mut Command) -> io::Result<()> {
+	let nothing = Stdio::null;
+	let mut child = c
+		.stdin(nothing())
+		.stdout(nothing())
+		.stderr(nothing())
+		.spawn()?;
+	std::thread::spawn(move || child.wait());
+	Ok(())
+}
+#[cfg(test)]
+pub fn start(c: &mut Command) -> io::Result<()> {
+	pretend::here().output(c, "").map(drop)
+}
+
 #[cfg(test)]
 pub mod pretend {
 	use super::*;
