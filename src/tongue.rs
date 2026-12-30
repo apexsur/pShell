@@ -219,10 +219,13 @@ fn fit<'a>(parts: &[&str], text: &'a str) -> Option<Vec<&'a str>> {
 	held.iter().all(|h| !h.is_empty()).then_some(held)
 }
 
-/// A text of the shell, in the language of the shell.
+/// A text of the shell, in the language of the shell. What is [`mine`] stays, without its mark.
 pub fn say(text: &str) -> String {
-	let other = NOW.with_borrow_mut(|now| now.as_mut().and_then(|n| n.look(text)));
-	other.unwrap_or_else(|| text.to_owned())
+	drawn(text).unwrap_or_else(|| text.to_owned())
+}
+/// A text of the shell with something in its gap that somebody wrote: `with("You: {}", "Today")`.
+pub fn with(text: &str, own: &str) -> String {
+	mine(say(text).replacen("{}", own, 1))
 }
 /// The same for what is drawn: only if there is something to change.
 pub fn drawn(text: &str) -> Option<String> {

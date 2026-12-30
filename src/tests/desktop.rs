@@ -1066,3 +1066,36 @@ fn moving_windows_do_not_wait() {
 	assert!(!l.fly_moves());
 	landed(&mut l, &mut t);
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn what_a_card_ticks_off_is_done_in_the_window_too() {
+	let d = std::env::temp_dir().join(format!("pshell-cardtick-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&d);
+	std::fs::create_dir_all(d.join("apps")).unwrap();
+	let file = d.join("apps/tasks.json");
+	std::fs::write(&file, r#"[{"text":"Milk"},{"text":"Bread"}]"#).unwrap();
+	let mut l = empty(&[("deskCards", serde_json::json!(["tasks"]))]);
+	l.cfg.file = d.join("settings.json");
+	l.reload();
+	l.desk_open("tasks", "");
+	let mut t = run(&mut l, 0.0, 0.5);
+	let r = l.desk_cards()[0].1;
+	click(&mut l, ((r.x + 22) as f32, (r.y + 44 + 12) as f32));
+	assert_eq!(l.widgets_tasks(), ["Bread"]);
+	t = run(&mut l, t, 0.5);
+	// The window saves its own list when something is done there.
+	let task = l.pane_task("tasks").unwrap();
+	l.in_pane(task, |l| {
+		let at = l.host_at().unwrap();
+		l.hosts.all[at].focus = Some(1);
+		"Eggs".chars().for_each(|c| l.host_key(Key::Char(c)));
+		l.host_key(Key::Enter);
+	});
+	run(&mut l, t, 0.5);
+	let now = std::fs::read_to_string(&file).unwrap();
+	let now = crate::native::tasks::read(&now).unwrap();
+	let now: Vec<_> = now.iter().map(|t| (t.text.as_str(), t.done)).collect();
+	assert_eq!(now, [("Milk", true), ("Bread", false), ("Eggs", false)]);
+	std::fs::remove_dir_all(d).unwrap();
+}

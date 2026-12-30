@@ -2,7 +2,7 @@
 //! Phone, Messages and the screen of a call. They share the [`Line`](crate::services::line::Line) in `Cx`.
 use super::*;
 use crate::services::line::{self, Order, State};
-use crate::tongue::mine;
+use crate::tongue::{mine, with};
 use chrono::{Local, TimeZone};
 
 const TAB: u16 = 1;
@@ -85,14 +85,18 @@ impl App for Phone {
 				body: vec![f(NAME, "Name", name), f(NUMBER, "Number", number)],
 				..Default::default()
 			};
+			let some = line::reachable(number);
 			if *id != 0 {
-				v.body.push(Item::Buttons(vec![
-					("Write".into(), Look::Tonal, (DO, 5)),
-					("Call".into(), Look::Filled, (DO, 4)),
-				]));
+				if some {
+					v.body.push(Item::Buttons(vec![
+						("Write".into(), Look::Tonal, (DO, 5)),
+						("Call".into(), Look::Filled, (DO, 4)),
+					]));
+				}
 				v.actions.push(("delete", (DO, 3)));
 			}
-			if !name.trim().is_empty() && !line::digits(number).is_empty() {
+			// Somebody from Contacts may have none.
+			if !name.trim().is_empty() && (some || *id != 0) {
 				v.actions.push(("check", (DO, 2)));
 			}
 			return v;
@@ -120,7 +124,7 @@ impl App for Phone {
 		match self.tab {
 			0 => {
 				v.body.push(Item::Text {
-					text: cx.line.name(&self.number).unwrap_or(" ").into(),
+					text: cx.line.name(&self.number).map_or(" ".into(), mine),
 					size: 15.0,
 					dim: true,
 					middle: true,
@@ -165,7 +169,7 @@ impl App for Phone {
 					};
 					v.body.push(Item::Row(Row {
 						glyph,
-						title: mine(cx.line.who(&c.number)),
+						title: cx.line.who(&c.number),
 						sub: when(c.at, cx, true) + more,
 						msg: Some((CALL, i as i64)),
 						..Default::default()
@@ -187,10 +191,11 @@ impl App for Phone {
 						glyph: "person",
 						title: mine(&c.name),
 						sub: c.number.clone(),
-						end: End::Buttons(vec![
-							("chat", (WRITE, c.id)),
-							("call", (DO, 100 + c.id)),
-						]),
+						end: if line::reachable(&c.number) {
+							End::Buttons(vec![("chat", (WRITE, c.id)), ("call", (DO, 100 + c.id))])
+						} else {
+							End::None
+						},
 						msg: Some((PERSON, c.id)),
 						..Default::default()
 					}));
@@ -299,11 +304,18 @@ pub struct Messages {
 	draft: String,
 	sure: bool,
 }
+/// Whether what was typed can be written to.
+fn somebody(to: &str) -> bool {
+	line::reachable(to) && line::digits(to).len() > 2
+}
 impl Messages {
 	fn show(&mut self, n: String, cx: &mut Cx) {
 		cx.line.read(&n);
+		// Its own notification was tapped: what is being written stays.
+		if !(self.open.as_ref()).is_some_and(|o| *o == n || line::same(o, &n)) {
+			self.draft.clear();
+		}
 		(self.open, self.to) = (Some(n), None);
-		self.draft.clear();
 		cx.focus(None);
 		cx.out.push(Out::Top);
 	}
@@ -318,6 +330,7 @@ impl Messages {
 		cx.line
 			.contacts
 			.iter()
+			.filter(|c| line::reachable(&c.number))
 			.filter(|c| (c.name.clone() + &c.number).to_lowercase().contains(&q))
 			.take(20)
 			.collect()
@@ -335,7 +348,7 @@ impl App for Messages {
 				back: true,
 				title: cx.line.who(n),
 				bottom: true,
-				actions: vec![("call", (DO, 0)), ("delete", (DO, 1))],
+				actions: vec![("delete", (DO, 1))],
 				..Default::default()
 			};
 			for m in cx.line.thread(n) {
@@ -350,17 +363,27 @@ impl App for Messages {
 					foot,
 				});
 			}
-			v.body.push(Item::Field {
-				id: BODY,
-				hint: "Text message".into(),
-				text: self.draft.clone(),
-				secret: false,
-				lines: 1,
-				digits: false,
-			});
-			if !self.draft.trim().is_empty() {
-				v.body
-					.push(Item::Buttons(vec![("Send".into(), Look::Filled, (DO, 2))]));
+			if line::reachable(n) {
+				v.actions.insert(0, ("call", (DO, 0)));
+				v.body.push(Item::Field {
+					id: BODY,
+					hint: "Text message".into(),
+					text: self.draft.clone(),
+					secret: false,
+					lines: 1,
+					digits: false,
+				});
+				if !self.draft.trim().is_empty() {
+					let send = ("Send".into(), Look::Filled, (DO, 2));
+					v.body.push(Item::Buttons(vec![send]));
+				}
+			} else {
+				v.body.push(Item::Text {
+					text: "You can't answer this sender".into(),
+					size: 14.0,
+					dim: true,
+					middle: true,
+				});
 			}
 			if self.sure {
 				v.dialog = Some(Dialog {
@@ -387,7 +410,7 @@ impl App for Messages {
 				}],
 				..Default::default()
 			};
-			if line::digits(to).len() > 2 {
+			if somebody(to) {
 				v.body
 					.push(Item::row("chat", format!("Write to {to}"), "", (DO, 5)));
 			}
@@ -419,8 +442,12 @@ impl App for Messages {
 			};
 			v.body.push(Item::Row(Row {
 				glyph: "person",
-				title: mine(cx.line.who(&m.number)),
-				sub: if m.sent { format!("You: {text}") } else { text },
+				title: cx.line.who(&m.number),
+				sub: if m.sent {
+					with("You: {}", &text)
+				} else {
+					mine(text)
+				},
 				end: End::Text(end),
 				msg: Some((TAB, m.id)),
 				on: unread > 0,
@@ -495,7 +522,7 @@ impl App for Messages {
 	fn enter(&mut self, f: u16, cx: &mut Cx) {
 		if f == BODY {
 			self.send(cx);
-		} else if self.to.as_ref().is_some_and(|t| line::digits(t).len() > 2) {
+		} else if self.to.as_deref().is_some_and(somebody) {
 			self.tap((DO, 5), cx);
 		}
 	}
