@@ -6,7 +6,7 @@ use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Video};
 use crate::services::usb::{self, Able, Now};
-use crate::tongue::mine;
+use crate::tongue::{mine, say};
 use std::path::{Path, PathBuf};
 
 const TAB: u16 = 1;
@@ -26,7 +26,7 @@ const KINDS: [&str; 7] = ["mp3", "m4a", "aac", "flac", "ogg", "oga", "wav"];
 
 struct Scanned(Vec<Song>);
 struct Opened(Vec<Song>, usize);
-struct Found(Result<Vec<Video>, String>);
+struct Found(u32, Result<Vec<Video>, String>);
 
 #[derive(Default)]
 pub struct Music {
@@ -35,9 +35,13 @@ pub struct Music {
 	query: String,
 	found: Option<Result<Vec<Video>, String>>,
 	searching: bool,
+	/// How often something was searched for: only the last answer matters.
+	searches: u32,
 	server: String,
-	/// Typing another server.
+	/// Another server, while it is typed. The first one is, too.
+	typed: String,
 	changing: bool,
+	said: String,
 	/// Whether a computer can see the music here, once that is known.
 	usb: Option<Able>,
 }
@@ -76,7 +80,7 @@ fn usb_row(able: Option<Able>, (now, why): (Now, String)) -> Option<Row> {
 							you leave Music."
 					.into(),
 				Now::Off if why.is_empty() => cut.into(),
-				Now::Off => format!("{why} {cut}"),
+				Now::Off => mine(format!("{} {}", say(&why), say(cut))),
 			},
 			end: End::Switch(now != Now::Off),
 			msg: Some((USB, 0)),
@@ -179,8 +183,8 @@ impl Music {
 				"Paused"
 			}
 			.into(),
-			name: now.title.clone(),
-			sub: now.artist.clone(),
+			name: mine(&now.title),
+			sub: mine(&now.artist),
 		});
 		if s.len > 0.0 {
 			body.push(Item::Slide {
@@ -229,7 +233,7 @@ impl Music {
 				Item::Row(Row {
 					glyph: "music_note",
 					title: mine(&s.title),
-					sub: s.artist.clone(),
+					sub: mine(&s.artist),
 					msg: Some((MINE, i as i64)),
 					on: now.song().is_some_and(|n| n.from == s.from),
 					..Default::default()
@@ -247,7 +251,7 @@ impl Music {
 			body.push(Item::Field {
 				id: SERVER,
 				hint: "https://…".into(),
-				text: self.server.clone(),
+				text: self.typed.clone(),
 				secret: false,
 				lines: 1,
 				digits: false,
@@ -277,11 +281,7 @@ impl Music {
 				Item::Row(Row {
 					glyph: "play_arrow",
 					title: mine(&v.title),
-					sub: if v.seconds > 0 {
-						format!("{} · {}", v.author, tube::length(v.seconds))
-					} else {
-						v.author.clone()
-					},
+					sub: mine(tube::by(v)),
 					msg: Some((FOUND, i as i64)),
 					on: now
 						.song()
@@ -303,9 +303,11 @@ impl Music {
 			return;
 		}
 		self.searching = true;
+		self.searches += 1;
+		let n = self.searches;
 		cx.focus(None);
 		let server = self.server.clone();
-		cx.work(move || Found(tube::search_at(&server, &q)));
+		cx.work(move || Found(n, tube::search_at(&server, &q)));
 	}
 }
 
@@ -350,11 +352,13 @@ impl App for Music {
 		View {
 			title: "Music".into(),
 			body,
+			said: self.said.clone(),
 			..Default::default()
 		}
 	}
 
 	fn tap(&mut self, (kind, n): Msg, cx: &mut Cx) {
+		self.said.clear();
 		match kind {
 			TAB => {
 				self.tab = n as u8;
@@ -376,17 +380,16 @@ impl App for Music {
 					// Back to the start first, as players do, unless it only just began.
 					0 if s.pos > 3.0 => player::seek(0.0),
 					0 => player::skip(-1),
-					1 if s.song().is_some() && !s.playing && !s.loading && s.pos == 0.0 => {
-						player::play(s.queue.clone(), s.at)
-					}
 					1 => player::pause(s.playing),
 					_ => player::skip(1),
 				}
 			}
 			SAVE => {
-				let s = tube::servers(&self.server).join(" ");
-				let web = |s: &str| s.starts_with("https://") || s.starts_with("http://");
-				if !s.split(' ').all(web) {
+				let s = tube::servers(&self.typed).join(" ");
+				if let Some(why) = tube::unfit(&s) {
+					self.said = why.into();
+				}
+				if s.is_empty() || !self.said.is_empty() {
 					return;
 				}
 				self.server = s.clone();
@@ -395,7 +398,7 @@ impl App for Music {
 				cx.set("musicServer", s);
 				cx.focus(None);
 			}
-			SERVER_AGAIN => self.changing = true,
+			SERVER_AGAIN => (self.changing, self.typed) = (true, self.server.clone()),
 			USB if usb::state().0 == Now::Off => usb::start(folder()),
 			USB => usb::stop(),
 			_ => {}
@@ -412,7 +415,7 @@ impl App for Music {
 	fn text(&mut self, field: u16, t: String, _: &mut Cx) {
 		match field {
 			SEARCH => self.query = t,
-			SERVER => self.server = t,
+			SERVER => self.typed = t,
 			_ => {}
 		}
 	}
@@ -425,13 +428,9 @@ impl App for Music {
 		}
 	}
 
-	fn back(&mut self, cx: &mut Cx) -> bool {
-		if self.changing {
-			self.changing = false;
-			self.server = cx.cfg.str("musicServer").to_string();
-			return true;
-		}
-		false
+	fn back(&mut self, _: &mut Cx) -> bool {
+		self.said.clear();
+		std::mem::take(&mut self.changing)
 	}
 
 	fn done(&mut self, r: Done, _: &mut Cx) {
@@ -439,9 +438,10 @@ impl App for Music {
 			self.mine = Some(l.clone());
 		} else if let Some(Opened(l, at)) = r.downcast_ref() {
 			player::play(l.clone(), *at);
-		} else if let Some(Found(f)) = r.downcast_ref() {
-			self.searching = false;
-			self.found = Some(f.clone());
+		} else if let Some(Found(n, f)) = r.downcast_ref() {
+			if *n == self.searches {
+				(self.searching, self.found) = (false, Some(f.clone()));
+			}
 		} else if let Some(able) = r.downcast_ref() {
 			self.usb = Some(*able);
 		}

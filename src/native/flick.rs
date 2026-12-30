@@ -5,7 +5,7 @@ use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Details, Video};
 use crate::services::web;
-use crate::tongue::mine;
+use crate::tongue::{mine, say};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -40,7 +40,10 @@ pub struct Flick {
 	thumbs: HashMap<String, Option<Pic>>,
 	loading: bool,
 	server: String,
+	/// Another server, while it is typed. The first one is, too.
+	typed: String,
 	changing: bool,
+	said: String,
 }
 
 /// The video players that take a web address, the first one installed.
@@ -113,11 +116,7 @@ impl Flick {
 		body.push(Item::Field {
 			id: SERVER,
 			hint: "https://…".into(),
-			text: if self.server == tube::DIRECT {
-				String::new()
-			} else {
-				self.server.clone()
-			},
+			text: self.typed.clone(),
 			secret: false,
 			lines: 1,
 			digits: false,
@@ -130,7 +129,7 @@ impl Flick {
 
 	fn video_page(&self, v: &Video) -> View {
 		let mut body = vec![Item::Text {
-			text: v.title.clone(),
+			text: mine(&v.title),
 			size: 22.0,
 			dim: false,
 			middle: false,
@@ -141,7 +140,7 @@ impl Flick {
 			Some(Ok(d)) => {
 				let line = [
 					d.author.clone(),
-					views(d.views),
+					say(&views(d.views)),
 					if d.seconds > 0 {
 						tube::length(d.seconds)
 					} else {
@@ -153,7 +152,7 @@ impl Flick {
 				.collect::<Vec<_>>()
 				.join(" · ");
 				body.push(Item::Text {
-					text: line,
+					text: mine(line),
 					size: 15.0,
 					dim: true,
 					middle: false,
@@ -180,7 +179,7 @@ impl Flick {
 				if !d.description.is_empty() {
 					body.push(Item::Head("About".into()));
 					body.push(Item::Text {
-						text: d.description.chars().take(3000).collect(),
+						text: mine(d.description.chars().take(3000).collect::<String>()),
 						size: 15.0,
 						dim: false,
 						middle: false,
@@ -246,6 +245,8 @@ impl Flick {
 impl App for Flick {
 	fn opened(&mut self, _: &str, cx: &mut Cx) {
 		self.server = Self::configured(cx);
+		// Music has them from the player, which may not have been told yet.
+		tube::set_server(cx.cfg.str("musicServer"));
 	}
 
 	fn view(&mut self, _: &Cx) -> View {
@@ -259,6 +260,7 @@ impl App for Flick {
 				title: "Flick".into(),
 				back: self.changing,
 				body,
+				said: self.said.clone(),
 				..Default::default()
 			};
 		}
@@ -280,11 +282,7 @@ impl App for Flick {
 					glyph: "movie",
 					pic: self.thumbs.get(&v.id).cloned().flatten(),
 					title: mine(&v.title),
-					sub: if v.seconds > 0 {
-						format!("{} · {}", v.author, tube::length(v.seconds))
-					} else {
-						v.author.clone()
-					},
+					sub: mine(tube::by(v)),
 					msg: Some((OPEN, i as i64)),
 					..Default::default()
 				})
@@ -307,6 +305,7 @@ impl App for Flick {
 	}
 
 	fn tap(&mut self, (kind, n): Msg, cx: &mut Cx) {
+		self.said.clear();
 		match kind {
 			OPEN => {
 				let Some(v) = self.list().get(n as usize).cloned() else {
@@ -358,13 +357,16 @@ impl App for Flick {
 				let s = if kind == DIRECT {
 					tube::DIRECT.into()
 				} else {
-					tube::servers(&self.server).join(" ")
+					tube::servers(&self.typed).join(" ")
 				};
-				if !(s == tube::DIRECT || !s.is_empty() && s.split(' ').all(web_url)) {
+				let direct = s == tube::DIRECT;
+				if let Some(why) = tube::unfit(&s).filter(|_| !direct) {
+					self.said = why.into();
+				}
+				if s.is_empty() || !self.said.is_empty() {
 					return;
 				}
 				(self.server, self.changing) = (s.clone(), false);
-				let direct = s == tube::DIRECT;
 				cx.set("flickDirect", direct);
 				if !direct {
 					tube::set_server(&s);
@@ -376,7 +378,14 @@ impl App for Flick {
 				self.search(cx);
 				cx.focus(None);
 			}
-			SERVER_AGAIN => self.changing = true,
+			SERVER_AGAIN => {
+				self.changing = true;
+				self.typed = if self.server == tube::DIRECT {
+					String::new()
+				} else {
+					self.server.clone()
+				};
+			}
 			_ => {}
 		}
 	}
@@ -384,7 +393,7 @@ impl App for Flick {
 	fn text(&mut self, field: u16, t: String, _: &mut Cx) {
 		match field {
 			SEARCH => self.query = t,
-			SERVER => self.server = t,
+			SERVER => self.typed = t,
 			_ => {}
 		}
 	}
@@ -405,7 +414,7 @@ impl App for Flick {
 		}
 		if self.changing {
 			self.changing = false;
-			self.server = Self::configured(cx);
+			self.said.clear();
 			return true;
 		}
 		false

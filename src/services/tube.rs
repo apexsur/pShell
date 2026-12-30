@@ -23,6 +23,14 @@ pub struct Video {
 	pub thumb: String,
 }
 
+/// Who made it and how long it is: "Band · 3:07".
+pub fn by(v: &Video) -> String {
+	let long = (v.seconds > 0).then(|| length(v.seconds));
+	let all = [Some(v.author.clone()), long];
+	let all = all.into_iter().flatten().filter(|s| !s.is_empty());
+	all.collect::<Vec<_>>().join(" · ")
+}
+
 /// One video, as its page shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Details {
@@ -68,6 +76,12 @@ pub fn servers(typed: &str) -> Vec<String> {
 	}
 	out
 }
+/// Those that can't be asked are told apart by their beginning. Here is what to say then.
+pub fn unfit(typed: &str) -> Option<&'static str> {
+	let web = |s: &String| s.starts_with("https://") || s.starts_with("http://");
+	(!servers(typed).iter().all(web))
+		.then_some("Every address has to begin with https:// or http://")
+}
 /// How a page names them.
 pub fn named(typed: &str) -> String {
 	let all = servers(typed);
@@ -109,9 +123,7 @@ fn any<T>(typed: &str, ask: impl Fn(&str) -> Result<T, String>) -> Result<T, Str
 }
 fn server(chosen: &Mutex<String>) -> Result<String, String> {
 	let s = chosen.lock().map(|s| s.clone()).unwrap_or_default();
-	let web = |s: &String| s.starts_with("https://") || s.starts_with("http://");
-	let all = servers(&s);
-	if s == DIRECT || !all.is_empty() && all.iter().all(web) {
+	if s == DIRECT || !s.is_empty() && unfit(&s).is_none() {
 		Ok(s)
 	} else {
 		Err("Choose an Invidious or Piped server first.".into())
