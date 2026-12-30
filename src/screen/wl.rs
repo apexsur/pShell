@@ -609,6 +609,12 @@ impl Server {
 		] {
 			c.env(k, v);
 		}
+		if !self.s.has_chip() {
+			// GTK would pick it, and end because it can't show anything with it.
+			let was = std::env::var("GDK_DISABLE").unwrap_or_default();
+			let and = if was.is_empty() { "" } else { "," };
+			c.env("GDK_DISABLE", was + and + "vulkan");
+		}
 		c.env(MARK, &a.id);
 		c.envs(a.env.iter().map(|(k, v)| (*k, v.as_str())));
 		for k in ["DISPLAY", "QT_IM_MODULE", "QT_IM_MODULES", "GTK_IM_MODULE"] {
