@@ -17,6 +17,10 @@ fn paint(p: &Path, colour: u32, days: u64) {
 	s.clear(s.bounds(), 0xff00_0000 | colour);
 	fs::create_dir_all(p.parent().unwrap()).unwrap();
 	fs::write(p, crate::screen::screenshot::png(&s).unwrap()).unwrap();
+	made(p, days);
+}
+/// Files that are written right after each other can have the same time. So each gets its own.
+fn made(p: &Path, days: u64) {
 	let f = fs::File::options().write(true).open(p).unwrap();
 	let then = SystemTime::now() - Duration::from_secs(days * DAY);
 	f.set_modified(then).unwrap();
@@ -210,7 +214,9 @@ fn a_picture_from_files_goes_back_there() {
 #[cfg_attr(miri, ignore = "Too slow in Miri")]
 fn a_picture_that_is_none_is_neither_edited_nor_a_wallpaper() {
 	let mut a = gallery(&["Pictures/a.png"]);
-	fs::write(home(&a).join("Pictures/broken.png"), "no picture").unwrap();
+	let broken = home(&a).join("Pictures/broken.png");
+	fs::write(&broken, "no picture").unwrap();
+	made(&broken, 0);
 	a.files_changed();
 	a.wait();
 	let before = a.cfg.str("wallpaper").to_owned();
