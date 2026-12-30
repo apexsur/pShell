@@ -54,13 +54,14 @@ pub fn open(all: &[Task]) -> Vec<usize> {
 }
 /// The same for the widget, from the file.
 pub fn left(dir: &Path) -> Option<Vec<Task>> {
-	let all = read(&std::fs::read_to_string(dir.join("apps/tasks.json")).ok()?)?;
+	let all = read(&kept(dir, "tasks")?)?;
 	Some(open(&all).into_iter().map(|i| all[i].clone()).collect())
 }
 /// Ticks one off, from the widget. What this app doesn't know in the file stays as it is.
 pub fn tick(dir: &Path, task: &Task) -> std::io::Result<()> {
 	let file = dir.join("apps/tasks.json");
-	let mut all: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+	let text = kept(dir, "tasks").ok_or(std::io::ErrorKind::NotFound)?;
+	let mut all: Vec<Value> = serde_json::from_str(&text)?;
 	let one = |v: &Value| read(&json!([v]).to_string()).is_some_and(|l| l.first() == Some(task));
 	if let Some(v) = all.iter_mut().find(|v| one(v)) {
 		v["done"] = true.into();
