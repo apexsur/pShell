@@ -823,6 +823,14 @@ enum Ask {
 	Uninstall(Program, Option<Result<Source, String>>),
 }
 
+/// Which page and which question something slow was started from. Both count up, so that what ends late can tell whether
+/// somebody has gone on since.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Turn {
+	page: u32,
+	ask: u32,
+}
+
 /// Results of slow work.
 struct Nets(Option<Vec<Net>>);
 struct Streams(Vec<mixer::Stream>);
@@ -830,12 +838,12 @@ struct Mixed;
 struct Blues(Option<Vec<Gadget>>);
 struct Blued(Result<(), String>);
 struct From(String, Result<Source, String>);
-struct Joined(Result<(), String>);
-struct Shared(Result<Pic, String>);
-struct Revealed(Result<(), String>);
+struct Joined(Turn, Result<(), String>);
+struct Shared(Turn, Result<Pic, String>);
+struct Revealed(Turn, Result<(), String>);
 /// Whether the account's password can unlock.
 pub(crate) struct Able(pub(crate) Result<(), String>);
-struct Did(Result<(), String>);
+struct Did(Turn, Result<(), String>);
 struct Langs(Vec<(String, String)>);
 pub(crate) struct Droid(pub(crate) &'static str, pub(crate) String);
 pub(crate) struct Facts(pub(crate) Vec<Group>, pub(crate) about::Overview);
@@ -857,6 +865,7 @@ pub struct Prefs {
 	note: String,
 	busy: bool,
 	ask: Ask,
+	turn: Turn,
 	fields: [String; 4],
 	nets: Option<Vec<Net>>,
 	blues: Option<Vec<Gadget>>,
@@ -1011,6 +1020,10 @@ impl Prefs {
 			query: std::mem::take(&mut self.query),
 			badges: std::mem::take(&mut self.badges),
 			badges_for: self.badges_for,
+			turn: Turn {
+				page: self.turn.page + 1,
+				ask: 0,
+			},
 			page,
 			..Default::default()
 		};
@@ -1181,7 +1194,17 @@ impl Prefs {
 	}
 	fn ask(&mut self, a: Ask, focus: Option<u16>, cx: &mut Cx) {
 		(self.ask, self.fields, self.note) = (a, Default::default(), String::new());
+		self.turn.ask += 1;
 		cx.focus(focus);
+	}
+	/// Something slow has ended. Whether the page still waits for it, and says how it went: not if somebody went on to
+	/// another page or question.
+	fn ends(&mut self, started: Turn) -> bool {
+		if started.page != self.turn.page {
+			return false;
+		}
+		self.busy = false;
+		started == self.turn || !self.asking()
 	}
 	pub fn asking(&self) -> bool {
 		!matches!(self.ask, Ask::Nothing)
@@ -2007,7 +2030,7 @@ impl Prefs {
 		if self.busy {
 			return;
 		}
-		let f = self.fields.clone();
+		let (f, turn) = (self.fields.clone(), self.turn);
 		self.note.clear();
 		match &self.ask {
 			Ask::Nothing => return,
@@ -2017,13 +2040,14 @@ impl Prefs {
 					return;
 				}
 				let n = n.clone();
-				cx.work(move || Joined(wifi::join(&n, &f[0])));
+				cx.work(move || Joined(turn, wifi::join(&n, &f[0])));
 			}
 			Ask::Share(_, Some(_)) => return,
 			Ask::Share(n, None) => {
 				let (n, dir) = (n.clone(), cx.cfg.dir().to_owned());
 				cx.work(move || {
 					Shared(
+						turn,
 						opens(&dir, &f[0])
 							.and_then(|()| wifi::password(&n))
 							.and_then(|p| code(&wifi::invites(&n, &p))),
@@ -2032,7 +2056,7 @@ impl Prefs {
 			}
 			Ask::Reveal => {
 				let dir = cx.cfg.dir().to_owned();
-				cx.work(move || Revealed(opens(&dir, &f[0])));
+				cx.work(move || Revealed(turn, opens(&dir, &f[0])));
 			}
 			Ask::Lock(to) => {
 				if *to == Method::Pin && f[1] != f[2] {
@@ -2040,7 +2064,7 @@ impl Prefs {
 					return;
 				}
 				let (to, dir) = (*to, cx.cfg.dir().to_owned());
-				cx.work(move || Did(Vault::load(&dir).change(&f[0], to, &f[1])));
+				cx.work(move || Did(turn, Vault::load(&dir).change(&f[0], to, &f[1])));
 			}
 			Ask::Uninstall(_, None) => return,
 			Ask::Uninstall(a, Some(Err(_))) => {
@@ -2056,12 +2080,12 @@ impl Prefs {
 					return;
 				}
 				let (a, from) = (a.clone(), from.clone());
-				cx.work(move || Did(remove::remove(&a, &from, &f[3])));
+				cx.work(move || Did(turn, remove::remove(&a, &from, &f[3])));
 			}
-			Ask::Add => cx.work(move || Did(people::add(&f[3], &f[1], &f[0], &f[2]))),
+			Ask::Add => cx.work(move || Did(turn, people::add(&f[3], &f[1], &f[0], &f[2]))),
 			Ask::Remove(p) => {
 				let name = p.name.clone();
-				cx.work(move || Did(people::remove(&f[3], &name)));
+				cx.work(move || Did(turn, people::remove(&f[3], &name)));
 			}
 		}
 		self.busy = true;
@@ -2936,7 +2960,8 @@ impl App for Prefs {
 				} else if net.known || net.kind == Kind::Open {
 					self.note = with("Connecting to {}…", &net.name());
 					self.busy = true;
-					cx.work(move || Joined(wifi::join(&net, "")));
+					let turn = self.turn;
+					cx.work(move || Joined(turn, wifi::join(&net, "")));
 				} else {
 					self.ask(Ask::Join(net), Some(0), cx);
 				}
@@ -3041,7 +3066,8 @@ impl App for Prefs {
 			FORGET => {
 				if let Some(net) = self.nets.as_ref().and_then(|l| l.get(at)).cloned() {
 					self.note = with("Forgetting {}", &net.name());
-					cx.work(move || Joined(wifi::forget(&net)));
+					let turn = self.turn;
+					cx.work(move || Joined(turn, wifi::forget(&net)));
 				}
 			}
 			OK => self.act(cx),
@@ -3380,24 +3406,29 @@ impl App for Prefs {
 			{
 				self.ask(Ask::Join(n), Some(0), cx);
 			}
-		} else if let Some(Joined(r)) = r.downcast_ref() {
-			self.busy = false;
-			match r {
-				Ok(()) => self.ask(Ask::Nothing, None, cx),
-				Err(e) => self.note = e.clone(),
+		} else if let Some(Joined(turn, r)) = r.downcast_ref() {
+			if self.ends(*turn) {
+				match r {
+					Ok(()) => self.ask(Ask::Nothing, None, cx),
+					Err(e) => self.note = e.clone(),
+				}
 			}
 			cx.change(Change::Refresh);
 			cx.work(|| Nets(wifi::look(false)));
-		} else if let Some(Shared(r)) = r.downcast_ref() {
-			self.busy = false;
+		} else if let Some(Shared(turn, r)) = r.downcast_ref() {
+			if !self.ends(*turn) {
+				return;
+			}
 			self.fields = Default::default();
 			match (r, &mut self.ask) {
 				(Ok(p), Ask::Share(_, pic)) => *pic = Some(p.clone()),
 				(Err(e), _) => self.note = e.clone(),
 				_ => {} // closed meanwhile
 			}
-		} else if let Some(Revealed(r)) = r.downcast_ref() {
-			self.busy = false;
+		} else if let Some(Revealed(turn, r)) = r.downcast_ref() {
+			if !self.ends(*turn) {
+				return;
+			}
 			self.fields = Default::default();
 			match r {
 				Ok(()) if matches!(self.ask, Ask::Reveal) => {
@@ -3409,22 +3440,19 @@ impl App for Prefs {
 			}
 		} else if let Some(Able(a)) = r.downcast_ref() {
 			self.able = Some(a.clone());
-		} else if let Some(Did(r)) = r.downcast_ref() {
-			self.busy = false;
-			match r {
-				Ok(()) => {
-					self.ask(Ask::Nothing, None, cx);
-					self.note = "Done".into();
-				}
-				Err(e) => {
-					(self.note, self.fields[0]) = (
-						e.clone(),
+		} else if let Some(Did(turn, r)) = r.downcast_ref() {
+			if self.ends(*turn) {
+				match r {
+					Ok(()) => {
+						self.ask(Ask::Nothing, None, cx);
+						self.note = "Done".into();
+					}
+					Err(e) => {
+						self.note = e.clone();
 						if matches!(self.ask, Ask::Lock(_)) {
-							String::new()
-						} else {
-							self.fields[0].clone()
-						},
-					)
+							self.fields[0].clear();
+						}
+					}
 				}
 			}
 			if self.page == "Users" {
