@@ -3690,7 +3690,7 @@ impl Launcher {
 		if self.now != time || self.date.0 != day {
 			(self.now, self.date) = (time.into(), (day.into(), date.into()));
 			self.status_changed();
-			self.remind();
+			self.remind(crate::native::agenda::now());
 		}
 	}
 	/// The screen can show warmer colours.

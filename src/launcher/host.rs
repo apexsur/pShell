@@ -300,8 +300,7 @@ impl Launcher {
 		self.draw_host();
 	}
 	/// Reminders for what is in the calendar.
-	pub(super) fn remind(&mut self) {
-		let now = native::agenda::now();
+	pub(super) fn remind(&mut self, now: chrono::NaiveDateTime) {
 		let since = self.reminded.replace(now);
 		let Some(since) = since.filter(|s| *s < now) else {
 			return;

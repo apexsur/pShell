@@ -500,7 +500,7 @@ mod tests {
 		l.hear(call(State::Incoming));
 		assert_eq!(
 			l.hear(Heard::State(State::Ended)),
-			Some(("Missed call".into(), "Ana".into(), "phone"))
+			Some(("Missed call".into(), crate::tongue::mine("Ana"), "phone"))
 		);
 		l.hear(call(State::Incoming));
 		l.hang_up();

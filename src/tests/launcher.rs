@@ -4,6 +4,7 @@ use super::*;
 use std::path::Path;
 
 mod moving;
+mod words;
 
 struct Hand {
 	l: Launcher,
