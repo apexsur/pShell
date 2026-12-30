@@ -304,7 +304,8 @@ impl Music {
 		}
 		self.searching = true;
 		cx.focus(None);
-		cx.work(move || Found(tube::search(&q)));
+		let server = self.server.clone();
+		cx.work(move || Found(tube::search_at(&server, &q)));
 	}
 }
 

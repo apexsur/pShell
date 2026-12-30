@@ -5,8 +5,8 @@
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::web;
@@ -39,14 +39,21 @@ pub struct Details {
 
 pub const DIRECT: &str = "direct";
 
-static SERVER: Mutex<String> = Mutex::new(String::new());
-/// All tests share the servers, so those that change them take turns.
+/// The servers to ask for the songs in the queue, as Settings has them: see [`servers`]. The player looks here when it
+/// is a song's turn.
+#[cfg(not(test))]
+pub fn chosen() -> Arc<Mutex<String>> {
+	static CHOSEN: std::sync::OnceLock<Arc<Mutex<String>>> = std::sync::OnceLock::new();
+	CHOSEN.get_or_init(Default::default).clone()
+}
+/// Each test has its own.
 #[cfg(test)]
-pub static ALONE: Mutex<()> = Mutex::new(());
-
-/// The servers to ask, as Settings has them: see [`servers`].
+pub fn chosen() -> Arc<Mutex<String>> {
+	thread_local!(static CHOSEN: Arc<Mutex<String>> = Default::default());
+	CHOSEN.with(Arc::clone)
+}
 pub fn set_server(s: &str) {
-	if let Ok(mut v) = SERVER.lock() {
+	if let Ok(mut v) = chosen().lock() {
 		*v = servers(s).join(" ");
 	}
 }
@@ -100,8 +107,8 @@ fn any<T>(typed: &str, ask: impl Fn(&str) -> Result<T, String>) -> Result<T, Str
 		said
 	})
 }
-fn server() -> Result<String, String> {
-	let s = SERVER.lock().map(|s| s.clone()).unwrap_or_default();
+fn server(chosen: &Mutex<String>) -> Result<String, String> {
+	let s = chosen.lock().map(|s| s.clone()).unwrap_or_default();
 	let web = |s: &String| s.starts_with("https://") || s.starts_with("http://");
 	let all = servers(&s);
 	if s == DIRECT || !all.is_empty() && all.iter().all(web) {
@@ -163,10 +170,6 @@ pub fn escape(q: &str) -> String {
 		.collect()
 }
 
-pub fn search(q: &str) -> Result<Vec<Video>, String> {
-	search_at(&server()?, q)
-}
-
 pub fn search_at(s: &str, q: &str) -> Result<Vec<Video>, String> {
 	if s == DIRECT {
 		let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true, None)?;
@@ -202,9 +205,9 @@ fn provider_errors(invidious: Result<Value, String>, piped: Result<Value, String
 
 /// Where the sound of a video can be downloaded: AAC in MP4, which the player decodes. Until nobody waits for it any
 /// more.
-pub fn audio(id: &str, gone: &AtomicBool) -> Result<String, String> {
+pub fn audio(chosen: &Mutex<String>, id: &str, gone: &AtomicBool) -> Result<String, String> {
 	// A song of the queue: a search meanwhile doesn't stop the music.
-	details(&server()?, id, Some(gone))?
+	details(&server(chosen)?, id, Some(gone))?
 		.audio
 		.ok_or_else(|| "This video has no sound that can be played here.".into())
 }
@@ -696,11 +699,11 @@ mod tests {
 			]
 		);
 		assert!(any("https://down.example", ask).unwrap_err() == "HTTP 502");
-		let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
 		set_server("https://a.example, nonsense");
-		assert!(server().is_err());
+		assert!(server(&chosen()).is_err());
 		set_server("ftp://nope");
-		assert!(search("x").is_err());
+		assert!(server(&chosen()).is_err());
+		assert!(search_at("ftp://nope", "x").is_err());
 	}
 }
 

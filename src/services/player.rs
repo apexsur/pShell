@@ -67,10 +67,10 @@ struct Player {
 fn start() -> Player {
 	let state = Arc::new(Mutex::new(State::default()));
 	let (send, todo) = channel();
-	let s = state.clone();
+	let (s, server) = (state.clone(), super::tube::chosen());
 	std::thread::Builder::new()
 		.name("player".into())
-		.spawn(move || run(s, todo))
+		.spawn(move || run(s, todo, server))
 		.expect("a thread");
 	Player { state, send }
 }
@@ -126,7 +126,7 @@ fn set(s: &Mutex<State>, f: impl FnOnce(&mut State)) {
 }
 
 /// The player's thread: one song at a time, listening for what to do between pieces of sound.
-fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
+fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>, server: Arc<Mutex<String>>) {
 	let mut next: Option<Do> = None;
 	loop {
 		let Some(d) = next.take().or_else(|| todo.recv().ok()) else {
@@ -160,7 +160,7 @@ fn run(state: Arc<Mutex<State>>, todo: Receiver<Do>) {
 				(s.loading, s.playing, s.pos, s.len, s.error) =
 					(true, true, 0.0, 0.0, String::new())
 			});
-			let end = match ready(&song.from, &state, &todo) {
+			let end = match ready(&song.from, &server, &state, &todo) {
 				Ok(Ready::Here(file, paused)) => one(&file, paused, &state, &todo),
 				Ok(Ready::Asked(d)) => Ok(Some(d)),
 				Err(e) => Err(e),
@@ -206,18 +206,23 @@ enum Ready {
 }
 /// The song as a file here: downloaded first when it comes from the web. That can take minutes, and this goes on
 /// listening.
-fn ready(from: &From, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Ready, String> {
+fn ready(
+	from: &From,
+	server: &Arc<Mutex<String>>,
+	state: &Mutex<State>,
+	todo: &Receiver<Do>,
+) -> Result<Ready, String> {
 	let id = match from {
 		From::File(p) => return Ok(Ready::Here(p.clone(), false)),
 		From::Tube(id) => id.clone(),
 	};
 	let gone = Arc::new(AtomicBool::new(false));
 	let (send, file) = channel();
-	let g = gone.clone();
+	let (g, server) = (gone.clone(), server.clone());
 	std::thread::Builder::new()
 		.name("song".into())
 		.spawn(move || {
-			let _ = send.send(fetch(&id, &g));
+			let _ = send.send(fetch(&server, &id, &g));
 		})
 		.map_err(|e| e.to_string())?;
 	let mut paused = false;
@@ -242,7 +247,7 @@ fn ready(from: &From, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Ready
 	}
 }
 /// Downloads the sound of a video, unless it is here.
-fn fetch(id: &str, gone: &AtomicBool) -> Result<PathBuf, String> {
+fn fetch(server: &Mutex<String>, id: &str, gone: &AtomicBool) -> Result<PathBuf, String> {
 	// The same song may be asked for again before the first download has noticed that it isn't wanted.
 	static PARTS: AtomicU32 = AtomicU32::new(0);
 	let dir = cache();
@@ -250,7 +255,7 @@ fn fetch(id: &str, gone: &AtomicBool) -> Result<PathBuf, String> {
 	if file.exists() {
 		return Ok(file);
 	}
-	let url = super::tube::audio(id, gone)?;
+	let url = super::tube::audio(server, id, gone)?;
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let part = file.with_extension(format!("{}.part", PARTS.fetch_add(1, SeqCst)));
 	if !super::web::save(&url, &part, 600, gone) {
@@ -541,12 +546,6 @@ mod tests {
 			from: From::Tube(id.into()),
 		}
 	}
-	/// A server for videos, and nobody else who changes it meanwhile.
-	fn server(at: &str) -> std::sync::MutexGuard<'static, ()> {
-		let alone = tube::ALONE.lock().unwrap_or_else(|e| e.into_inner());
-		tube::set_server(at);
-		alone
-	}
 	/// This video has its sound at this address.
 	fn sound(server: &str, id: &str, at: &str) {
 		let v = json!({"adaptiveFormats": [{"type": "audio/mp4; codecs=mp4a", "bitrate": 1, "url": at}]});
@@ -680,7 +679,7 @@ mod tests {
 	#[test]
 	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn a_song_from_the_web() {
-		let _alone = server("https://song.test");
+		tube::set_server("https://song.test");
 		sound("https://song.test", "web_1", "/sound/web_1");
 		web::says("https://song.test/sound/web_1", song(60.0));
 		let _ = std::fs::remove_file(cache().join("web_1.m4a"));
@@ -712,7 +711,7 @@ mod tests {
 	#[test]
 	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn another_song_while_one_loads() {
-		let _alone = server("https://slow.test");
+		tube::set_server("https://slow.test");
 		web::waits("https://slow.test/api/v1/videos/slow_1");
 		sound("https://slow.test", "slow_2", "/sound/slow_2");
 		web::waits("https://slow.test/sound/slow_2");
@@ -745,7 +744,7 @@ mod tests {
 	#[test]
 	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn a_pause_while_it_loads() {
-		let _alone = server("https://wait.test");
+		tube::set_server("https://wait.test");
 		sound("https://wait.test", "wait_1", "/sound/wait_1");
 		web::waits("https://wait.test/sound/wait_1");
 		let _ = std::fs::remove_file(cache().join("wait_1.m4a"));
@@ -766,7 +765,7 @@ mod tests {
 	#[test]
 	#[cfg_attr(miri, ignore = "Too slow in Miri")]
 	fn an_address_that_is_none() {
-		let _alone = server("https://odd.test");
+		tube::set_server("https://odd.test");
 		for (id, at) in [("odd_1", "-Kodd.test"), ("odd_2", "file:///odd.test")] {
 			sound("https://odd.test", id, at);
 			play(vec![video(id)], 0);
