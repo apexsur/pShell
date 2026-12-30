@@ -300,8 +300,7 @@ impl Launcher {
 		self.draw_host();
 	}
 	/// Reminders for what is in the calendar.
-	pub(super) fn remind(&mut self) {
-		let now = native::agenda::now();
+	pub(super) fn remind(&mut self, now: chrono::NaiveDateTime) {
 		let since = self.reminded.replace(now);
 		let Some(since) = since.filter(|s| *s < now) else {
 			return;
@@ -317,7 +316,8 @@ impl Launcher {
 				.filter_map(|t| t.text.lines().next())
 				.collect();
 			if !all.is_empty() {
-				self.local_note("Tasks", "tasks", "To do today", &all.join(", "));
+				let all = crate::tongue::mine(all.join(", "));
+				self.local_note("Tasks", "tasks", "To do today", &all);
 			}
 		}
 		for (e, at) in
@@ -338,7 +338,8 @@ impl Launcher {
 			} else {
 				at.format("%A, ").to_string()
 			};
-			self.local_note("Calendar", "calendar", &e.title, &(day + &when));
+			let title = crate::tongue::mine(&e.title);
+			self.local_note("Calendar", "calendar", &title, &(day + &when));
 		}
 	}
 
@@ -375,6 +376,16 @@ impl Launcher {
 		self.draw_host();
 	}
 
+	/// Something else changed what this app keeps. It may be open, or in a window, and would save over it.
+	pub(super) fn host_files(&mut self, id: &str) {
+		if let Some(t) = self.pane_task(id) {
+			self.in_pane(t, |l| l.host_files(id));
+		}
+		if let Some(at) = self.hosts.all.iter().position(|h| h.id[1..] == *id) {
+			self.with_app(at, |a, cx| a.files_changed(cx));
+			self.draw_host();
+		}
+	}
 	/// Files came or went without the app in front having done it.
 	pub(super) fn host_other_files(&mut self) {
 		if let Some(at) = self.host_at() {

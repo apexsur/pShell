@@ -57,7 +57,8 @@ packaging need neither.
 | What it is about | Where | With |
 | --- | --- | --- |
 | One function | `mod tests` at the end of its file | |
-| Home, lock screen, keyboard, apps | `src/tests/launcher.rs` | `launcher(width, height, extra apps, settings)` gives a `Hand` that touches, types and waits |
+| Home, lock screen, keyboard, how apps are drawn | `src/tests/launcher.rs` | `launcher(width, height, extra apps, settings)` gives a `Hand` that touches, types and waits |
+| What a built-in app does | `src/tests/apps.rs`, a file for each kind below it | `Held::new("notes")` is the app without a screen |
 | Desktop mode | `src/tests/desktop.rs` | the same, with a mouse |
 | How things move | `src/tests/moving.rs` | draws frame after frame |
 | The Wayland server and its protocols | `src/tests/wayland.rs` | `open(shell, name, colour)` gives an app with a window, connected to a shell without a screen |
@@ -67,6 +68,31 @@ packaging need neither.
 
 A `Hand` checks every frame it draws: at most three layers, and nothing outside the screen. Time only passes when a test
 says so, so tests are fast and never depend on how busy the computer is.
+
+## The built-in apps
+
+`src/tests/held.rs` has an app in somebody's hand. They tap on what is written there, and read the page, line by line:
+
+```rust
+let mut a = Held::new("tasks");
+a.write("Add a task", "Call Ana");
+a.enter("Add a task");
+a.tap("check of Call Ana");
+assert_eq!(a.page()[3..], ["Nothing to do"]);
+a.again();
+a.tap("Done");
+assert!(a.says("Call Ana"));
+```
+
+| Use | For |
+| --- | --- |
+| `Held::with(id, \|dir\| ...)` | An app that finds files there: old ones, broken ones |
+| `a.again()` | Closing it and starting it again: what was kept? |
+| `a.add(hint, text)` | Typing letter by letter behind what is there, as the keyboard does |
+| `a.asked()` | What it wanted from the shell: another app, a setting, a call |
+| `a.german()` | The same page in German. What people wrote has to be in it as it was |
+
+Try it with names that are also words of the interface, such as "Settings" and "Today", and with nothing at all.
 
 ## The Wayland server
 

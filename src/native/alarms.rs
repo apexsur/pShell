@@ -5,6 +5,7 @@
 use super::*;
 use crate::services::alarms::{Alarm, until};
 use crate::services::line::now;
+use crate::tongue::{mine, say};
 use chrono::Timelike;
 
 const ONE: u16 = 1; // switches it
@@ -110,7 +111,7 @@ impl App for List {
 				None => "Off".into(),
 			};
 			if !a.label.is_empty() {
-				sub = format!("{} · {sub}", a.label);
+				sub = mine(format!("{} · {}", a.label, say(&sub)));
 			}
 			Item::Row(Row {
 				glyph: "schedule",
@@ -196,7 +197,10 @@ pub struct Ring;
 impl App for Ring {
 	fn view(&mut self, cx: &Cx) -> View {
 		let t = chrono::Local::now();
-		let label = cx.alarms.rings().map_or("", |a| a.label.as_str());
+		let label = (cx.alarms.rings()).map_or("Alarm".into(), |a| match a.label.as_str() {
+			"" => "Alarm".into(),
+			l => mine(l),
+		});
 		let button = |text: &str, look, n| Cell {
 			text: text.into(),
 			look,
@@ -207,7 +211,7 @@ impl App for Ring {
 			body: vec![
 				Item::Gap((cx.size.1 * 0.12).min(110.0)),
 				big(time(t.hour(), t.minute(), cx), 64.0, false),
-				big(if label.is_empty() { "Alarm" } else { label }, 20.0, true),
+				big(label, 20.0, true),
 				// On a small phone the buttons have to fit below.
 				Item::Gap((cx.size.1 * 0.6 - 240.0).clamp(12.0, 220.0)),
 				Item::Cells {

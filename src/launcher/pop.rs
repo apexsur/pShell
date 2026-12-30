@@ -230,7 +230,7 @@ impl Launcher {
 				.media
 				.as_ref()
 				.filter(|m| m.playing)
-				.map(|m| ("music_note", m.title.clone(), ""))
+				.map(|m| ("music_note", crate::tongue::mine(&m.title), ""))
 		};
 		if now != self.pop.doing {
 			self.pop.doing = now;

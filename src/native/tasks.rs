@@ -204,11 +204,22 @@ impl Tasks {
 
 impl App for Tasks {
 	fn opened(&mut self, _: &str, cx: &mut Cx) {
-		// The widget may have ticked one off meanwhile.
-		if self.now.is_none() && !self.changed {
-			self.read = false;
+		self.files_changed(cx);
+	}
+	/// The widget may have ticked one off. The page stays with the task it shows, wherever that is now.
+	fn files_changed(&mut self, cx: &mut Cx) {
+		if self.changed {
+			return;
 		}
+		let was = self.now.and_then(|i| Some((i, self.all.get(i)?.clone())));
+		self.read = false;
 		self.load(cx);
+		self.now = was.and_then(|(i, was)| {
+			let same =
+				|t: &Task| (t.text.trim(), t.star, t.due) == (was.text.trim(), was.star, was.due);
+			let there = self.all.get(i).is_some_and(same);
+			(there.then_some(i)).or_else(|| self.all.iter().position(same))
+		});
 	}
 	fn view(&mut self, cx: &Cx) -> View {
 		self.load(cx);

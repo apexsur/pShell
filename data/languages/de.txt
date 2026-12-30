@@ -519,6 +519,7 @@ No calls yet	Noch keine Anrufe
 No contacts yet	Noch keine Kontakte
 Not sent	Nicht gesendet
 Sending	Wird gesendet
+You can't answer this sender	Diesem Absender kannst du nicht antworten
 Text message	SMS
 Send	Senden
 Delete this conversation?	Diese Unterhaltung löschen?

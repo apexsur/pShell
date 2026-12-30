@@ -615,6 +615,7 @@ impl Launcher {
 						if let Err(e) = tasks::tick(self.cfg.dir(), task) {
 							eprintln!("tasks: {e}");
 						}
+						self.host_files("tasks");
 						self.refresh_widgets();
 						self.widgets_show(Kind::Tasks);
 					}
