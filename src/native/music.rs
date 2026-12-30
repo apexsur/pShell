@@ -470,10 +470,28 @@ mod tests {
 		let r = row(Some(Able::Yes), Now::Off, "").unwrap();
 		assert!(r.end == End::Switch(false) && r.sub.contains("SSH"));
 		let r = row(Some(Able::Yes), Now::Off, "No cable.").unwrap();
-		assert!(r.sub.starts_with("No cable. ") && r.sub.contains("SSH"));
+		let sub = crate::tongue::bare(&r.sub);
+		assert!(sub.starts_with("No cable. ") && sub.contains("SSH"));
 		for now in [Now::Starting, Now::On] {
 			assert!(row(Some(Able::Yes), now, "").unwrap().end == End::Switch(true));
 		}
+	}
+
+	#[test]
+	fn why_the_usb_switch_went_off_in_german() {
+		let why = "The helper pshell-usb isn't installed.".to_owned();
+		crate::tongue::set("de");
+		let r = usb_row(Some(Able::Yes), (Now::Off, why)).unwrap();
+		let sub = crate::tongue::say(&r.sub);
+		crate::tongue::set("");
+		assert!(
+			sub.starts_with("Das Hilfsprogramm pshell-usb ist nicht installiert. "),
+			"{sub}"
+		);
+		assert!(
+			sub.contains("Computer") && !sub.contains("USB network"),
+			"{sub}"
+		);
 	}
 
 	#[test]

@@ -45,6 +45,9 @@ pub struct Flick {
 
 /// The video players that take a web address, the first one installed.
 fn video_player() -> Option<&'static str> {
+	if cfg!(test) {
+		return Some("mpv");
+	}
 	let path = std::env::var_os("PATH")?;
 	["mpv", "celluloid", "vlc", "gst-play-1.0", "ffplay"]
 		.into_iter()
@@ -491,7 +494,7 @@ mod tests {
 			.body
 			.iter()
 			.filter_map(|i| match i {
-				Item::Text { text, .. } => Some(text.clone()),
+				Item::Text { text, .. } => Some(crate::tongue::bare(text).into()),
 				Item::Buttons(b) => {
 					Some(b.iter().map(|b| b.0.clone()).collect::<Vec<_>>().join("|"))
 				}

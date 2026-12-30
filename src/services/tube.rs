@@ -266,6 +266,7 @@ pub fn youtube_url(id: &str) -> Option<String> {
 }
 
 /// yt-dlp takes a while to start on a slow phone, but this is too long everywhere.
+#[cfg(not(test))]
 const LONGEST: Duration = Duration::from_secs(90);
 
 /// Runs yt-dlp, one at a time: each takes much memory, and several at once can bring a small phone down.
@@ -336,6 +337,14 @@ fn alone(
 }
 const LATER: &str = "Something else was asked for meanwhile.";
 
+#[cfg(test)]
+fn program(_: Command, input: &str, _: Option<&AtomicBool>) -> Result<Output, String> {
+	Ok(web::pretend::program("yt-dlp", input))
+}
+#[cfg(not(test))]
+fn program(c: Command, _: &str, patient: Option<&AtomicBool>) -> Result<Output, String> {
+	alone(c, patient, LONGEST)
+}
 fn yt_dlp(input: &str, search: bool, patient: Option<&AtomicBool>) -> Result<Value, String> {
 	let mut cmd = Command::new("yt-dlp");
 	cmd.args([
@@ -355,7 +364,7 @@ fn yt_dlp(input: &str, search: bool, patient: Option<&AtomicBool>) -> Result<Val
 		"--no-playlist"
 	});
 	cmd.args(["--", input]);
-	let result = alone(cmd, patient, LONGEST)?;
+	let result = program(cmd, input, patient)?;
 	if !result.status.success() {
 		let err = String::from_utf8_lossy(&result.stderr);
 		if err.contains("Sign in") {

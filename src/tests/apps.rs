@@ -5,4 +5,5 @@ mod documents;
 mod held;
 mod lists;
 mod people;
+mod songs;
 mod weather;
