@@ -639,6 +639,9 @@ fn size(folder: &Path, but: &[PathBuf]) -> u64 {
 	sum
 }
 
+/// The folders in the trash that hold what was thrown away. File managers keep other things beside them.
+const TRASH: [&str; 3] = ["files", "info", "expunged"];
+
 fn trash_dir() -> PathBuf {
 	xdg("XDG_DATA_HOME", ".local/share").join("Trash")
 }
@@ -679,7 +682,7 @@ pub fn usage() -> Usage {
 	apart.extend(shelves.iter().map(|s| s.path.clone()));
 	Usage {
 		drives,
-		trash: size(&trash_dir(), &[]),
+		trash: TRASH.iter().map(|t| size(&trash_dir().join(t), &[])).sum(),
 		songs: size(&songs, &[]),
 		rest: size(&home, &apart),
 		shelves,
@@ -707,7 +710,7 @@ pub fn clear(folder: &Path) {
 
 /// Deletes for good what is in the home folder's trash.
 pub fn empty_trash() {
-	for part in ["files", "info", "expunged"] {
+	for part in TRASH {
 		clear(&trash_dir().join(part));
 	}
 	let _ = std::fs::remove_file(trash_dir().join("directorysizes"));
