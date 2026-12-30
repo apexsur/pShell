@@ -390,4 +390,102 @@ mod tests {
 			}
 		}
 	}
+
+	/// `tools/texts.py` lists what a language lacks, but it didn't see those that begin small or with a number.
+	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
+	fn nothing_that_is_shown_stays_english() {
+		let mut left = vec![];
+		for (id, _, _, text) in ALL {
+			let mut t = Tongue::read(id, text);
+			for l in SHOWN.lines().filter(|l| t.look(l).is_none()) {
+				left.push(format!("{id}: {l}"));
+			}
+		}
+		assert!(left.is_empty(), "{}", left.join("\n"));
+	}
+	/// As they are on the screen, with something in the gaps.
+	const SHOWN: &str = "\
+Once, in 22 min
+Every day, in 3 h
+Weekends, in 7 h 20 min
+Mon, Tue, in 2 d
+Off
+10 min before
+1 hour before
+1 day before
+10:00 · every day
+10:00 · every week
+10:00 · every month
+10:00 · every year
+1 view
+950 views
+20 thousand views
+1.2 million views
+12 million views
+1.2 billion views
+firefox was told to end
+firefox can't be ended
+30 seconds
+2 minutes
+15 minutes
+1 second
+1 min
+2 min 30 s
+24-hour clock
+5G or LTE beside it, without Wi-Fi
+4 to 16 digits
+New PIN, 4 to 16 digits
+1 app
+1 notification
+3 notifications
+Desktop 2
+Desktop 2 · 3
+3 in this file.
+3 in this file, 2 of them new.
+Playing Recording 1
+The answer about the weather makes no sense
+Direct YouTube
+Source: Direct YouTube
+Flick finds videos on YouTube through an Invidious or Piped server, without an account. Enter the API address of one you trust, or several with spaces between them: when one fails, the next is asked. Or use Direct YouTube with yt-dlp. Direct mode sends your requests to YouTube.
+Headphones can show up twice, and the one with LE in its name plays no sound. Set them to pairing mode and choose “Buds”.
+Waydroid needs the binder driver, which has to be part of the kernel
+Waydroid needs its Android system
+Run this once in the terminal. It downloads about 1 GB: sudo waydroid init
+Sound is not running
+Waydroid needs PulseAudio, or PipeWire with its PulseAudio part (pipewire-pulse)
+You · Tap to choose a picture
+Forgetting Library
+There is no reader. You can use a PIN.
+Account · Users and lock screen
+Stones
+Gallons, US
+Quarts, US
+Pints, US
+Cups, US
+Fluid ounces, US
+Tablespoons, US
+Teaspoons, US
+Bytes
+Kilobytes
+Megabytes
+Gigabytes
+Terabytes
+Kibibytes
+Mebibytes
+Gibibytes
+Megabits
+Kilojoules
+Joules
+Kilocalories
+Kilowatt-hours
+Hectopascals
+Bars
+Pounds on a square inch
+Atmospheres
+Millimetres of mercury
+curl is needed to reach the server.
+yt-dlp could not reach YouTube or read this video. Check the connection and yt-dlp version.
+yt-dlp did not return valid video data.
+doas doesn't let this account do that";
 }
