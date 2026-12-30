@@ -639,7 +639,7 @@ pub fn follow(cfg: &crate::config::Config) {
 	if std::mem::replace(&mut w.1, true) {
 		return; // the thread sees it when it is done with the one before
 	}
-	std::thread::spawn(|| {
+	crate::services::stage::aside(|| {
 		let mut done = None;
 		loop {
 			let next = {
@@ -738,6 +738,8 @@ fn apply(on: bool, seed: u32, dark: bool, style: &str, desktop: bool, font: &str
 	}
 }
 
+#[cfg(test)]
+mod others;
 #[cfg(test)]
 mod tests {
 	use super::*;
