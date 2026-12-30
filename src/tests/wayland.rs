@@ -2,19 +2,25 @@
 //! The Wayland server, as apps see it: what they are told, and what of theirs is shown.
 
 mod client;
+mod nonsense;
 
-use super::{Region, key_for};
+use super::{Look, Region, key_for};
+use crate::draw::cursor::Shape;
 use crate::draw::surface::Rect;
 use crate::launcher::{Key, Touch};
 use client::{App, EMPTY, Heard, Shell, Window};
 use wayland_client::protocol::{
-	wl_callback, wl_keyboard, wl_seat::WlSeat, wl_shm, wl_subcompositor,
-	wl_subcompositor::WlSubcompositor, wl_touch,
+	wl_callback, wl_data_device_manager::WlDataDeviceManager, wl_keyboard, wl_seat::WlSeat, wl_shm,
+	wl_subcompositor, wl_subcompositor::WlSubcompositor, wl_touch,
 };
 use wayland_client::{Proxy, WEnum};
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::shell::client::{
 	xdg_popup, xdg_surface,
-	xdg_toplevel::State::{Activated, Maximized},
+	xdg_toplevel::{
+		ResizeEdge,
+		State::{Activated, Maximized},
+	},
 	xdg_wm_base,
 	xdg_wm_base::XdgWmBase,
 };
@@ -72,6 +78,29 @@ fn fingers(app: &App) -> Vec<String> {
 	})
 }
 
+/// Where the shell put menus, and how large.
+fn places(app: &App) -> Vec<(i32, i32, i32, i32)> {
+	app.heard(|h| match h {
+		Heard::Popup(
+			_,
+			xdg_popup::Event::Configure {
+				x,
+				y,
+				width,
+				height,
+			},
+		) => Some((*x, *y, *width, *height)),
+		_ => None,
+	})
+}
+/// The app says that something is dragged out of this window.
+fn drag(app: &App, from: &Window) {
+	let all = app.get::<WlDataDeviceManager>();
+	let device = all.get_data_device(&app.get(), &app.hand(), ());
+	let source = all.create_data_source(&app.hand(), ());
+	source.offer("text/plain".into());
+	device.start_drag(Some(&source), &from.surface, None, 0);
+}
 /// What `App::error` says after this mistake.
 fn wrong(about: &impl Proxy, what: impl Into<u32>) -> Option<(String, u32)> {
 	Some((about.id().interface().name.into(), what.into()))
@@ -160,19 +189,7 @@ fn a_menu_opens_below_its_button_and_a_tap_beside_it_closes_it() {
 	app.get::<WlSeat>().get_touch(&app.hand(), ());
 	let menu = app.menu(&win, Rect::new(10, 20, 30, 10), (100, 50));
 	sh.talk(&mut app);
-	let at = app.last(|h| match h {
-		Heard::Popup(
-			_,
-			xdg_popup::Event::Configure {
-				x,
-				y,
-				width,
-				height,
-			},
-		) => Some((*x, *y, *width, *height)),
-		_ => None,
-	});
-	assert_eq!(at, Some((10, 30, 100, 50)));
+	assert_eq!(places(&app), [(10, 30, 100, 50)]);
 	app.ack(&menu.xdg);
 	app.draw(&menu.surface, (100, 50), BLUE);
 	sh.talk(&mut app);
@@ -344,6 +361,48 @@ fn nothing_is_a_part_of_itself() {
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_window_that_was_closed_isnt_a_part_of_its_menu() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let menu = app.menu(&win, Rect::new(10, 20, 30, 10), (100, 50));
+	win.top.destroy();
+	let parts = app.get::<WlSubcompositor>();
+	parts.get_subsurface(&win.surface, &menu.surface, &app.hand(), ());
+	sh.talk(&mut app);
+	assert_eq!(
+		app.error(),
+		wrong(&parts, wl_subcompositor::Error::BadParent)
+	);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_menu_isnt_opened_from_one_of_its_own() {
+	for between in [0, 1] {
+		let mut sh = Shell::phone();
+		let (mut app, win) = open(&mut sh, "mail", RED);
+		let wm = app.get::<XdgWmBase>();
+		let place = wm.create_positioner(&app.hand(), ());
+		place.set_size(100, 50);
+		let menu = app.menu(&win, Rect::new(10, 20, 30, 10), (100, 50));
+		let mut last = menu.xdg.clone();
+		for _ in 0..between {
+			let next = wm.get_xdg_surface(&app.surface(), &app.hand(), ());
+			next.get_popup(Some(&last), &place, &app.hand(), ());
+			last = next;
+		}
+		menu.popup.destroy();
+		sh.talk(&mut app);
+		assert_eq!(app.error(), None);
+		menu.xdg.get_popup(Some(&last), &place, &app.hand(), ());
+		sh.talk(&mut app);
+		let want = wrong(&wm, xdg_wm_base::Error::InvalidPopupParent);
+		assert_eq!(app.error(), want, "{between} between");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
 fn a_window_isnt_a_part_as_well() {
 	let mut sh = Shell::phone();
 	let (mut app, win) = open(&mut sh, "mail", RED);
@@ -410,6 +469,163 @@ fn a_part_that_was_taken_away_can_go_elsewhere() {
 	sh.talk(&mut app);
 	assert_eq!(app.error(), None);
 	assert_eq!(colours(&mut sh, [(0, 48), (40, 88)]), [RED, BLUE]);
+}
+
+// --- numbers beyond any screen ------------------------------------------
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_part_that_is_far_away_is_out_of_sight() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let (s, parts) = (app.surface(), app.get::<WlSubcompositor>());
+	let part = parts.get_subsurface(&s, &win.surface, &app.hand(), ());
+	app.draw(&s, (400, 700), BLUE);
+	for (x, y) in [(i32::MAX, 0), (i32::MIN, 0), (0, i32::MAX), (0, i32::MIN)] {
+		part.set_position(x, y);
+		win.surface.commit();
+		sh.talk(&mut app);
+		let corners = [(0, 48), (719, 48), (0, 1343), (719, 1343)];
+		assert_eq!(colours(&mut sh, corners), [RED; 4], "at {x}, {y}");
+	}
+	part.set_position(0, 0);
+	win.surface.commit();
+	sh.talk(&mut app);
+	assert_eq!(colours(&mut sh, [(0, 48)]), [BLUE]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_menu_stays_on_the_screen_wherever_its_button_is() {
+	const FAR: i32 = i32::MAX;
+	for (x, y) in [(FAR, FAR), (-FAR, -FAR), (FAR, -FAR)] {
+		let mut sh = Shell::phone();
+		let (mut app, win) = open(&mut sh, "mail", RED);
+		app.menu(&win, Rect::new(x, y, FAR, FAR), (100, 50));
+		sh.talk(&mut app);
+		let at = places(&app);
+		let [(x, y, 100, 50)] = at[..] else {
+			panic!("{at:?}")
+		};
+		assert!((0..=260).contains(&x) && (0..=598).contains(&y), "{x}, {y}");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_window_is_as_large_as_its_picture_whatever_it_says() {
+	const FAR: i32 = i32::MAX;
+	let mut sh = Shell::desktop();
+	let mut app = sh.start("mail");
+	let win = app.window();
+	sh.talk(&mut app);
+	for (x, y, w, h) in [
+		(FAR, FAR, FAR, FAR),
+		(-FAR, -FAR, FAR, FAR),
+		(0, 0, FAR, FAR),
+	] {
+		win.xdg.set_window_geometry(x, y, w, h);
+		app.show(&win, (400, 300), RED);
+		sh.talk(&mut app);
+		let r = sh.server.s.windows()[0].rect;
+		assert_eq!((r.w, r.h), (400, 300));
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_piece_beyond_the_picture_shows_nothing() {
+	let mut sh = Shell::phone();
+	let (mut app, win) = open(&mut sh, "mail", RED);
+	let all = app.get::<WpViewporter>();
+	let view = all.get_viewport(&win.surface, &app.hand(), ());
+	view.set_destination(360, 648);
+	for (x, y, scale) in [
+		(720.0, 0.0, 1),
+		(0.0, 1296.0, 1),
+		(8_000_000.0, 0.0, 1 << 20),
+	] {
+		view.set_source(x, y, 1.0, 1.0);
+		win.surface.set_buffer_scale(scale);
+		win.surface.commit();
+		sh.talk(&mut app);
+		let seen = colours(&mut sh, [(0, 48), (719, 1343)]);
+		assert_eq!(seen, [EMPTY; 2], "from {x}, {y} at {scale}");
+	}
+	view.set_source(0.0, 0.0, 1.0, 1.0);
+	win.surface.set_buffer_scale(2);
+	win.surface.commit();
+	sh.talk(&mut app);
+	assert_eq!(colours(&mut sh, [(0, 48), (719, 1343)]), [RED; 2]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn a_pointer_is_never_larger_than_the_screen() {
+	let mut sh = Shell::desktop();
+	let (mut app, _) = open(&mut sh, "mail", RED);
+	let mouse = app.get::<WlSeat>().get_pointer(&app.hand(), ());
+	sh.talk(&mut app);
+	let w = sh.server.s.windows()[0].clone();
+	let (x, y) = w.rect.middle();
+	sh.server.s.pointer_on(w.task, x, y);
+	let (s, all) = (app.surface(), app.get::<WpViewporter>());
+	let view = all.get_viewport(&s, &app.hand(), ());
+	app.draw(&s, (2, 2), BLUE);
+	mouse.set_cursor(0, Some(&s), 1, 1);
+	sh.talk(&mut app);
+	assert!(matches!(sh.server.s.look(), Look::Picture(p, (1, 1)) if (p.w, p.h) == (2, 2)));
+	// The two pixels are stretched, so this costs the app nothing, but the shell the memory for all of it.
+	view.set_destination(1281, 2);
+	s.commit();
+	sh.talk(&mut app);
+	assert!(matches!(sh.server.s.look(), Look::Shape(Shape::Arrow)));
+}
+
+// --- what somebody presses on -------------------------------------------
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn only_the_app_that_is_pressed_can_drag_something_out() {
+	for finger in [false, true] {
+		let mut sh = Shell::phone();
+		let (mut other, behind) = open(&mut sh, "other", GREEN);
+		let (mut mail, win) = open(&mut sh, "mail", RED);
+		mail.get::<WlSeat>().get_pointer(&mail.hand(), ());
+		if finger {
+			sh.server.s.finger(Touch::Down, 1, 100.0, 200.0);
+		} else {
+			sh.server.s.pointer_to(100.0, 200.0);
+			sh.server.s.pointer_button(272, true);
+		}
+		drag(&other, &behind);
+		sh.talk(&mut other);
+		assert!(!sh.server.s.dragging(), "a finger: {finger}");
+		drag(&mail, &win);
+		sh.talk(&mut mail);
+		assert!(sh.server.s.dragging(), "a finger: {finger}");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri has no memory files")]
+fn only_the_window_that_is_pressed_can_be_carried() {
+	let mut sh = Shell::desktop();
+	let (mut other, behind) = open(&mut sh, "other", GREEN);
+	let (mut mail, win) = open(&mut sh, "mail", RED);
+	let w = sh.server.s.windows()[1].clone();
+	let (x, y) = w.rect.middle();
+	sh.server.s.pointer_on(w.task, x, y);
+	sh.server.s.pointer_button(272, true);
+	sh.server.s.news();
+	behind.top._move(&other.get(), 0);
+	(behind.top).resize(&other.get(), 0, ResizeEdge::Left);
+	sh.talk(&mut other);
+	let news = sh.server.s.news();
+	assert!(news.is_empty(), "{news:?}");
+	win.top._move(&mail.get(), 0);
+	sh.talk(&mut mail);
+	assert!(learns(&mut sh, &format!("Carry({})", w.task)));
 }
 
 // --- the desktop --------------------------------------------------------
