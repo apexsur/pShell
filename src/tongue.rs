@@ -231,9 +231,14 @@ pub fn drawn(text: &str) -> Option<String> {
 	}
 	NOW.with_borrow_mut(|now| now.as_mut().and_then(|n| n.look(text)))
 }
-/// What somebody wrote, or called something. It is never translated.
+/// What somebody wrote, or called something. It is never translated. Not for the text of a field: that isn't translated
+/// anyway, and the mark would become a part of what is being written.
 pub fn mine(text: impl AsRef<str>) -> String {
 	format!("{MINE}{}", text.as_ref())
+}
+/// A text that marks got into, without them.
+pub fn unmarked(text: &str) -> String {
+	text.replace(MINE, "")
 }
 /// Without the mark.
 pub fn bare(text: &str) -> &str {
