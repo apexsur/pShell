@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Asks the web. `curl` does it, so the shell needs no library of its own. Tests never get out of here: a pretend web
+//! answers them, see `pretend`.
+
+use std::io;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+/// What is at an address, with the status on a line of its own at the end.
+pub fn real(url: &str) -> io::Result<Output> {
+	Command::new("curl")
+		.args([
+			"-sSL",
+			"--max-time",
+			"12",
+			"--connect-timeout",
+			"5",
+			"--write-out",
+			"\n%{http_code}",
+			"--proto",
+			"=http,https",
+			"--proto-redir",
+			"=http,https",
+			"-H",
+			"Accept: application/json",
+			url,
+		])
+		.stdin(Stdio::null())
+		.stderr(Stdio::null())
+		.output()
+}
+/// Puts what is at an address into a file. Whether that worked.
+pub fn real_save(url: &str, to: &Path, seconds: u32) -> bool {
+	Command::new("curl")
+		.args([
+			"-fsSL",
+			"--proto",
+			"=http,https",
+			"--proto-redir",
+			"=http,https",
+			"--max-time",
+			&seconds.to_string(),
+			"-o",
+		])
+		.arg(to)
+		.arg(url)
+		.stdin(Stdio::null())
+		.stderr(Stdio::null())
+		.status()
+		.is_ok_and(|s| s.success())
+}
+
+#[cfg(not(test))]
+pub use {real as ask, real_save as save};
+
+#[cfg(test)]
+pub use pretend::{ask, save};
+
+/// The web of the tests. It has nothing in it until one of them puts something there, under an address that no other
+/// test uses.
+#[cfg(test)]
+pub mod pretend {
+	use super::*;
+	use std::os::unix::process::ExitStatusExt;
+	use std::process::ExitStatus;
+	use std::sync::{Condvar, Mutex};
+	use std::time::Duration;
+
+	#[derive(Clone)]
+	enum Page {
+		/// The status, and what is there.
+		Says(u16, Vec<u8>),
+		/// Nothing came, and `curl` ended with this number: 6 without a network, 28 when it took too long.
+		Fails(i32),
+		/// It doesn't answer until it gets another page.
+		Waits,
+	}
+	#[derive(Default)]
+	struct Web {
+		pages: Vec<(String, Page)>,
+		asked: Vec<String>,
+	}
+	static WEB: Mutex<Web> = Mutex::new(Web {
+		pages: vec![],
+		asked: vec![],
+	});
+	static NEWS: Condvar = Condvar::new();
+
+	fn put(part: &str, page: Page) {
+		let mut web = WEB.lock().unwrap();
+		web.pages.retain(|p| p.0 != part);
+		web.pages.push((part.into(), page));
+		NEWS.notify_all();
+	}
+	/// From now on this is what there is at every address with this in it.
+	pub fn says(part: &str, page: impl Into<Vec<u8>>) {
+		put(part, Page::Says(200, page.into()));
+	}
+	pub fn refuses(part: &str, status: u16, page: &str) {
+		put(part, Page::Says(status, page.into()));
+	}
+	pub fn fails(part: &str, code: i32) {
+		put(part, Page::Fails(code));
+	}
+	pub fn waits(part: &str) {
+		put(part, Page::Waits);
+	}
+	/// The addresses with this in them that were asked for, the newest last.
+	pub fn asked(part: &str) -> Vec<String> {
+		let web = WEB.lock().unwrap();
+		let mut all = web.asked.clone();
+		all.retain(|a| a.contains(part));
+		all
+	}
+
+	fn at(url: &str) -> Page {
+		let mut web = WEB.lock().unwrap();
+		web.asked.push(url.into());
+		loop {
+			let found = web.pages.iter().rev().find(|p| url.contains(&p.0));
+			match found.map(|p| p.1.clone()) {
+				None => return Page::Fails(6),
+				Some(Page::Waits) => {
+					let (w, late) = NEWS.wait_timeout(web, Duration::from_secs(60)).unwrap();
+					assert!(!late.timed_out(), "nobody told what is at {url}");
+					web = w;
+				}
+				Some(p) => return p,
+			}
+		}
+	}
+	pub fn ask(url: &str) -> io::Result<Output> {
+		let (code, stdout) = match at(url) {
+			Page::Says(status, mut page) => {
+				page.extend(format!("\n{status}").into_bytes());
+				(0, page)
+			}
+			Page::Fails(code) => (code, vec![]),
+			Page::Waits => unreachable!(),
+		};
+		Ok(Output {
+			status: ExitStatus::from_raw(code << 8),
+			stdout,
+			stderr: vec![],
+		})
+	}
+	pub fn save(url: &str, to: &Path, _: u32) -> bool {
+		match at(url) {
+			Page::Says(200, page) => std::fs::write(to, page).is_ok(),
+			_ => false,
+		}
+	}
+}
+
+/// The real one, asked for something on this computer.
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::io::{Read, Write};
+	use std::net::TcpListener;
+
+	/// Answers so many questions with this, and gives back what was asked.
+	fn server(times: usize, answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
+		let l = TcpListener::bind("127.0.0.1:0").unwrap();
+		let at = format!("http://{}", l.local_addr().unwrap());
+		let job = move || {
+			let mut asked = String::new();
+			for _ in 0..times {
+				let (mut s, _) = l.accept().unwrap();
+				let mut b = [0; 4096];
+				while !asked.ends_with("\r\n\r\n") {
+					let n = s.read(&mut b).unwrap();
+					assert!(n > 0);
+					asked += std::str::from_utf8(&b[..n]).unwrap();
+				}
+				s.write_all(answer.as_bytes()).unwrap();
+				asked += "\n";
+			}
+			asked
+		};
+		(at, std::thread::spawn(job))
+	}
+	fn curl() -> bool {
+		let there = Command::new("curl").arg("-V").output().is_ok();
+		if !there {
+			eprintln!("skipped: no curl");
+		}
+		there
+	}
+
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
+	fn a_page_with_its_status() {
+		if !curl() {
+			return;
+		}
+		let (at, asked) = server(
+			1,
+			"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+		);
+		let o = real(&format!("{at}/a?b=c%20d")).unwrap();
+		assert!(o.status.success());
+		assert_eq!(o.stdout, b"{}\n404");
+		let asked = asked.join().unwrap();
+		assert!(asked.starts_with("GET /a?b=c%20d HTTP/1.1\r\n"), "{asked}");
+		assert!(asked.contains("Accept: application/json\r\n"), "{asked}");
+	}
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
+	fn a_page_as_a_file() {
+		if !curl() {
+			return;
+		}
+		let f = std::env::temp_dir().join(format!("pshell-web-{}", std::process::id()));
+		let ok = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsound";
+		assert!(real_save(&server(1, ok).0, &f, 10));
+		assert_eq!(std::fs::read(&f).unwrap(), b"sound");
+		std::fs::remove_file(&f).unwrap();
+		// What isn't there leaves no file with the words of the error in it.
+		let gone = "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno";
+		assert!(!real_save(&server(1, gone).0, &f, 10));
+		assert!(!f.exists());
+	}
+	/// A server may name an address that is a file on this device.
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start programs")]
+	fn only_the_web_is_asked() {
+		if !curl() {
+			return;
+		}
+		let here = std::env::temp_dir().join(format!("pshell-here-{}", std::process::id()));
+		let copy = here.with_extension("copy");
+		std::fs::write(&here, "mine").unwrap();
+		let url = format!("file://{}", here.display());
+		let o = real(&url).unwrap();
+		assert!(!o.status.success() && !o.stdout.starts_with(b"mine"));
+		assert!(!real_save(&url, &copy, 10) && !copy.exists());
+		std::fs::remove_file(&here).unwrap();
+	}
+}

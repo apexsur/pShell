@@ -4,6 +4,7 @@
 use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Details, Video};
+use crate::services::web;
 use crate::tongue::mine;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -231,22 +232,7 @@ impl Flick {
 			let file = dir.join(format!("{}.jpg", id.replace(['/', '.'], "_")));
 			if !file.exists() {
 				let _ = std::fs::create_dir_all(&dir);
-				let _ = std::process::Command::new("curl")
-					.args([
-						"-fsSL",
-						"--proto",
-						"=http,https",
-						"--proto-redir",
-						"=http,https",
-						"--max-time",
-						"15",
-						"-o",
-					])
-					.arg(&file)
-					.arg(&url)
-					.stdin(std::process::Stdio::null())
-					.stderr(std::process::Stdio::null())
-					.status();
+				web::save(&url, &file, 15);
 			}
 			Thumb(id, pictures::square(&file, SMALL))
 		});

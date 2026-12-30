@@ -6,6 +6,7 @@ use super::*;
 use crate::services::tube::{escape, get};
 use crate::tongue::mine;
 use serde_json::{Value, json};
+use std::cell;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,11 +246,17 @@ pub fn picture(of: Sky, px: i32) -> Pic {
 }
 
 fn seconds() -> i64 {
-	chrono::Utc::now().timestamp()
+	let now = chrono::Utc::now().timestamp();
+	#[cfg(test)]
+	let now = now + LATER.get();
+	now
 }
-/// Pictures for the handbook are the same every time, and tests ask nobody.
+// So much later it is for a test.
+#[cfg(test)]
+thread_local!(pub static LATER: cell::Cell<i64> = const { cell::Cell::new(0) });
+/// Pictures for the handbook are the same every time.
 fn still() -> bool {
-	cfg!(test) || std::env::var_os("PSHELL_STILL").is_some()
+	std::env::var_os("PSHELL_STILL").is_some()
 }
 
 fn ask(p: &Place) -> Result<Value, String> {
@@ -372,8 +379,8 @@ pub fn glance(dir: &Path) -> Option<Glance> {
 }
 /// Asks again for the widget, on a thread and only when what is there is old. Without a place nobody is asked.
 pub fn freshen(dir: &Path) {
-	static BUSY: AtomicBool = AtomicBool::new(false);
-	static TRIED: Mutex<i64> = Mutex::new(0);
+	// When it was tried last, and whether that goes on.
+	thread_local!(static TRIED: (cell::Cell<i64>, Arc<AtomicBool>) = Default::default());
 	if still() {
 		return;
 	}
@@ -384,30 +391,36 @@ pub fn freshen(dir: &Path) {
 	else {
 		return;
 	};
-	if last(dir, &p).is_some_and(|r| seconds() - r.at < OLD) {
+	let now = seconds();
+	if last(dir, &p).is_some_and(|r| now - r.at < OLD) {
 		return;
 	}
 	// Without a network there is no use in trying every minute.
-	let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
-	if seconds() - *tried < 5 * 60 || BUSY.swap(true, Ordering::Relaxed) {
+	let busy = TRIED.with(|(tried, busy)| {
+		let free = now - tried.get() >= 5 * 60 && !busy.swap(true, Ordering::Relaxed);
+		free.then(|| {
+			tried.set(now);
+			busy.clone()
+		})
+	});
+	let Some(busy) = busy else {
 		return;
-	}
-	*tried = seconds();
-	let dir = dir.to_owned();
+	};
+	let (dir, done) = (dir.to_owned(), busy.clone());
 	let job = move || {
 		if let Ok(v) = ask(&p)
 			&& Report::read(&v, 0).is_some()
 		{
-			keep(&dir, &p, &v, seconds());
+			keep(&dir, &p, &v, now);
 		}
-		BUSY.store(false, Ordering::Relaxed);
+		done.store(false, Ordering::Relaxed);
 	};
 	if std::thread::Builder::new()
 		.name(WORK.into())
 		.spawn(job)
 		.is_err()
 	{
-		BUSY.store(false, Ordering::Relaxed);
+		busy.store(false, Ordering::Relaxed);
 	}
 }
 
@@ -860,7 +873,7 @@ mod tests {
 		let v = json!({"places": [p.saved()], "now": 5, "fahrenheit": false}).to_string();
 		write(&dir.join("apps/weather.json"), v.as_bytes()).unwrap();
 		assert!(glance(&dir).is_none(), "nobody has answered yet");
-		keep(&dir, &p, &example(), 1);
+		keep(&dir, &p, &example(), seconds());
 		let g = glance(&dir).unwrap();
 		assert_eq!((g.place.as_str(), g.warm.as_str()), ("Lima", "21°"));
 		assert_eq!((g.words, g.range.as_str()), ("Partly cloudy", "24° / 14°"));

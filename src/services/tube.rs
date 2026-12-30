@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Videos from YouTube, through an Invidious or Piped server that the person chooses: no account
-//! and no key. `curl` fetches, so the shell needs no web library of its own.
+//! and no key.
 
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use super::web;
 use serde_json::Value;
 
 /// One video found.
@@ -108,27 +109,7 @@ fn server() -> Result<String, String> {
 }
 
 pub fn get(url: &str) -> Result<Value, String> {
-	let o = Command::new("curl")
-		.args([
-			"-sSL",
-			"--max-time",
-			"12",
-			"--connect-timeout",
-			"5",
-			"--write-out",
-			"\n%{http_code}",
-			"--proto",
-			"=http,https",
-			"--proto-redir",
-			"=http,https",
-			"-H",
-			"Accept: application/json",
-			url,
-		])
-		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output()
-		.map_err(|_| "curl is needed to reach the server.".to_string())?;
+	let o = web::ask(url).map_err(|_| "curl is needed to reach the server.".to_string())?;
 	if !o.status.success() {
 		let reason = match o.status.code() {
 			Some(6) => "The server name could not be resolved.",

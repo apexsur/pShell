@@ -213,7 +213,9 @@ impl Held {
 				Item::Field { hint: h, text, .. } if tongue::bare(h) == hint => Some(text.clone()),
 				_ => None,
 			};
-			let mut all = items(&v).iter().find_map(|i| is(i)).unwrap();
+			let found = items(&v).iter().find_map(|i| is(i));
+			let mut all =
+				found.unwrap_or_else(|| panic!("the field {hint:?} is gone before {c:?}"));
 			all.push(c);
 			self.write(hint, &all);
 		}
@@ -253,12 +255,20 @@ impl Held {
 	/// Until everything that it does on threads is done.
 	pub fn wait(&mut self) {
 		while self.busy > 0 {
-			let r = self.done.recv_timeout(Duration::from_secs(60));
-			let (_, r) = r.expect("its thread to end");
-			self.busy -= 1;
-			assert!(!r.is::<()>(), "its thread failed");
-			self.act(|a, cx| a.done(r, cx));
+			self.wait_for_one();
 		}
+	}
+	/// Until the first of what it does on threads is done.
+	pub fn wait_for_one(&mut self) {
+		let r = self.done.recv_timeout(Duration::from_secs(60));
+		let (_, r) = r.expect("its thread to end");
+		self.busy -= 1;
+		assert!(!r.is::<()>(), "its thread failed");
+		self.act(|a, cx| a.done(r, cx));
+	}
+	/// Whether it still does something on a thread.
+	pub fn busy(&self) -> bool {
+		self.busy > 0
 	}
 }
 
