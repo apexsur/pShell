@@ -18,10 +18,12 @@ pub struct Person {
 
 /// People's accounts: not system ones, and able to log in.
 pub fn everyone() -> Vec<Person> {
-	read(
-		&std::fs::read_to_string("/etc/passwd").unwrap_or_default(),
-		crate::users::lock::user().as_deref().unwrap_or(""),
-	)
+	let me = crate::users::lock::user();
+	read(&passwd(Path::new(PASSWD)), me.as_deref().unwrap_or(""))
+}
+const PASSWD: &str = "/etc/passwd";
+fn passwd(file: &Path) -> String {
+	std::fs::read_to_string(file).unwrap_or_default()
 }
 fn read(passwd: &str, me: &str) -> Vec<Person> {
 	let one = |l: &str| {
@@ -69,7 +71,7 @@ pub fn set_face(from: Option<&Path>) -> Result<(), String> {
 		},
 	}
 	#[cfg(all(target_os = "linux", not(test)))]
-	if let Ok(b) = zbus::blocking::Connection::system() {
+	if let Ok(b) = crate::services::bus::connect() {
 		// SAFETY: getuid takes nothing and can't fail.
 		let me = format!("/org/freedesktop/Accounts/User{}", unsafe {
 			libc::getuid()
@@ -252,8 +254,7 @@ pub fn add(mine: &str, name: &str, full: &str, password: &str) -> Result<(), Str
 			"Start the login name with a letter; use small letters, digits, - and _".into(),
 		);
 	}
-	if std::fs::read_to_string("/etc/passwd")
-		.unwrap_or_default()
+	if passwd(Path::new(PASSWD))
 		.lines()
 		.any(|l| l.split(':').next() == Some(name))
 	{

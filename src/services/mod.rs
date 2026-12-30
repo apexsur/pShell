@@ -5,6 +5,7 @@ pub mod about;
 pub mod alarms;
 pub mod blue;
 pub mod boards;
+pub mod bus;
 pub mod camera;
 pub mod finger;
 pub mod fonts;
