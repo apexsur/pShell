@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Short texts. Kept in `apps/notes.json` as `[{"text": …, "at": milliseconds}]`.
 use super::*;
-use crate::tongue::mine;
+use crate::tongue::{mine, unmarked};
 use serde_json::{Value, json};
 
 const NEW: u16 = 1;
@@ -27,8 +27,8 @@ fn text(v: &Value) -> &str {
 pub fn first(dir: &std::path::Path) -> Option<String> {
 	let all = std::fs::read_to_string(dir.join("apps/notes.json")).ok()?;
 	let all: Vec<Value> = serde_json::from_str(&all).ok()?;
-	let mut texts = all.iter().map(|v| text(v).trim());
-	texts.find(|t| !t.is_empty()).map(str::to_owned)
+	let mut texts = all.iter().map(|v| unmarked(text(v)).trim().to_owned());
+	texts.find(|t| !t.is_empty())
 }
 
 impl Notes {
@@ -43,6 +43,14 @@ impl Notes {
 			Some(Ok(v)) => {
 				self.all = v
 					.into_iter()
+					.map(|mut v| {
+						// Version 26.12.9 wrote marks into them.
+						let clean = unmarked(text(&v));
+						if clean != text(&v) {
+							v["text"] = clean.into();
+						}
+						v
+					})
 					.filter(|v| !text(v).trim().is_empty())
 					.collect()
 			}
@@ -88,7 +96,7 @@ impl App for Notes {
 				body: vec![Item::Field {
 					id: EDITOR,
 					hint: "Write something".into(),
-					text: mine(text(&self.all[i])),
+					text: text(&self.all[i]).into(),
 					secret: false,
 					lines: 12,
 					digits: false,
@@ -102,7 +110,7 @@ impl App for Notes {
 			.iter()
 			.enumerate()
 			.map(|(i, n)| Cell {
-				label: text(n).into(),
+				label: mine(text(n)),
 				look: Look::Tonal,
 				msg: Some((OPEN, i as i64)),
 				..Default::default()
