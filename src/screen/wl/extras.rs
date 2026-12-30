@@ -112,7 +112,11 @@ impl State {
 			return Look::Shape(Shape::Hidden);
 		}
 		let k = self.k;
-		let mut s = Surface::new(k.pixels(size.0), k.pixels(size.1));
+		let (w, h) = (k.pixels(size.0), k.pixels(size.1));
+		if w > self.size.0 || h > self.size.1 {
+			return Look::Shape(Shape::Arrow); // nobody could point with it, and it would take a lot of memory
+		}
+		let mut s = Surface::new(w, h);
 		self.blit_over(&mut s, id);
 		Look::Picture(s, (k.pixels(hot.0), k.pixels(hot.1)))
 	}
@@ -232,7 +236,7 @@ struct Drag {
 
 impl State {
 	pub(super) fn drag_starts(&mut self, source: Option<WlDataSource>, from: ObjectId) {
-		if !self.grab && self.fingers.is_empty() {
+		if !self.pressed(&from) {
 			return;
 		}
 		self.pointer_away();
@@ -246,6 +250,12 @@ impl State {
 			wanted: false,
 			action: DndAction::empty(),
 		});
+	}
+	/// Whether somebody presses on something of the app that this belongs to. Only that one may take it from there.
+	pub(super) fn pressed(&self, its: &ObjectId) -> bool {
+		let mouse = self.over.iter().filter(|_| self.grab);
+		let mut on = mouse.chain(self.fingers.values().map(|f| &f.0));
+		on.any(|o| o.same_client_as(its))
 	}
 	pub(super) fn dragging(&self) -> bool {
 		self.extras.drag.is_some()

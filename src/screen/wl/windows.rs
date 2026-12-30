@@ -547,7 +547,7 @@ impl State {
 
 	/// The app's own title bar was taken hold of, or its edges.
 	pub(super) fn carried(&mut self, id: &ObjectId, edges: Option<u32>) {
-		if !self.desktop || !(self.grab || !self.fingers.is_empty()) {
+		if !self.desktop || !self.pressed(id) {
 			return;
 		}
 		let Some(n) = self.surfs.get(id).map(|s| s.spot.id) else {
