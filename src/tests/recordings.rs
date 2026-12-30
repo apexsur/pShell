@@ -231,6 +231,7 @@ fn names_of_recordings_stay_as_they_are() {
 	tongue::set("");
 	assert!(a.german().contains(&"Music wird abgespielt".into()));
 	// Music shows this one as it is.
-	assert!(state().song().unwrap().artist.ends_with("Rekorder"));
+	let s = until("has it", |s| s.song().is_some());
+	assert!(s.song().unwrap().artist.ends_with("Rekorder"));
 	stop();
 }
