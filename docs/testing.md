@@ -60,6 +60,7 @@ packaging need neither.
 | Home, lock screen, keyboard, apps | `src/tests/launcher.rs` | `launcher(width, height, extra apps, settings)` gives a `Hand` that touches, types and waits |
 | Desktop mode | `src/tests/desktop.rs` | the same, with a mouse |
 | How things move | `src/tests/moving.rs` | draws frame after frame |
+| The Wayland server and its protocols | `src/tests/wayland.rs` | `open(shell, name, colour)` gives an app with a window, connected to a shell without a screen |
 | A system service: modem, fingerprint reader, player | beside the service, its name beginning with `with_`, and `#[ignore]` | a pretend service from `tests/fakes.py`. `tools/dev test` starts it on a bus of its own |
 | Real hardware | beside the code, its name beginning with `on_a_`, and `#[ignore = "needs a camera"]` | run by hand: `cargo test on_a_camera -- --ignored` |
 | `tools/` | `tools/tests/` | Python's `unittest` |
@@ -67,11 +68,34 @@ packaging need neither.
 A `Hand` checks every frame it draws: at most three layers, and nothing outside the screen. Time only passes when a test
 says so, so tests are fast and never depend on how busy the computer is.
 
-The Wayland server has no such helper yet. What needs a real app is tried by hand for now:
+## The Wayland server
+
+`src/tests/client.rs` has a `Shell` that nobody sees, a phone's or a desktop's, and each `App` connects to it as real ones
+do. An app says something, `talk` carries it over and brings back what the shell answers, and the app keeps all of it:
+
+```rust
+let mut sh = Shell::phone();
+let mut app = sh.start("mail");
+let win = app.window();
+sh.talk(&mut app);
+assert_eq!(app.told(&win), Some((360, 648, vec![Maximized, Activated])));
+```
+
+| Ask | For |
+| --- | --- |
+| `app.told(&win)` | The size and the states a window was last told |
+| `app.heard(...)`, `app.last(...)` | Anything else it was told |
+| `app.error()` | What it did wrong, so that the shell hung up |
+| `sh.picture()` | What a phone shows now |
+| `sh.server.s` | The server itself: fingers, keys, its list of windows |
+
+If a test fails, it prints everything that its apps have heard. For another protocol, `app.get::<ExtSomethingV1>()` asks
+for it, once its objects are in the list below `hears!`. `drop(app)` is an app that crashes: nothing of it may be left.
+
+The client only does what the test says, so it doesn't show whether GTK, Qt or a browser get along with a change. Try
+that by hand, and say with which app:
 
     cargo run -- --desktop --size 1440x900 --hand "run gtk4-widget-factory; wait 3; list" --picture window.png
-
-[TODO.md](../TODO.md) has a test client as the first step of the work on protocols.
 
 ## Pictures
 

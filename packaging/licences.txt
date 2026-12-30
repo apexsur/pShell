@@ -3966,6 +3966,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 wayland-backend 0.3.17
+wayland-client 0.31.15
 wayland-protocols 0.32.13
 wayland-server 0.31.14
 wayland-sys 0.31.11

@@ -33,7 +33,7 @@ the test fail there. [docs/testing.md](../../../docs/testing.md) says where whic
 | --- | --- |
 | Moving code, documents, packaging, tools | No failing test needed: `refactor`, `docs`, `build`, `chore` |
 | Only real hardware shows it | Footer `No-test: needs a real modem`, and say in the pull request what you tried |
-| A Wayland protocol | Needs the test client from [TODO.md](../../../TODO.md). If it isn't there yet, tell the user before you go on |
+| A Wayland protocol | The client in `src/tests/client.rs` plays the app: [docs/testing.md](../../../docs/testing.md#the-wayland-server) |
 | The code is written already | Take it out (`git diff > /tmp/x.patch`, `git checkout -- src`), commit the test, put it back |
 | The test turns out to be wrong | Correct it in a commit of its own that says so. Don't bend it to fit the code |
 

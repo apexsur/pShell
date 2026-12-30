@@ -456,9 +456,19 @@ pub struct Server {
 
 impl Server {
 	pub fn new(w: i32, h: i32, scale: f32, area: Rect) -> Result<Server, String> {
-		let display = Display::<State>::new().map_err(|e| format!("Wayland: {e}"))?;
 		let socket =
 			ListeningSocket::bind_auto("pshell", 0..32).map_err(|e| format!("Wayland: {e}"))?;
+		Server::on(socket, w, h, scale, area)
+	}
+	/// Where apps find it is up to the caller: tests have a place of their own.
+	fn on(
+		socket: ListeningSocket,
+		w: i32,
+		h: i32,
+		scale: f32,
+		area: Rect,
+	) -> Result<Server, String> {
+		let display = Display::<State>::new().map_err(|e| format!("Wayland: {e}"))?;
 		let name = socket
 			.socket_name()
 			.map(|n| n.to_string_lossy().into_owned())
@@ -2946,38 +2956,5 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn where_an_app_takes_fingers() {
-		let mut r = Region::default();
-		assert!(!r.has(5.0, 5.0));
-		r.0.push((Rect::new(0, 0, 100, 100), true));
-		r.0.push((Rect::new(20, 20, 40, 40), false));
-		r.0.push((Rect::new(30, 30, 10, 10), true));
-		let at = |x| r.has(x, x);
-		assert!(at(5.0) && !at(25.0) && at(35.0) && !at(50.0) && at(70.0) && !at(100.5));
-	}
-	#[test]
-	fn keys() {
-		assert_eq!(
-			(key_for('a'), key_for('A'), key_for('?'), key_for(' ')),
-			(
-				Some((30, false)),
-				Some((30, true)),
-				Some((53, true)),
-				Some((57, false))
-			)
-		);
-		assert_eq!(
-			(key_for('m'), key_for('`'), key_for('\\'), key_for('é')),
-			(
-				Some((50, false)),
-				Some((41, false)),
-				Some((43, false)),
-				None
-			)
-		);
-	}
-}
+#[path = "../tests/wayland.rs"]
+mod tests;

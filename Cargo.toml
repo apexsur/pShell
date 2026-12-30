@@ -35,6 +35,11 @@ wayland-scanner = "0.31"
 wayland-server = "0.31"
 zbus = "5"
 
+# The apps in the tests of the Wayland server: src/tests/client.rs
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

@@ -19,8 +19,8 @@ Everything people see or operate also has to follow [ACCESSIBILITY.md](ACCESSIBI
 
 *Ready.* The rest builds on these.
 
-- [ ] **A test client for the Wayland server:** a helper in the tests that connects as an app does, opens a window, and
-  sees what comes back. Nothing tests the server that way today, so no protocol can start with a failing test
+- [x] **A test client for the Wayland server:** a helper in the tests that connects as an app does, opens a window, and
+  sees what comes back. [docs/testing.md](docs/testing.md#the-wayland-server) shows how to use it
 - [ ] **Replace `chrono`,** which nobody maintains any more, with `jiff` or `time`. Then take its exception out of
   `deny.toml`
 - [ ] **ISC among the licences** of the Arch, Alpine and Nix packages, if `libloading` ends up in them
@@ -109,7 +109,7 @@ Everything people see or operate also has to follow [ACCESSIBILITY.md](ACCESSIBI
 [docs/protocols.md](docs/protocols.md) has every protocol there is, what pShell offers, and what is planned for it.
 Which programs may use the powerful ones is [decision 15](docs/decisions/0015-powerful-protocols.md).
 
-*Ready,* once there is a test client:
+*Ready:*
 
 - [ ] **The real refresh rate** instead of always 60 Hz
 - [ ] **Parts of a window change together:** `sync` of subsurfaces

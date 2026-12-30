@@ -29,7 +29,7 @@ of more than about 100 lines gets a file of its own.
 
 ## Steps
 
-1. **A failing test** with the test client, as in the skill `test-first`: what an app sends, and what it gets back.
+1. **A failing test** in `src/tests/wayland.rs`, as in the skill `test-first`: what an app sends, and what it gets back.
 2. **Say the version you really have.** With version 3 you promise all requests and events up to 3.
 3. **Don't trust the app.** Sizes, numbers and order can be anything. Post the errors that the XML names. Nothing an app
    sends may crash the shell, make it wait, or grow without limit. Test at least one app that does it wrong.
