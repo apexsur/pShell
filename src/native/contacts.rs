@@ -445,7 +445,8 @@ impl App for Contacts {
 			((DO, OUT), _) => {
 				let text = written(&cx.line.contacts);
 				let docs = disk::usual("DOCUMENTS", "Documents");
-				cx.work(move || Wrote(file_for(&docs, &text).map_err(|e| e.to_string())));
+				let day = agenda::now().date();
+				cx.work(move || Wrote(file_for(&docs, &text, day).map_err(|e| e.to_string())));
 			}
 			_ => {}
 		}
@@ -503,11 +504,10 @@ impl App for Contacts {
 }
 
 /// Never over a file that is there, and for nobody else to read.
-fn file_for(dir: &std::path::Path, text: &str) -> std::io::Result<PathBuf> {
+fn file_for(dir: &std::path::Path, text: &str, day: chrono::NaiveDate) -> std::io::Result<PathBuf> {
 	use std::io::Write;
 	use std::os::unix::fs::OpenOptionsExt;
 	std::fs::create_dir_all(dir)?;
-	let day = agenda::now().format("%Y-%m-%d");
 	for n in 1..1000 {
 		let more = if n == 1 {
 			String::new()

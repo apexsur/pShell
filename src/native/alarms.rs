@@ -141,7 +141,7 @@ impl App for List {
 				// A new one starts at the next full hour.
 				*e = old.or_else(|| {
 					Some(Alarm {
-						hour: (chrono::Local::now().hour() + 1) % 24,
+						hour: (super::agenda::now().hour() + 1) % 24,
 						..Default::default()
 					})
 				});
