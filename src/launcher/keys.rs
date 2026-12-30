@@ -633,7 +633,7 @@ impl Launcher {
 	}
 
 	/// Up, or down where it isn't wanted: a real keyboard still types there.
-	fn raise_keys(&mut self, fresh: bool) {
+	pub(super) fn raise_keys(&mut self, fresh: bool) {
 		if !self.pane && !self.keys_wanted() {
 			self.keys.down.clear();
 			return self.keys.up.go(0.0, 0.0);
