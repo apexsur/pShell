@@ -123,6 +123,9 @@ pub fn stretch<'a>(
 	if r.empty() || size.0 <= 0 || size.1 <= 0 || from[2] <= 0.0 || from[3] <= 0.0 {
 		return;
 	}
+	if from[0] >= size.0 as f64 || from[1] >= size.1 as f64 {
+		return; // nothing of the picture is there
+	}
 	let xs = spans(from[0], from[2], size.0, to.w, r.x - to.x..r.x - to.x + r.w);
 	let ys = spans(from[1], from[3], size.1, to.h, r.y - to.y..r.y - to.y + r.h);
 	for (i, (top, down)) in ys.iter().enumerate() {
