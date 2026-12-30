@@ -818,6 +818,88 @@ mod tests {
 		std::fs::remove_dir_all(d).unwrap();
 	}
 
+	/// Somebody's own files, before the shell's colours and font are in them and after they are gone again.
+	struct Own(PathBuf);
+	impl Own {
+		fn new(name: &str) -> Own {
+			let d = std::env::temp_dir().join(format!("pshell-own-{name}-{}", std::process::id()));
+			let _ = std::fs::remove_dir_all(&d);
+			for f in ["config/gtk-3.0", "config/gtk-4.0", "theme"] {
+				std::fs::create_dir_all(d.join(f)).unwrap();
+			}
+			Own(d)
+		}
+		fn dressed(&self) {
+			let (c, data) = (self.0.join("config"), self.0.join("data"));
+			let s = scheme(0x4285f4, true, "tonal");
+			// More than once, as when somebody tries one colour after the other.
+			for _ in 0..2 {
+				write_all(&c, &data, &s, true, false).unwrap();
+				write_font(&c, "Noto Serif").unwrap();
+			}
+		}
+		fn plain(&self) {
+			remove_all(&self.0.join("config"), &self.0.join("data"), ID);
+		}
+		fn text(&self, f: &str) -> String {
+			let all = std::fs::read(self.0.join("config").join(f)).unwrap();
+			String::from_utf8_lossy(&all).into_owned()
+		}
+	}
+	impl Drop for Own {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	/// Written long ago, when a ü was a single byte.
+	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
+	fn a_broken_letter_doesnt_cost_the_rest_of_the_file() {
+		let o = Own::new("broken");
+		let css = b"/* gr\xfcn */\nwindow { color: red; }\n";
+		let kde = b"[Icons]\nTheme=papirus\n# gr\xfcn\n";
+		std::fs::write(o.0.join("config/gtk-3.0/gtk.css"), css).unwrap();
+		std::fs::write(o.0.join("config/kdeglobals"), kde).unwrap();
+		o.dressed();
+		let now = o.text("gtk-3.0/gtk.css");
+		assert!(
+			now.starts_with("@import") && now.contains("color: red"),
+			"{now}"
+		);
+		let now = o.text("kdeglobals");
+		assert!(now.contains("Theme=papirus"), "{now}");
+		assert!(now.contains("font=Noto Serif"), "{now}");
+		o.plain();
+		let is = |f: &str| std::fs::read(o.0.join("config").join(f)).unwrap();
+		assert_eq!(is("gtk-3.0/gtk.css"), css);
+		assert_eq!(is("kdeglobals"), kde);
+	}
+
+	/// Themes for GTK 4 say how to link to them, and some people have all of their settings in one folder that way.
+	#[test]
+	#[cfg_attr(miri, ignore = "Too slow in Miri")]
+	fn a_link_to_a_theme_is_a_link_again() {
+		let o = Own::new("link");
+		let (theme, link) = (
+			o.0.join("theme/gtk.css"),
+			o.0.join("config/gtk-4.0/gtk.css"),
+		);
+		std::fs::write(&theme, "window { color: red; }\n").unwrap();
+		std::os::unix::fs::symlink("../../theme/gtk.css", &link).unwrap();
+		// The theme of this one was removed.
+		let lost = o.0.join("config/gtk-3.0/gtk.css");
+		std::os::unix::fs::symlink("/no such theme/gtk.css", &lost).unwrap();
+		o.dressed();
+		assert!(o.text("gtk-4.0/gtk.css").contains("color: red"));
+		let now = std::fs::read_to_string(&theme).unwrap();
+		assert_eq!(now, "window { color: red; }\n", "the theme itself stays");
+		o.plain();
+		let to = |p: &Path| std::fs::read_link(p).ok();
+		assert_eq!(to(&link), Some("../../theme/gtk.css".into()));
+		assert_eq!(to(&lost), Some("/no such theme/gtk.css".into()));
+	}
+
 	#[test]
 	fn harpia_is_the_shells_own_and_can_be_read() {
 		let light = |c: u32| {
