@@ -53,10 +53,20 @@ pub struct More {
 }
 
 impl Launcher {
-	/// What kind of text field this is, before it asks for the keyboard.
+	/// What kind of text field this is: before it asks for the keyboard, or when it turns into another one.
 	#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 	pub fn set_sort(&mut self, sort: Sort) {
-		self.keys.more.sort = sort;
+		let was = std::mem::replace(&mut self.keys.more.sort, sort);
+		if was != sort && self.keys.to == Typing::App {
+			let m = &mut self.keys.more;
+			m.word.clear();
+			(m.lost, m.after, m.whole) = (false, None, false);
+			self.offer(vec![]);
+			self.words_come();
+			if self.keys_shown() {
+				self.raise_keys(false);
+			}
+		}
 	}
 	pub(super) fn app_touched(&mut self) {
 		self.keys.more.touched = self.clock;
