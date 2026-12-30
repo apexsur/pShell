@@ -62,7 +62,8 @@ impl Gallery {
 		}
 	}
 	fn find(&mut self, cx: &mut Cx) {
-		cx.work(|| Found(disk::pictures(&disk::home())));
+		let home = disk::home();
+		cx.work(move || Found(disk::pictures(&home)));
 	}
 }
 
@@ -176,10 +177,7 @@ impl App for Gallery {
 					if let Some(c) = crate::draw::theme::seed_of(&p) {
 						cx.set("seed", format!("#{c:06x}"));
 					}
-					cx.set(
-						"wallpaper",
-						format!("file://{}", p.to_string_lossy().replace(' ', "%20")),
-					);
+					cx.set("wallpaper", disk::url(&p));
 					self.said = "Wallpaper changed".into();
 					cx.out.push(Out::Reload);
 				}

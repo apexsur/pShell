@@ -133,7 +133,14 @@ pub fn due(
 	out
 }
 
+// The time that it is for a test.
+#[cfg(test)]
+thread_local!(pub static NOW: std::cell::Cell<Option<NaiveDateTime>> = const { std::cell::Cell::new(None) });
 pub fn now() -> NaiveDateTime {
+	#[cfg(test)]
+	if let Some(t) = NOW.get() {
+		return t;
+	}
 	(*STILL).unwrap_or_else(|| Local::now().naive_local())
 }
 /// The moment every picture for the documentation is taken: noon on a Monday, 1 January.

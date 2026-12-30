@@ -1119,21 +1119,23 @@ impl Launcher {
 
 	// --- pictures --------------------------------------------------------
 
+	/// The file with the wallpaper. Some are drawn, and have none.
+	pub fn wallpaper_from(&self) -> Option<std::path::PathBuf> {
+		let name = self.cfg.str("wallpaper");
+		if let Some(n) = name.strip_prefix("picture:") {
+			return wallpaper_folders()
+				.into_iter()
+				.find_map(|d| wallpaper_file(&d, n, self.h > self.w));
+		}
+		crate::native::storage::from_url(name)
+	}
 	fn wallpaper(&self) -> Surface {
 		if self.pane {
 			return Surface::default();
 		}
 		let (w, h) = (self.w, self.h);
 		let name = self.cfg.str("wallpaper");
-		let file = if let Some(n) = name.strip_prefix("picture:") {
-			wallpaper_folders()
-				.into_iter()
-				.find_map(|d| wallpaper_file(&d, n, h > w))
-		} else {
-			name.strip_prefix("file://")
-				.map(|f| f.replace("%20", " ").into())
-		};
-		if let Some(s) = file.and_then(|f| Surface::open(&f)) {
+		if let Some(s) = self.wallpaper_from().and_then(|f| Surface::open(&f)) {
 			return s.covering(w, h);
 		}
 		let t = &self.theme;

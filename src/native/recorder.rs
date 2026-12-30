@@ -29,6 +29,7 @@ pub struct Recorder {
 }
 
 /// The programs that can, and what they want to hear for a WAV file.
+#[cfg_attr(test, allow(dead_code))]
 const WAYS: [&[&str]; 3] = [
 	&["pw-record", "--rate", "48000", "--channels", "1"],
 	&[
@@ -41,6 +42,16 @@ const WAYS: [&[&str]; 3] = [
 		"arecord", "-q", "-t", "wav", "-f", "S16_LE", "-r", "48000", "-c", "1",
 	],
 ];
+
+// What a test has instead of those. None of them listens to a real microphone.
+#[cfg(test)]
+thread_local!(pub static PRETEND: std::cell::Cell<&'static [&'static [&'static str]]> = const { std::cell::Cell::new(&[]) });
+fn ways() -> &'static [&'static [&'static str]] {
+	#[cfg(test)]
+	return PRETEND.get();
+	#[cfg(not(test))]
+	&WAYS
+}
 
 fn folder() -> PathBuf {
 	let music = disk::shelves(&disk::home())
@@ -64,7 +75,7 @@ impl Taking {
 		std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
 		let name = chrono::Local::now().format("Recording %Y-%m-%d %H.%M.%S.wav");
 		let file = disk::free_name(folder, &name.to_string());
-		for way in WAYS {
+		for way in ways() {
 			let c = Command::new(way[0])
 				.args(&way[1..])
 				.arg(&file)
