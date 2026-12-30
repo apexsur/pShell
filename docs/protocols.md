@@ -134,5 +134,5 @@ Many programs rely on these, although they belong to one desktop.
 
 ## Adding one
 
-The skill in `.claude/skills/add-protocol` has the steps, for people too. In short: a failing test with the test client
-first, then `src/screen/wl/`, then this table.
+The skill in `.claude/skills/add-protocol` has the steps, for people too. In short: a failing test in
+`src/tests/wayland.rs` first, then `src/screen/wl/`, then this table.
