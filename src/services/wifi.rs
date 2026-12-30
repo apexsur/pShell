@@ -172,7 +172,9 @@ mod linux {
 			.into_iter()
 			.find(|d| all(b, d.as_str(), ".Device").is_ok_and(|p| num(&p, "DeviceType") == 2))
 	}
-	fn saved(b: &Connection) -> HashMap<Vec<u8>, OwnedObjectPath> {
+	/// What is saved for each name. That can be several, such as one for each password that the router ever had: the one
+	/// that worked last comes first.
+	fn saved(b: &Connection) -> HashMap<Vec<u8>, Vec<OwnedObjectPath>> {
 		let get = || -> zbus::Result<Vec<OwnedObjectPath>> {
 			at(b, &format!("{ROOT}/Settings"), ".Settings")?.call("ListConnections", &())
 		};
@@ -181,13 +183,18 @@ mod linux {
 				.ok()?
 				.call("GetSettings", &())
 				.ok()?;
-			Some((bytes(c.get("802-11-wireless")?.get("ssid")?), p))
+			let when = c.get("connection").and_then(|c| c.get("timestamp"));
+			let when = when.and_then(|t| u64::try_from(t).ok()).unwrap_or(0);
+			Some((when, bytes(c.get("802-11-wireless")?.get("ssid")?), p))
 		};
-		get()
-			.unwrap_or_default()
-			.into_iter()
-			.filter_map(one)
-			.collect()
+		let list = get().unwrap_or_default();
+		let mut list: Vec<_> = list.into_iter().filter_map(one).collect();
+		list.sort_by_key(|(when, ..)| std::cmp::Reverse(*when));
+		let mut all = HashMap::<_, Vec<_>>::new();
+		for (_, name, p) in list {
+			all.entry(name).or_default().push(p);
+		}
+		all
 	}
 
 	pub fn look(scan: bool) -> Option<Vec<Net>> {
@@ -265,8 +272,8 @@ mod linux {
 	pub fn join(n: &Net, password: &str) -> Result<(), String> {
 		let b = bus::connect().map_err(|_| "Wi-Fi is not available")?;
 		let dev = device(&b).ok_or("Wi-Fi is not available")?;
-		let known = saved(&b).remove(&n.raw).filter(|_| password.is_empty());
-		let r = match &known {
+		let known = saved(&b).remove(&n.raw).unwrap_or_default();
+		let r = match known.first().filter(|_| password.is_empty()) {
 			Some(p) => at(&b, ROOT, "")
 				.and_then(|m| {
 					m.call(
@@ -330,7 +337,8 @@ mod linux {
 		}
 		const PART: &str = "802-11-wireless-security";
 		let b = bus::connect().map_err(|_| "Wi-Fi is not available")?;
-		let p = saved(&b).remove(&n.raw).ok_or("It isn't saved any more")?;
+		let all = saved(&b).remove(&n.raw).unwrap_or_default();
+		let p = all.first().ok_or("It isn't saved any more")?;
 		let c: HashMap<String, Part> = at(&b, p.as_str(), ".Settings.Connection")
 			.and_then(|c| c.call("GetSecrets", &(PART,)))
 			.map_err(|e| {
@@ -346,19 +354,19 @@ mod linux {
 	}
 
 	pub fn forget(n: &Net) -> Result<(), String> {
-		let b = bus::connect().map_err(|e| e.to_string())?;
-		let Some(p) = saved(&b).remove(&n.raw) else {
-			return Ok(());
-		};
-		at(&b, p.as_str(), ".Settings.Connection")
-			.and_then(|p| p.call::<_, _, ()>("Delete", &()))
-			.map_err(|e| {
-				if denied(&e) {
-					"You may not change networks".into()
-				} else {
-					e.to_string()
-				}
-			})
+		let b = bus::connect().map_err(|_| "Wi-Fi is not available")?;
+		for p in saved(&b).remove(&n.raw).unwrap_or_default() {
+			at(&b, p.as_str(), ".Settings.Connection")
+				.and_then(|p| p.call::<_, _, ()>("Delete", &()))
+				.map_err(|e| {
+					if denied(&e) {
+						"You may not change networks".into()
+					} else {
+						e.to_string()
+					}
+				})?;
+		}
+		Ok(())
 	}
 }
 

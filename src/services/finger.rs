@@ -38,7 +38,7 @@ struct Progress {
 }
 
 #[cfg(target_os = "linux")]
-pub use reader::{Job, count};
+pub use reader::{Job, known};
 #[cfg(target_os = "linux")]
 use reader::{forget, watch};
 #[cfg(target_os = "linux")]
@@ -67,16 +67,16 @@ mod reader {
 		let path: zbus::zvariant::OwnedObjectPath = m.call("GetDefaultDevice", &())?;
 		zbus::blocking::Proxy::new(b, "net.reactivated.Fprint", path, DEVICE)
 	}
-	/// How many fingers are known; nothing without a reader.
-	pub fn count(bus: &Bus) -> Option<usize> {
+	/// The names of the fingers that are known; nothing without a reader.
+	pub fn known(bus: &Bus) -> Option<Vec<String>> {
 		let r = reader(&bus.connect().ok()?).ok()?;
 		// "None enrolled" comes as an error too.
 		Some(
-			r.call::<_, _, Vec<String>>(
+			r.call(
 				"ListEnrolledFingers",
 				&(crate::users::lock::user().unwrap_or_default(),),
 			)
-			.map_or(0, |l| l.len()),
+			.unwrap_or_default(),
 		)
 	}
 	pub fn forget(bus: &Bus) -> zbus::Result<()> {
@@ -138,7 +138,7 @@ mod reader {
 #[cfg(not(target_os = "linux"))]
 pub struct Job;
 #[cfg(not(target_os = "linux"))]
-pub fn count(_: &Bus) -> Option<usize> {
+pub fn known(_: &Bus) -> Option<Vec<String>> {
 	None
 }
 #[cfg(not(target_os = "linux"))]
@@ -183,17 +183,31 @@ pub fn verify(told: impl Fn(Verdict) + Send + Clone + 'static) -> Job {
 /// The part of Settings about it.
 #[derive(Default)]
 pub struct Fingers {
-	known: Option<usize>,
+	known: Option<Vec<String>>,
 	adding: Option<(Job, Arc<Mutex<Progress>>)>,
 	note: String,
 	sure: bool,
 }
-pub struct Told(Option<usize>);
+pub struct Told(Option<Vec<String>>);
+
+/// A reader knows each finger by one of these names. A second one with the same name would replace the first.
+const NAMES: [&str; 10] = [
+	"right-index-finger",
+	"left-index-finger",
+	"right-thumb",
+	"left-thumb",
+	"right-middle-finger",
+	"left-middle-finger",
+	"right-ring-finger",
+	"left-ring-finger",
+	"right-little-finger",
+	"left-little-finger",
+];
 
 impl Fingers {
 	pub fn look(&mut self, cx: &mut Cx) {
 		let bus = bus::here();
-		cx.work(move || Told(count(&bus)));
+		cx.work(move || Told(known(&bus)));
 	}
 	pub fn busy(&self) -> bool {
 		self.adding.is_some()
@@ -202,7 +216,9 @@ impl Fingers {
 		self.adding = None;
 	}
 	pub fn view(&self, body: &mut Vec<Item>, kind: u16) {
-		let Some(n) = self.known else { return };
+		let Some(n) = self.known.as_ref().map(Vec::len) else {
+			return;
+		};
 		body.push(Item::Head("Fingerprints".into()));
 		if let Some((_, p)) = &self.adding {
 			let p = p.lock().map(|p| p.clone()).unwrap_or_default();
@@ -219,7 +235,11 @@ impl Fingers {
 				1 => "One is known".into(),
 				n => format!("{n} are known"),
 			};
-			body.push(Item::row("fingerprint", "Add a finger", sub, (kind, 0)));
+			if self.free().is_some() {
+				body.push(Item::row("fingerprint", "Add a finger", sub, (kind, 0)));
+			} else {
+				body.push(Item::text(sub));
+			}
 			if n > 0 {
 				body.push(Item::row(
 					"delete",
@@ -237,23 +257,16 @@ impl Fingers {
 			}
 		}
 	}
+	/// The name for the next finger.
+	fn free(&self) -> Option<&'static str> {
+		let taken = |n: &str| self.known.iter().flatten().any(|k| k == n);
+		NAMES.into_iter().find(|n| !taken(n))
+	}
 	pub fn tap(&mut self, n: i64, cx: &mut Cx) {
 		match n {
 			0 => {
+				let Some(name) = self.free() else { return };
 				self.note.clear();
-				const NAMES: [&str; 10] = [
-					"right-index-finger",
-					"left-index-finger",
-					"right-thumb",
-					"left-thumb",
-					"right-middle-finger",
-					"left-middle-finger",
-					"right-ring-finger",
-					"left-ring-finger",
-					"right-little-finger",
-					"left-little-finger",
-				];
-				let name = NAMES[self.known.unwrap_or(0) % NAMES.len()];
 				let p = Arc::new(Mutex::new(Progress::default()));
 				let (a, b) = (p.clone(), p.clone());
 				let mut passed = 0;
@@ -305,7 +318,7 @@ impl Fingers {
 					if let Err(e) = forget(&bus) {
 						eprintln!("fingerprints: {e}");
 					}
-					Told(count(&bus))
+					Told(known(&bus))
 				});
 			}
 			1 => self.sure = true,

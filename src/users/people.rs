@@ -23,7 +23,9 @@ pub fn everyone() -> Vec<Person> {
 }
 const PASSWD: &str = "/etc/passwd";
 fn passwd(file: &Path) -> String {
-	std::fs::read_to_string(file).unwrap_or_default()
+	// One letter that is broken must not hide everybody.
+	let all = std::fs::read(file).unwrap_or_default();
+	String::from_utf8_lossy(&all).into_owned()
 }
 fn read(passwd: &str, me: &str) -> Vec<Person> {
 	let one = |l: &str| {
@@ -35,11 +37,13 @@ fn read(passwd: &str, me: &str) -> Vec<Person> {
 		if !(1000..60000).contains(&uid) || shell.ends_with("nologin") || shell.ends_with("false") {
 			return None;
 		}
+		let mut rest = name.chars();
+		let first = rest.next()?;
 		let full = about
 			.split(',')
 			.next()
 			.filter(|f| !f.is_empty())
-			.map_or_else(|| name[..1].to_uppercase() + &name[1..], String::from);
+			.map_or_else(|| first.to_uppercase().chain(rest).collect(), String::from);
 		Some(Person {
 			name: name.into(),
 			full,

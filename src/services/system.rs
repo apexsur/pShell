@@ -725,7 +725,7 @@ mod tests {
 				|| matches!(r, Report::Media(None))),
 			"pause"
 		);
-		assert!(crate::services::finger::count(&bus::here()).is_some());
+		assert!(crate::services::finger::known(&bus::here()).is_some());
 		d.scan(true);
 		std::thread::sleep(Duration::from_millis(500));
 		writeln!(say, "no-match").unwrap();
