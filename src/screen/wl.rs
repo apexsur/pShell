@@ -2055,7 +2055,7 @@ impl Dispatch<WlSubcompositor, ()> for State {
 	fn request(
 		st: &mut State,
 		_: &Client,
-		_: &WlSubcompositor,
+		res: &WlSubcompositor,
 		r: wl_subcompositor::Request,
 		_: &(),
 		_: &DisplayHandle,
@@ -2068,6 +2068,14 @@ impl Dispatch<WlSubcompositor, ()> for State {
 		} = r
 		{
 			let (s, p) = (surface.id(), parent.id());
+			// Everything that draws follows the parts of parts, so there must be no way round in a circle.
+			use wl_subcompositor::Error;
+			if st.taken(&s) {
+				return res.post_error(Error::BadSurface, "it is something else already");
+			}
+			if st.within(&p, &s) {
+				return res.post_error(Error::BadParent, "nothing is a part of itself");
+			}
 			init.init(id, s.clone());
 			let task = st.surfs.get(&p).map_or(0, |p| p.task);
 			if let Some(x) = st.surfs.get_mut(&s) {
@@ -2465,9 +2473,9 @@ impl Dispatch<WlDataOffer, Copied> for State {
 
 impl Dispatch<XdgWmBase, ()> for State {
 	fn request(
-		_: &mut State,
+		st: &mut State,
 		_: &Client,
-		_: &XdgWmBase,
+		res: &XdgWmBase,
 		r: xdg_wm_base::Request,
 		_: &(),
 		_: &DisplayHandle,
@@ -2476,6 +2484,9 @@ impl Dispatch<XdgWmBase, ()> for State {
 		match r {
 			xdg_wm_base::Request::CreatePositioner { id } => {
 				drop(init.init(id, Mutex::new(Positioner::default())))
+			}
+			xdg_wm_base::Request::GetXdgSurface { surface, .. } if st.taken(&surface.id()) => {
+				res.post_error(xdg_wm_base::Error::Role, "it is something else already")
 			}
 			xdg_wm_base::Request::GetXdgSurface { id, surface } => {
 				drop(init.init(id, surface.id()))
@@ -2532,6 +2543,12 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 		init: &mut DataInit<'_, State>,
 	) {
 		match r {
+			xdg_surface::Request::GetToplevel { .. } | xdg_surface::Request::GetPopup { .. }
+				if st.taken(id) =>
+			{
+				let why = "it is something else already";
+				xdg.post_error(xdg_surface::Error::AlreadyConstructed, why)
+			}
 			xdg_surface::Request::GetToplevel { id: new } => {
 				let top = init.init(new, id.clone());
 				let pid = c.get_credentials(&st.dh).map_or(0, |c| c.pid);
@@ -2600,6 +2617,21 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 }
 
 impl State {
+	/// Whether a surface is a window, a menu or a part of something. It is only one thing at a time.
+	fn taken(&self, id: &ObjectId) -> bool {
+		self.surfs.get(id).is_some_and(|s| s.role != Role::None)
+	}
+	/// Whether a surface is this one, or a part of it, or of one of its parts.
+	fn within(&self, id: &ObjectId, whole: &ObjectId) -> bool {
+		let mut at = id;
+		while at != whole {
+			match self.surfs.get(at).map(|s| &s.role) {
+				Some(Role::Part { parent, .. }) => at = parent,
+				_ => return false,
+			}
+		}
+		true
+	}
 	/// The app took a window or menu away but may still use its surface.
 	fn unrole(&mut self, id: &ObjectId) {
 		let (r, seen) = (self.all_of(id), self.seen(id));
