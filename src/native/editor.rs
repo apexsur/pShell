@@ -175,7 +175,7 @@ impl Editor {
 			self.said = "That name is not allowed".into();
 			return;
 		}
-		let dir = disk::xdg("XDG_DOCUMENTS_DIR", "Documents");
+		let dir = disk::usual("DOCUMENTS", "Documents");
 		let p = dir.join(name);
 		if p.exists() {
 			self.said = "There is a file with that name".into();

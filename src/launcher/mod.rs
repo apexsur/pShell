@@ -483,7 +483,7 @@ fn each_once(mut all: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
 }
 /// Those, and pictures of the user's own.
 pub fn wallpapers() -> Vec<std::path::PathBuf> {
-	use crate::native::storage::{Kind, kind, xdg};
+	use crate::native::storage::{Kind, kind, pictures_dir};
 	let list = |d: std::path::PathBuf| {
 		let mut l: Vec<_> = std::fs::read_dir(d)
 			.into_iter()
@@ -496,7 +496,7 @@ pub fn wallpapers() -> Vec<std::path::PathBuf> {
 		l
 	};
 	let mut all: Vec<_> = each_once(wallpaper_folders().into_iter().flat_map(list).collect());
-	let mine = xdg("XDG_PICTURES_DIR", "Pictures");
+	let mine = pictures_dir();
 	all.extend(
 		list(mine.join("Wallpapers"))
 			.into_iter()

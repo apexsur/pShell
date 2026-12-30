@@ -127,9 +127,15 @@ pub fn listing(folder: &Path, order: Order, hidden: bool, words: &str) -> io::Re
 	Ok(found)
 }
 
-/// Tests tap around at random, so they never get to see the real one.
+// Tests tap around at random, so they never get to see the real one. One that needs a home folder of its own puts it
+// here. The threads it starts don't see that.
+#[cfg(test)]
+thread_local!(pub static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
 #[cfg(test)]
 pub fn home() -> PathBuf {
+	if let Some(d) = HOME.with_borrow(Clone::clone) {
+		return d;
+	}
 	let d = std::env::temp_dir().join(format!("pshell-home-{}", std::process::id()));
 	std::fs::create_dir_all(&d).unwrap();
 	d
@@ -180,14 +186,17 @@ fn user_dir(text: &str, home: &Path, key: &str) -> Option<PathBuf> {
 	path.is_absolute().then_some(path)
 }
 
-fn pictures_dir_in(text: &str, home: &Path) -> PathBuf {
-	user_dir(text, home, "PICTURES")
+fn usual_in(text: &str, home: &Path, key: &str, name: &str) -> PathBuf {
+	user_dir(text, home, key)
 		.filter(|p| p != home)
-		.unwrap_or_else(|| home.join("Pictures"))
+		.unwrap_or_else(|| home.join(name))
 }
-
+/// One of the usual folders, wherever xdg-user-dirs put it: `usual("PICTURES", "Pictures")`.
+pub fn usual(key: &str, name: &str) -> PathBuf {
+	usual_in(&user_dirs(), &home(), key, name)
+}
 pub fn pictures_dir() -> PathBuf {
-	pictures_dir_in(&user_dirs(), &home())
+	usual("PICTURES", "Pictures")
 }
 
 /// The usual folders, wherever xdg-user-dirs put them: name, glyph, folder.
@@ -697,7 +706,7 @@ pub fn pictures(home: &Path) -> Vec<Entry> {
 		.chain([
 			home.join("DCIM"),
 			home.join("Download"),
-			pictures_dir_in(&user_dirs(), home).join("Screenshots"),
+			usual_in(&user_dirs(), home, "PICTURES", "Pictures").join("Screenshots"),
 		])
 		.chain(cards(&user))
 		.collect();

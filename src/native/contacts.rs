@@ -444,10 +444,8 @@ impl App for Contacts {
 			}
 			((DO, OUT), _) => {
 				let text = written(&cx.line.contacts);
-				cx.work(move || {
-					let docs = disk::xdg("XDG_DOCUMENTS_DIR", "Documents");
-					Wrote(file_for(&docs, &text).map_err(|e| e.to_string()))
-				});
+				let docs = disk::usual("DOCUMENTS", "Documents");
+				cx.work(move || Wrote(file_for(&docs, &text).map_err(|e| e.to_string())));
 			}
 			_ => {}
 		}
