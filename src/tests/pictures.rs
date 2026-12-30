@@ -74,6 +74,17 @@ fn every_picture_is_there_the_newest_first() {
 
 #[test]
 #[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn only_what_is_on_the_screen_is_read() {
+	let names: Vec<_> = (0..7).map(|n| format!("Pictures/{n}.png")).collect();
+	let mut a = gallery(&names.iter().map(String::as_str).collect::<Vec<_>>());
+	assert_eq!(a.small(), [false; 7]);
+	a.look();
+	a.wait();
+	assert_eq!(a.small(), [true; 7]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
 fn each_month_has_its_own_part() {
 	let mut a = gallery(&[]);
 	assert!(a.says("No pictures in Pictures or Downloads"));

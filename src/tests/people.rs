@@ -707,3 +707,60 @@ fn names_and_messages_are_never_translated() {
 	});
 	assert_eq!(a.german(), ["Settings", "1111111 · Eingehender Anruf"]);
 }
+
+/// Old phones write long names like this, over several lines.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_long_note_from_an_old_phone_is_whole() {
+	let mut a = Held::new("contacts");
+	let p = file(
+		"old.vcf",
+		&[
+			"BEGIN:VCARD",
+			"VERSION:2.1",
+			"FN:Ana",
+			"TEL:1",
+			"EMAIL:ana@home.test",
+			"EMAIL:ana@work.test",
+			"NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:The caf=C3=A9 =",
+			"at the corner",
+			"END:VCARD",
+			"",
+		]
+		.join("\r\n"),
+	);
+	a.open(p.to_str().unwrap());
+	a.wait();
+	a.tap("Add");
+	let c = &a.line.contacts[0];
+	assert_eq!((c.name.as_str(), c.mail.as_str()), ("Ana", "ana@home.test"));
+	assert_eq!(c.note, "The café at the corner");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_file_with_everybody_is_named_after_the_day() {
+	let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+	super::super::agenda::NOW.set(day.and_hms_opt(10, 0, 0));
+	let mut a = Held::at_home("contacts", "");
+	a.tap("person_add");
+	a.write("Name", "Ben");
+	a.tap("Save");
+	a.back();
+	for name in ["Contacts 2026-12-15.vcf", "Contacts 2026-12-15 (2).vcf"] {
+		a.tap("download");
+		a.wait();
+		let page = a.page();
+		assert!(
+			page.last().unwrap().ends_with(&format!("/{name}")),
+			"{page:?}"
+		);
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_call_counts_its_seconds() {
+	let a = Held::new("call");
+	assert!(a.every().is_some_and(|s| s > 0.0 && s <= 1.0));
+}

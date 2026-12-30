@@ -28,6 +28,10 @@ pub struct Cam {
 }
 struct Found(Vec<Camera>);
 
+// How much later it is for a test.
+#[cfg(test)]
+thread_local!(pub static LATER: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) });
+
 /// A name that isn't there yet, with the time in it.
 fn name(folder: &std::path::Path) -> PathBuf {
 	let now = chrono::Local::now().format("IMG_%Y%m%d_%H%M%S.jpg");
@@ -42,7 +46,14 @@ impl Cam {
 		self.stream = (self.all.get(self.now)).map(|c| Stream::start(c, side.clamp(320, 1280)));
 	}
 	fn find(&mut self, cx: &mut Cx) {
-		cx.work(|| Found(camera::all()));
+		#[cfg(not(test))]
+		let all = camera::all;
+		#[cfg(test)]
+		let all = {
+			let all = camera::pretend::ALL.with_borrow(Clone::clone);
+			move || all
+		};
+		cx.work(move || Found(all()));
 	}
 	fn shoot(&mut self) {
 		let folder = disk::pictures_dir().join("Camera");
@@ -53,8 +64,10 @@ impl Cam {
 		}
 	}
 	fn left_to_wait(&self) -> Option<f32> {
-		let s = self.since?;
-		Some(WAITS[self.wait] as f32 - s.elapsed().as_secs_f32())
+		let past = self.since?.elapsed();
+		#[cfg(test)]
+		let past = past + LATER.get();
+		Some(WAITS[self.wait] as f32 - past.as_secs_f32())
 	}
 }
 

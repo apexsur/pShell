@@ -2,6 +2,7 @@
 //! How busy the device is, and with what, from procfs and sysfs.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Process {
@@ -29,12 +30,28 @@ pub struct Usage {
 }
 
 /// What was counted last, to tell what happened since.
-#[derive(Default)]
 pub struct Counter {
+	/// The folder with `proc` and `sys` in it.
+	root: PathBuf,
 	/// Busy and all ticks.
 	ticks: (u64, u64),
 	each: HashMap<i32, u64>,
 }
+impl Default for Counter {
+	fn default() -> Self {
+		let root = PathBuf::from("/");
+		#[cfg(test)]
+		let root = ROOT.take().unwrap_or(root);
+		Counter {
+			root,
+			ticks: (0, 0),
+			each: HashMap::new(),
+		}
+	}
+}
+// Where the next counter of a test finds its kernel.
+#[cfg(test)]
+thread_local!(pub static ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
 
 /// Busy and all ticks, and how many cores.
 fn ticks(stat: &str) -> (u64, u64, usize) {
@@ -83,8 +100,8 @@ fn process(stat: &str) -> Option<(String, u64, u64)> {
 }
 
 /// The warmest of the sensors that make sense.
-fn heat() -> Option<f32> {
-	std::fs::read_dir("/sys/class/thermal")
+fn heat(root: &Path) -> Option<f32> {
+	std::fs::read_dir(root.join("sys/class/thermal"))
 		.ok()?
 		.flatten()
 		.filter_map(|e| std::fs::read_to_string(e.path().join("temp")).ok())
@@ -96,9 +113,10 @@ fn heat() -> Option<f32> {
 impl Counter {
 	/// Looks at everything. Slow enough for a thread: a few milliseconds for each hundred processes.
 	pub fn look(&mut self) -> Usage {
-		let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
-		let (busy, all, cores) = ticks(&read("/proc/stat"));
-		let ((memory, swap), was) = (memory(&read("/proc/meminfo")), self.ticks);
+		let proc = self.root.join("proc");
+		let read = |p: &str| std::fs::read_to_string(proc.join(p)).unwrap_or_default();
+		let (busy, all, cores) = ticks(&read("stat"));
+		let ((memory, swap), was) = (memory(&read("meminfo")), self.ticks);
 		let past = all.saturating_sub(was.1);
 		// SAFETY: both only read.
 		let (page, me) = unsafe {
@@ -108,7 +126,7 @@ impl Counter {
 			)
 		};
 		let (mut list, mut each) = (vec![], HashMap::new());
-		for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+		for e in std::fs::read_dir(&proc).into_iter().flatten().flatten() {
 			use std::os::unix::fs::MetadataExt;
 			let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
 				continue;
@@ -144,7 +162,7 @@ impl Counter {
 			cores,
 			memory,
 			swap,
-			heat: heat(),
+			heat: heat(&self.root),
 			all: list,
 		}
 	}

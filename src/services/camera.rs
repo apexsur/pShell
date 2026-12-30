@@ -239,6 +239,8 @@ impl Stream {
 		let work = move || {
 			let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &cam.node {
 				Some(n) => pipe::run(&cam, n, side, &shared, &on),
+				#[cfg(test)]
+				None if pretend::knows(&cam) => pretend::run(&cam, &shared, &on),
 				None => device::run(&cam, side, &shared, &on),
 			}));
 			let r = r.unwrap_or_else(|_| Err("Its pictures can't be read".into()));
@@ -750,6 +752,73 @@ mod device {
 		// Nobody looks any more: it goes off by itself.
 		std::thread::sleep(std::time::Duration::from_millis(2600));
 		assert!(!s.on());
+	}
+}
+
+/// Cameras for tests of the app. They see red on the left and blue on the right.
+#[cfg(test)]
+pub mod pretend {
+	use super::*;
+	use std::cell::RefCell;
+	use std::collections::HashMap;
+	use std::path::Path;
+	use std::time::{Duration, Instant};
+
+	thread_local!(pub static ALL: RefCell<Vec<Camera>> = const { RefCell::new(vec![]) });
+
+	#[derive(Clone, Default)]
+	pub enum Does {
+		#[default]
+		Work,
+		Fail(&'static str),
+	}
+	/// What it does, how often it was started, and how many of those still go on.
+	type State = (Does, usize, usize);
+	static STATES: Mutex<Option<HashMap<PathBuf, State>>> = Mutex::new(None);
+
+	fn state<T>(of: &Path, f: impl FnOnce(&mut State) -> T) -> T {
+		let mut all = STATES.lock().unwrap();
+		f(all.get_or_insert_default().entry(of.into()).or_default())
+	}
+	pub fn does(of: &Path, what: Does) {
+		state(of, |s| s.0 = what);
+	}
+	pub fn starts(of: &Path) -> usize {
+		state(of, |s| s.1)
+	}
+	pub fn on(of: &Path) -> bool {
+		state(of, |s| s.2 > 0)
+	}
+	pub(super) fn knows(cam: &Camera) -> bool {
+		!cam.path.starts_with("/dev")
+	}
+	pub(super) fn run(cam: &Camera, shared: &Mutex<Shared>, on: &AtomicBool) -> Result<(), String> {
+		state(&cam.path, |s| (s.1, s.2) = (s.1 + 1, s.2 + 1));
+		let r = go_on(cam, shared, on);
+		state(&cam.path, |s| s.2 -= 1);
+		r
+	}
+	fn go_on(cam: &Camera, shared: &Mutex<Shared>, on: &AtomicBool) -> Result<(), String> {
+		let row = [[254, 0, 0]; 16].concat();
+		let row = [row, [[0, 0, 254]; 16].concat()].concat();
+		let raw = Raw {
+			format: Format::Rgb,
+			w: 32,
+			h: 16,
+			stride: 96,
+			data: &row.repeat(16),
+		};
+		let mut looked = Instant::now();
+		while on.load(Relaxed) && looked.elapsed().as_secs() < 2 {
+			if let Does::Fail(why) = state(&cam.path, |s| s.0.clone()) {
+				return Err(why.into());
+			}
+			if hand_on(&raw, false, cam, 1, shared)? {
+				looked = Instant::now();
+			}
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		Ok(())
 	}
 }
 
