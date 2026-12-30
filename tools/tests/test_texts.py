@@ -17,3 +17,8 @@ class Found(unittest.TestCase):
 	def test_no_words_that_only_a_search_reads(self):
 		# What a search in Settings also finds.
 		self.assertNotIn("wifi cellular internet airplane", self.all)
+
+	def test_texts_after_a_quotation_mark_of_its_own(self):
+		# Rust writes that as '"', which is no beginning of a text.
+		for t in ["Charge cycles", "{} doesn't fit"]:
+			self.assertIn(t, self.all)

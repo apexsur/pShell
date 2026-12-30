@@ -1202,3 +1202,75 @@ There is no folder {}.	Il n'y a pas de dossier {}.
 {} is not a folder.	{} n'est pas un dossier.
 Your folder for music is your whole home folder, so it isn't shown.	Votre dossier de musique est tout votre dossier personnel, il n'est donc pas montré.
 Your folder for music is a hidden one, so it isn't shown.	Votre dossier de musique est caché, il n'est donc pas montré.
+{} can't go inside itself	{} ne peut pas aller dans lui-même
+{} doesn't fit	Pas assez de place pour {}
+{} couldn't be moved	Impossible de déplacer {}
+{} couldn't be copied	Impossible de copier {}
+{} was copied, but the original couldn't be removed	{} a été copié, mais l'original n'a pas pu être supprimé
+Virtual machine	Machine virtuelle
+Hardware	Matériel
+Software	Logiciel
+Device	Appareil
+{}, {} free	{}, {} libres
+Charge	Charge
+Health	État
+{}% of original capacity	{} % de la capacité d'origine
+Capacity	Capacité
+Charge cycles	Cycles de charge
+Voltage	Tension
+Type	Type
+Wi-Fi MAC address	Adresse MAC du Wi-Fi
+MAC address	Adresse MAC
+IP addresses	Adresses IP
+Model	Modèle
+Running for	Allumé depuis
+Cores	Cœurs
+Architecture	Architecture
+Graphics driver	Pilote graphique
+Mobile	Réseau mobile
+Modem	Modem
+Modem firmware	Micrologiciel du modem
+Paired, but this device has nothing to use it with	Associé, mais cet appareil n'a rien pour l'utiliser
+You may not change Bluetooth devices	Vous n'avez pas le droit de modifier les appareils Bluetooth
+This camera needs GStreamer: gst-launch-1.0	Cette caméra a besoin de GStreamer : gst-launch-1.0
+The camera doesn't start: {}	La caméra ne démarre pas : {}
+The camera sends no pictures	La caméra n'envoie pas d'images
+The camera stopped: {}	La caméra s'est arrêtée : {}
+This camera needs {}	Cette caméra a besoin de {~}
+PipeWire's plugin for GStreamer	l'extension PipeWire pour GStreamer
+GStreamer's base plugins	les extensions de base de GStreamer
+Its pictures can't be read	Ses images sont illisibles
+Cameras only work on Linux	Les caméras ne fonctionnent que sous Linux
+Your account isn't in the group video	Votre compte n'est pas dans le groupe video
+The camera doesn't open	La caméra ne s'ouvre pas
+No memory for the camera	Pas de mémoire pour la caméra
+The camera doesn't stop	La caméra ne s'arrête pas
+Lift your finger and try again	Levez le doigt et réessayez
+The reader was disconnected	Le lecteur a été déconnecté
+The reader has no room left	Le lecteur n'a plus de place
+That finger is already added	Ce doigt est déjà ajouté
+The reader doesn't answer	Le lecteur ne répond pas
+The font couldn't be set: {}	Impossible de changer la police : {}
+You may not change networks	Vous n'avez pas le droit de modifier les réseaux
+It isn't saved any more	Il n'est plus enregistré
+You may not read this password	Vous n'avez pas le droit de lire ce mot de passe
+Its password couldn't be read	Son mot de passe n'a pas pu être lu
+There is no password saved for it	Aucun mot de passe n'est enregistré pour lui
+The login service failed: {}	Le service de connexion a échoué : {~}
+No login service: {}	Pas de service de connexion : {}
+Couldn't log in	Connexion impossible
+Passwords can't be checked here: unix_chkpwd, a part of PAM, is missing	Les mots de passe ne peuvent pas être vérifiés ici : unix_chkpwd, une partie de PAM, manque
+Your account has no password. The command passwd sets one	Votre compte n'a pas de mot de passe. La commande passwd en définit un
+The picture can't be removed	L'image ne peut pas être supprimée
+This needs sudo or doas	Il faut sudo ou doas
+Start the login name with a letter; use small letters, digits, - and _	Commencez l'identifiant par une lettre ; utilisez des minuscules, des chiffres, - et _
+Use a password of at least 4 characters	Utilisez un mot de passe d'au moins 4 caractères
+That user can't be removed here	Cet utilisateur ne peut pas être supprimé ici
+{}%, {}	{} %, {~}
+charging	en charge
+discharging	sur batterie
+not charging	ne charge pas
+full	pleine
+{} d {} h {} min	{} j {} h {} min
+{} d {} min	{} j {} min
+{} h {} min	{} h {} min
