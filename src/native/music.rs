@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Music: the songs in ~/Music, and the sound of YouTube videos through an Invidious or Piped
+//! Music: the songs in the folder for music, and the sound of YouTube videos through an Invidious or Piped
 //! server. The player itself is a service, so the music goes on when the app is closed.
+use super::storage as disk;
 use super::*;
 use crate::services::player::{self, From, Song};
 use crate::services::tube::{self, Video};
@@ -84,21 +85,8 @@ fn usb_row(able: Option<Able>, (now, why): (Now, String)) -> Option<Row> {
 	})
 }
 
-/// The folder for music, as the desktop names it, or ~/Music.
 fn folder() -> PathBuf {
-	let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-	std::fs::read_to_string(home.join(".config/user-dirs.dirs"))
-		.ok()
-		.and_then(|t| {
-			t.lines()
-				.find_map(|l| l.strip_prefix("XDG_MUSIC_DIR="))
-				.map(|v| {
-					v.trim_matches('"')
-						.replace("$HOME", &home.to_string_lossy())
-				})
-		})
-		.map(PathBuf::from)
-		.unwrap_or_else(|| home.join("Music"))
+	disk::usual("MUSIC", "Music")
 }
 
 /// Every song under a folder, a few folders deep: the folder a song is in names its artist or album.
@@ -324,12 +312,13 @@ impl App for Music {
 	fn opened(&mut self, what: &str, cx: &mut Cx) {
 		self.server = cx.cfg.str("musicServer").to_string();
 		tube::set_server(&self.server);
-		cx.work(|| Scanned(scan(&folder())));
+		let dir = folder();
+		cx.work(move || Scanned(scan(&dir)));
 		if !what.is_empty() {
-			let file = PathBuf::from(what);
+			let (file, dir) = (PathBuf::from(what), folder());
 			self.tab = 0;
 			cx.work(move || {
-				let (all, at) = beside(&file, &folder());
+				let (all, at) = beside(&file, &dir);
 				Opened(all, at)
 			});
 		}
