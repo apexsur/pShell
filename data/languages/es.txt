@@ -1202,3 +1202,75 @@ There is no folder {}.	No existe la carpeta {}.
 {} is not a folder.	{} no es una carpeta.
 Your folder for music is your whole home folder, so it isn't shown.	Tu carpeta de música es toda tu carpeta personal, así que no se muestra.
 Your folder for music is a hidden one, so it isn't shown.	Tu carpeta de música está oculta, así que no se muestra.
+{} can't go inside itself	{} no puede ir dentro de sí mismo
+{} doesn't fit	No hay espacio para {}
+{} couldn't be moved	No se pudo mover {}
+{} couldn't be copied	No se pudo copiar {}
+{} was copied, but the original couldn't be removed	{} se copió, pero no se pudo quitar el original
+Virtual machine	Máquina virtual
+Hardware	Hardware
+Software	Software
+Device	Dispositivo
+{}, {} free	{}, {} libres
+Charge	Carga
+Health	Estado
+{}% of original capacity	{} % de la capacidad original
+Capacity	Capacidad
+Charge cycles	Ciclos de carga
+Voltage	Voltaje
+Type	Tipo
+Wi-Fi MAC address	Dirección MAC de Wi-Fi
+MAC address	Dirección MAC
+IP addresses	Direcciones IP
+Model	Modelo
+Running for	Encendido desde hace
+Cores	Núcleos
+Architecture	Arquitectura
+Graphics driver	Controlador gráfico
+Mobile	Red móvil
+Modem	Módem
+Modem firmware	Firmware del módem
+Paired, but this device has nothing to use it with	Vinculado, pero este dispositivo no tiene cómo usarlo
+You may not change Bluetooth devices	No tienes permiso para cambiar los dispositivos Bluetooth
+This camera needs GStreamer: gst-launch-1.0	Esta cámara necesita GStreamer: gst-launch-1.0
+The camera doesn't start: {}	La cámara no arranca: {}
+The camera sends no pictures	La cámara no envía imágenes
+The camera stopped: {}	La cámara se detuvo: {}
+This camera needs {}	Esta cámara necesita {~}
+PipeWire's plugin for GStreamer	el complemento de PipeWire para GStreamer
+GStreamer's base plugins	los complementos básicos de GStreamer
+Its pictures can't be read	No se pueden leer sus imágenes
+Cameras only work on Linux	Las cámaras solo funcionan en Linux
+Your account isn't in the group video	Tu cuenta no está en el grupo video
+The camera doesn't open	La cámara no se abre
+No memory for the camera	No hay memoria para la cámara
+The camera doesn't stop	La cámara no se detiene
+Lift your finger and try again	Levanta el dedo e inténtalo de nuevo
+The reader was disconnected	El lector se desconectó
+The reader has no room left	El lector no tiene más espacio
+That finger is already added	Ese dedo ya está añadido
+The reader doesn't answer	El lector no responde
+The font couldn't be set: {}	No se pudo cambiar la fuente: {}
+You may not change networks	No tienes permiso para cambiar las redes
+It isn't saved any more	Ya no está guardada
+You may not read this password	No tienes permiso para leer esta contraseña
+Its password couldn't be read	No se pudo leer su contraseña
+There is no password saved for it	No hay ninguna contraseña guardada para ella
+The login service failed: {}	Falló el servicio de inicio de sesión: {~}
+No login service: {}	No hay servicio de inicio de sesión: {}
+Couldn't log in	No se pudo iniciar sesión
+Passwords can't be checked here: unix_chkpwd, a part of PAM, is missing	Aquí no se pueden comprobar contraseñas: falta unix_chkpwd, una parte de PAM
+Your account has no password. The command passwd sets one	Tu cuenta no tiene contraseña. El comando passwd pone una
+The picture can't be removed	No se puede quitar la imagen
+This needs sudo or doas	Hace falta sudo o doas
+Start the login name with a letter; use small letters, digits, - and _	Empieza el nombre de usuario con una letra; usa minúsculas, cifras, - y _
+Use a password of at least 4 characters	Usa una contraseña de al menos 4 caracteres
+That user can't be removed here	Ese usuario no se puede quitar aquí
+{}%, {}	{} %, {~}
+charging	cargando
+discharging	descargando
+not charging	sin cargar
+full	llena
+{} d {} h {} min	{} d {} h {} min
+{} d {} min	{} d {} min
+{} h {} min	{} h {} min
