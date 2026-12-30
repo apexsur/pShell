@@ -175,12 +175,11 @@ impl App for Monitor {
 			(DO, what) => {
 				if let Some(p) = self.asked.take().filter(|p| what != CANCEL && p.mine) {
 					let done = usage::end(&p, what == KILL);
-					let how = if done {
-						"was told to end"
+					self.said = if done {
+						format!("{} was told to end", p.name)
 					} else {
-						"can't be ended"
+						format!("{} can't be ended", p.name)
 					};
-					self.said = format!("{} {how}", p.name);
 					self.look(cx);
 				}
 			}
