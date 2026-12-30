@@ -609,6 +609,12 @@ impl Server {
 		] {
 			c.env(k, v);
 		}
+		if !self.s.has_chip() {
+			// GTK would pick it, and end because it can't show anything with it.
+			let was = std::env::var("GDK_DISABLE").unwrap_or_default();
+			let and = if was.is_empty() { "" } else { "," };
+			c.env("GDK_DISABLE", was + and + "vulkan");
+		}
 		c.env(MARK, &a.id);
 		c.envs(a.env.iter().map(|(k, v)| (*k, v.as_str())));
 		for k in ["DISPLAY", "QT_IM_MODULE", "QT_IM_MODULES", "GTK_IM_MODULE"] {
@@ -702,10 +708,11 @@ impl State {
 
 	/// Before another app starts: when memory is short, the one that was away longest is asked to close.
 	fn make_room(&mut self) {
-		let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m));
-		if !short {
-			return;
+		if std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m)) {
+			self.close_oldest();
 		}
+	}
+	fn close_oldest(&mut self) {
 		if let Some(id) = self
 			.tasks
 			.iter()
