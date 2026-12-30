@@ -377,11 +377,18 @@ fn kept(p: &Path, id: &str) -> (PathBuf, PathBuf) {
 		with(p, &format!(".absent-before-{id}")),
 	)
 }
+/// Also a link that leads nowhere.
+fn there_is(p: &Path) -> bool {
+	p.symlink_metadata().is_ok()
+}
 /// Keeps the user's original once, or notes that there was none.
 fn remember(p: &Path) -> io::Result<()> {
 	let (kept, none) = kept(p, ID);
-	if kept.exists() || none.exists() {
+	if there_is(&kept) || none.exists() {
 		Ok(())
+	} else if let Ok(to) = std::fs::read_link(p) {
+		// A theme that somebody linked to. The copy leads there too, as it is in the same folder.
+		std::os::unix::fs::symlink(to, kept)
 	} else if p.exists() {
 		std::fs::copy(p, kept).map(drop)
 	} else {
@@ -390,7 +397,7 @@ fn remember(p: &Path) -> io::Result<()> {
 }
 fn restore(p: &Path, id: &str) {
 	let (kept, none) = kept(p, id);
-	if kept.exists() {
+	if there_is(&kept) {
 		let _ = std::fs::rename(kept, p);
 	} else if none.exists() {
 		let _ = std::fs::remove_file(p);
@@ -443,12 +450,18 @@ fn merge(old: &str, sections: &[Section]) -> String {
 	}
 	lines.join("\n") + "\n"
 }
+/// What is in somebody's file, as far as it is text. One that can't be read isn't an empty one.
+fn text(p: &Path) -> io::Result<String> {
+	match std::fs::read(p) {
+		Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+		Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+		Err(e) => Err(e),
+	}
+}
 fn merge_file(p: &Path, sections: &[Section]) -> io::Result<()> {
+	let old = text(p)?;
 	remember(p)?;
-	put(
-		p,
-		&merge(&std::fs::read_to_string(p).unwrap_or_default(), sections),
-	)
+	put(p, &merge(&old, sections))
 }
 fn put(p: &Path, text: &str) -> io::Result<()> {
 	if std::fs::read_to_string(p).is_ok_and(|t| t == text) {
@@ -526,7 +539,7 @@ fn write_all(c: &Path, data: &Path, s: &Scheme, dark: bool, steel: bool) -> io::
 			c.join(v).join("gtk.css"),
 			format!("@import url(\"{ID}.css\");"),
 		);
-		let old = std::fs::read_to_string(&p).unwrap_or_default();
+		let old = text(&p)?;
 		if !old.contains(&line) {
 			remember(&p)?;
 			put(&p, &format!("{line}\n{old}"))?; // an import must come first
