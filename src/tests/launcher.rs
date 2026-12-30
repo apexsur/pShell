@@ -539,6 +539,83 @@ fn the_keyboard_can_stay_away() {
 	}
 }
 
+/// Notes, with this in its file, and where that is.
+fn with_notes(name: &str, texts: &[&str]) -> (Hand, std::path::PathBuf) {
+	let d = std::env::temp_dir().join(format!("pshell-{name}-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&d);
+	let all: Vec<_> = texts
+		.iter()
+		.map(|t| serde_json::json!({"text": t, "at": 1}))
+		.collect();
+	let file = d.join("apps/notes.json");
+	std::fs::create_dir_all(d.join("apps")).unwrap();
+	std::fs::write(&file, serde_json::Value::from(all).to_string()).unwrap();
+	let mut a = launcher(412, 869, 0, &[]);
+	a.l.cfg.file = d.join("settings.json");
+	(a, file)
+}
+fn first_note(file: &Path) -> String {
+	let all = std::fs::read_to_string(file).unwrap();
+	let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+	all[0]["text"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_note_is_what_was_typed() {
+	let (mut a, file) = with_notes("typed", &[]);
+	// From the widget, it begins a new one.
+	a.l.show("notes", "first");
+	a.wait(1.0);
+	let press = |a: &mut Hand, codes: &[u16]| {
+		for code in codes {
+			a.l.hard_key(*code, 1);
+			a.l.hard_key(*code, 0);
+		}
+		a.wait(1.0);
+	};
+	press(&mut a, &[50, 23, 38, 37]);
+	assert_eq!(first_note(&file), "milk");
+	// Back twice, and on.
+	press(&mut a, &[14, 14, 45]);
+	assert_eq!(first_note(&file), "mix");
+	std::fs::remove_dir_all(file.ancestors().nth(2).unwrap()).unwrap();
+}
+
+#[test]
+fn notes_lose_the_marks_that_got_into_them() {
+	let marked = "\u{2063}\u{2063}Milk\u{2063} and eggs";
+	let (mut a, file) = with_notes("marked", &[marked]);
+	let first = crate::native::notes::first(a.l.cfg.dir());
+	assert_eq!(first.as_deref(), Some("Milk and eggs"), "in the widget");
+	a.l.show("notes", "first");
+	a.wait(1.0);
+	let text = a.prefs().view.body.iter().find_map(|i| match i {
+		crate::native::Item::Field { text, .. } => Some(text.clone()),
+		_ => None,
+	});
+	assert_eq!(text.as_deref(), Some("Milk and eggs"));
+	std::fs::remove_dir_all(file.ancestors().nth(2).unwrap()).unwrap();
+}
+
+#[test]
+fn notes_are_never_translated() {
+	let (mut a, file) = with_notes("german", &["Monday"]);
+	a.l.cfg.all.insert("language".into(), "de".into());
+	a.l.reload();
+	a.l.show("notes", "");
+	a.wait(1.0);
+	let v = &a.prefs().view;
+	let label = v.body.iter().find_map(|i| match i {
+		crate::native::Item::Cells { list, .. } => Some(list[0].label.clone()),
+		_ => None,
+	});
+	assert_eq!(
+		(v.title.as_str(), label.as_deref()),
+		("Notizen", Some("Monday"))
+	);
+	std::fs::remove_dir_all(file.ancestors().nth(2).unwrap()).unwrap();
+}
+
 #[test]
 fn a_real_keyboard_comes_and_goes() {
 	for (show, down) in [("always", false), ("auto", true)] {
