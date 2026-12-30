@@ -702,10 +702,11 @@ impl State {
 
 	/// Before another app starts: when memory is short, the one that was away longest is asked to close.
 	fn make_room(&mut self) {
-		let short = std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m));
-		if !short {
-			return;
+		if std::fs::read_to_string("/proc/meminfo").is_ok_and(|m| is_short(&m)) {
+			self.close_oldest();
 		}
+	}
+	fn close_oldest(&mut self) {
 		if let Some(id) = self
 			.tasks
 			.iter()

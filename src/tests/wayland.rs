@@ -4,6 +4,7 @@
 mod client;
 mod nonsense;
 mod share;
+mod starting;
 mod typing;
 mod wishes;
 
