@@ -12,14 +12,50 @@ use std::os::fd::{AsFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use wayland_client::protocol::{
 	wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
-	wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_pointer::WlPointer, wl_registry,
+	wl_data_device::WlDataDevice, wl_data_device_manager::WlDataDeviceManager,
+	wl_data_offer::WlDataOffer, wl_data_source::WlDataSource, wl_keyboard::WlKeyboard, wl_output,
+	wl_output::WlOutput, wl_pointer::WlPointer, wl_region::WlRegion, wl_registry,
 	wl_registry::WlRegistry, wl_seat::WlSeat, wl_shm, wl_shm::WlShm, wl_shm_pool::WlShmPool,
 	wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface, wl_surface::WlSurface,
 	wl_touch::WlTouch,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+	wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
+	wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+	wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+	wp_fractional_scale_v1::WpFractionalScaleV1,
+};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+	zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
+use wayland_protocols::wp::primary_selection::zv1::client::{
+	zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+	zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+	zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1,
+	zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
+};
+use wayland_protocols::wp::text_input::zv3::client::{
+	zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
+};
+use wayland_protocols::wp::viewporter::client::{
+	wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
+use wayland_protocols::xdg::activation::v1::client::{
+	xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
+};
+use wayland_protocols::xdg::decoration::zv1::client::{
+	zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+	zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+};
+use wayland_protocols::xdg::dialog::v1::client::{
+	xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
+};
 use wayland_protocols::xdg::shell::client::{
 	xdg_popup::XdgPopup,
 	xdg_positioner::{Anchor, Gravity, XdgPositioner},
@@ -29,7 +65,28 @@ use wayland_protocols::xdg::shell::client::{
 	xdg_toplevel::XdgToplevel,
 	xdg_wm_base::XdgWmBase,
 };
-use wayland_server::ListeningSocket;
+use wayland_server::{ListeningSocket, Resource};
+
+/// The second version of the text field protocol, as Qt speaks it.
+#[allow(
+	dead_code,
+	non_camel_case_types,
+	unused,
+	non_upper_case_globals,
+	missing_docs,
+	clippy::all
+)]
+pub mod text2 {
+	use wayland_client;
+	use wayland_client::protocol::*;
+	pub mod __interfaces {
+		use wayland_client::protocol::__interfaces::*;
+		wayland_scanner::generate_interfaces!("data/protocols/text-input-unstable-v2.xml");
+	}
+	use self::__interfaces::*;
+	wayland_scanner::generate_client_code!("data/protocols/text-input-unstable-v2.xml");
+}
+use text2::{zwp_text_input_manager_v2::ZwpTextInputManagerV2, zwp_text_input_v2::ZwpTextInputV2};
 
 // --- the shell ----------------------------------------------------------
 
@@ -118,6 +175,21 @@ impl Shell {
 		}
 	}
 
+	/// The app ends, and the shell has noticed. It does when the connection closes, which can take a moment: a program
+	/// that another test starts just then has a copy of it at first.
+	pub fn ends(&mut self, app: App) {
+		let there = |s: &Shell| s.server.s.outputs.iter().filter(|o| o.is_alive()).count();
+		let (before, since) = (there(self), Instant::now());
+		assert_eq!(app.error(), None, "the shell has hung up already");
+		drop(app);
+		self.server.read();
+		while there(self) == before {
+			assert!(since.elapsed().as_secs() < 60, "the shell didn't notice");
+			std::thread::sleep(Duration::from_millis(1));
+			self.server.read();
+		}
+	}
+
 	/// What a phone shows now. Apps that can be seen may draw again.
 	pub fn picture(&mut self) -> Surface {
 		let s = &mut self.server.s;
@@ -133,9 +205,10 @@ impl Shell {
 
 pub struct Ears(Vec<Heard>);
 
-/// What an app can hear, each with the object it is about. Another protocol needs its objects here, and no more.
+/// What an app can hear, each with the object it is about. Another protocol needs its objects here, and no more. Behind
+/// an arrow is what the shell itself makes with the first event of an object, such as an offer to paste.
 macro_rules! hears {
-	($($name:ident: $i:ty),* $(,)?) => {
+	($($name:ident: $i:ty $(=> $child:ty)?),* $(,)?) => {
 		pub enum Heard { $($name($i, <$i as Proxy>::Event)),* }
 		impl std::fmt::Debug for Heard {
 			fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -153,27 +226,55 @@ macro_rules! hears {
 			) {
 				ears.0.push(Heard::$name(about.clone(), what));
 			}
+			$(wayland_client::event_created_child!(Ears, $i, [0 => ($child, ())]);)?
 		})*
 	};
 }
 hears!(
+	Activation: XdgActivationV1,
 	Buffer: WlBuffer,
 	Callback: WlCallback,
 	Compositor: WlCompositor,
+	Decoration: ZxdgToplevelDecorationV1,
+	Decorations: ZxdgDecorationManagerV1,
+	Device: WlDataDevice => WlDataOffer,
+	DeviceManager: WlDataDeviceManager,
+	Dialog: XdgDialogV1,
+	Dialogs: XdgWmDialogV1,
+	Inhibitor: ZwpIdleInhibitorV1,
+	Inhibitors: ZwpIdleInhibitManagerV1,
 	Keyboard: WlKeyboard,
+	Mark: ZwpPrimarySelectionSourceV1,
+	MarkDevice: ZwpPrimarySelectionDeviceV1 => ZwpPrimarySelectionOfferV1,
+	MarkManager: ZwpPrimarySelectionDeviceManagerV1,
+	MarkOffer: ZwpPrimarySelectionOfferV1,
+	Offer: WlDataOffer,
 	Output: WlOutput,
 	Pointer: WlPointer,
 	Popup: XdgPopup,
 	Positioner: XdgPositioner,
+	Region: WlRegion,
 	Registry: WlRegistry,
+	Scale: WpFractionalScaleV1,
+	Scales: WpFractionalScaleManagerV1,
 	Seat: WlSeat,
+	Shape: WpCursorShapeDeviceV1,
+	Shapes: WpCursorShapeManagerV1,
 	Shm: WlShm,
 	ShmPool: WlShmPool,
+	Source: WlDataSource,
 	Subcompositor: WlSubcompositor,
 	Subsurface: WlSubsurface,
 	Surface: WlSurface,
+	Text: ZwpTextInputV3,
+	Text2: ZwpTextInputV2,
+	Texts: ZwpTextInputManagerV3,
+	Texts2: ZwpTextInputManagerV2,
+	Token: XdgActivationTokenV1,
 	Toplevel: XdgToplevel,
 	Touch: WlTouch,
+	Viewport: WpViewport,
+	Viewporter: WpViewporter,
 	WmBase: XdgWmBase,
 	XdgSurface: XdgSurface,
 );
