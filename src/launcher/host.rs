@@ -305,8 +305,7 @@ impl Launcher {
 		let Some(since) = since.filter(|s| *s < now) else {
 			return;
 		};
-		let text =
-			std::fs::read_to_string(self.cfg.dir().join("apps/calendar.json")).unwrap_or_default();
+		let text = native::kept(self.cfg.dir(), "calendar").unwrap_or_default();
 		// What is to do today, once in the morning.
 		let nine = now.date().and_hms_opt(9, 0, 0).unwrap_or(now);
 		if since < nine && nine <= now {

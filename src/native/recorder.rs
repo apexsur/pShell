@@ -4,6 +4,7 @@
 use super::storage::{self as disk, Kind, Order};
 use super::*;
 use crate::services::player::{self, From, Song};
+use crate::tongue::{mine, say, with};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -119,7 +120,9 @@ impl Drop for Taking {
 impl Recorder {
 	fn list(&mut self) {
 		self.all = disk::listing(&folder(), Order::Name, false, "").unwrap_or_default();
-		self.all.retain(|e| e.kind != Kind::Folder);
+		// What is recorded just now is no recording yet.
+		let now = self.now.as_ref().map(|t| &t.file);
+		(self.all).retain(|e| e.kind != Kind::Folder && Some(&e.path) != now);
 		self.all.sort_by_key(|e| std::cmp::Reverse(e.at));
 	}
 }
@@ -152,9 +155,7 @@ impl App for Recorder {
 		v.body.extend(self.all.iter().enumerate().map(|(i, e)| {
 			Item::Row(Row {
 				glyph: "mic",
-				title: (e.path.file_stem().unwrap_or_default())
-					.to_string_lossy()
-					.into_owned(),
+				title: mine(e.path.file_stem().unwrap_or_default().to_string_lossy()),
 				// One channel, 48000 times a second, two bytes each.
 				sub: long(Duration::from_secs(e.size.saturating_sub(44) / 96_000)),
 				end: End::Buttons(vec![("delete", (DELETE, i as i64))]),
@@ -201,10 +202,10 @@ impl App for Recorder {
 					let title = e.path.file_stem().unwrap_or_default().to_string_lossy();
 					let song = Song {
 						title: title.into_owned(),
-						artist: "Recorder".into(),
+						artist: say("Recorder"),
 						from: From::File(e.path.clone()),
 					};
-					self.said = format!("Playing {}", song.title);
+					self.said = with("Playing {}", &song.title);
 					player::play(vec![song], 0);
 				}
 			}

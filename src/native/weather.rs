@@ -313,8 +313,7 @@ impl Kept {
 }
 /// The last answer, if it is about this place.
 fn last(dir: &Path, p: &Place) -> Option<Report> {
-	let text = std::fs::read_to_string(dir.join("apps/weather-last.json")).ok()?;
-	let v: Value = serde_json::from_str(&text).ok()?;
+	let v: Value = serde_json::from_str(&kept(dir, "weather-last")?).ok()?;
 	let of = Place::read(&v["place"])?;
 	Report::read(&v["report"], v["at"].as_i64()?).filter(|_| of.same(p))
 }
@@ -338,7 +337,7 @@ pub struct Glance {
 	pub days: Vec<(String, Sky, String, String)>,
 }
 pub fn glance(dir: &Path) -> Option<Glance> {
-	let k = Kept::read(&std::fs::read_to_string(dir.join("apps/weather.json")).ok()?)?;
+	let k = Kept::read(&kept(dir, "weather")?)?;
 	let p = k.places.get(k.now)?;
 	let r = last(dir, p)?;
 	// A forecast has the hour that is now, also when the answer is from this morning.
@@ -384,8 +383,7 @@ pub fn freshen(dir: &Path) {
 	if still() {
 		return;
 	}
-	let text = std::fs::read_to_string(dir.join("apps/weather.json")).ok();
-	let Some(p) = text
+	let Some(p) = kept(dir, "weather")
 		.and_then(|t| Kept::read(&t))
 		.and_then(|k| k.places.get(k.now).cloned())
 	else {
