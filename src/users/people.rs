@@ -329,6 +329,31 @@ fn people_not_services() {
 	assert_eq!(login("2 Zoë Müller"), "zoemuller");
 }
 
+/// Whatever is in there, the others can still log in.
+#[cfg(test)]
+#[test]
+fn a_strange_account_hides_nobody() {
+	let names = |s: &str| -> Vec<_> { read(s, "ann").into_iter().map(|p| p.full).collect() };
+	let ann = "ann:x:1000:1000:Ann Lee:/home/ann:/bin/bash\n";
+	assert_eq!(
+		names(&format!("{ann}half a line\n\n+::::::\n")),
+		["Ann Lee"]
+	);
+	let elise = "élise:x:1001:1001::/home/élise:/bin/sh\n";
+	assert_eq!(names(&format!("{ann}{elise}")), ["Ann Lee", "Élise"]);
+	assert_eq!(
+		names(&format!("{ann}:x:1001:1001::/:/bin/sh\n")),
+		["Ann Lee"]
+	);
+	// Written on an old system, where ü was a single byte.
+	let file = std::env::temp_dir().join(format!("pshell-passwd-{}", std::process::id()));
+	let bo = b"bo:x:1001:1001:Bo M\xfcller:/home/bo:/bin/sh\n";
+	std::fs::write(&file, [ann.as_bytes(), bo].concat()).unwrap();
+	let there = names(&passwd(&file));
+	std::fs::remove_file(&file).unwrap();
+	assert_eq!(there, ["Ann Lee", "Bo M\u{fffd}ller"]);
+}
+
 /// With a stand-in for doas, which asks on its terminal as the real one does.
 #[cfg(test)]
 #[test]

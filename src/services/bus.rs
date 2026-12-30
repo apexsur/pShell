@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The bus of the system, with NetworkManager, BlueZ and others on it. A test has none: nothing that it does may reach
-//! the real ones.
+//! The bus of the system, with NetworkManager, BlueZ and others on it. A test brings a bus of its own, with services
+//! that it made up. Without that it has none: nothing that a test does may reach the real ones.
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
@@ -50,33 +50,57 @@ mod linux {
 	#[cfg(test)]
 	pub mod pretend {
 		use super::*;
-		use std::cell::Cell;
+		use std::cell::RefCell;
+		use std::os::unix::net::UnixStream;
+		use std::sync::Arc;
 
-		#[derive(Clone, Copy, Default)]
+		/// Puts the services onto the other end of a connection.
+		type Serve = Arc<dyn Fn(Builder<'static>) -> Result<Builder<'static>> + Send + Sync>;
+		#[derive(Clone, Default)]
 		pub enum Bus {
 			#[default]
 			None,
+			Pretend(Serve),
 			/// Where `DBUS_SYSTEM_BUS_ADDRESS` says.
 			Real,
 		}
-		thread_local!(static BUS: Cell<Bus> = const { Cell::new(Bus::None) });
+		thread_local!(static BUS: RefCell<Bus> = const { RefCell::new(Bus::None) });
 
+		/// From now on this test talks to these services. Each connection gets its own, so they share what they know.
+		pub fn plug(
+			serve: impl Fn(Builder<'static>) -> Result<Builder<'static>> + Send + Sync + 'static,
+		) {
+			BUS.set(Bus::Pretend(Arc::new(serve)));
+		}
 		/// For tests that somebody runs by hand, or on a bus with tests/fakes.py.
 		pub fn real() {
 			BUS.set(Bus::Real);
 		}
 		pub fn here() -> Bus {
-			BUS.get()
+			BUS.with_borrow(Clone::clone)
 		}
 		impl Bus {
+			/// This thread belongs to the same test.
+			pub fn stay(self) {
+				BUS.set(self);
+			}
 			pub fn connect(&self) -> Result<Connection> {
 				self.builder()?.build()
 			}
 			pub fn builder(&self) -> Result<Builder<'static>> {
-				match self {
-					Bus::None => Err(zbus::Error::InterfaceNotFound),
-					Bus::Real => Builder::system(),
-				}
+				let serve = match self {
+					Bus::None => return Err(zbus::Error::InterfaceNotFound),
+					Bus::Real => return Builder::system(),
+					Bus::Pretend(s) => s.clone(),
+				};
+				let (theirs, ours) = UnixStream::pair()?;
+				// Each end waits for the other to say who it is. Theirs stays for as long as ours does.
+				std::thread::spawn(move || -> Result<()> {
+					let b = Builder::async_io_unix_stream(theirs).server(zbus::Guid::generate())?;
+					serve(b.p2p())?.build()?.closed();
+					Ok(())
+				});
+				Ok(Builder::async_io_unix_stream(ours).p2p())
 			}
 		}
 	}
