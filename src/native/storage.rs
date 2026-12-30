@@ -474,6 +474,15 @@ pub fn make(folder: &Path, name: &str) -> bool {
 	fits(name) && std::fs::create_dir(folder.join(name)).is_ok()
 }
 
+/// The address of a file, as the settings and other programs write it.
+pub fn url(p: &Path) -> String {
+	format!("file://{}", p.to_string_lossy().replace(' ', "%20"))
+}
+/// The file at such an address. None for everything that isn't on this device.
+pub fn from_url(url: &str) -> Option<PathBuf> {
+	Some(url.strip_prefix("file://")?.replace("%20", " ").into())
+}
+
 /// Into the trash of its drive, as other programs do it (the freedesktop.org trash specification).
 pub fn trash(p: &Path) -> io::Result<()> {
 	let data = xdg("XDG_DATA_HOME", ".local/share");

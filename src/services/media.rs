@@ -2,9 +2,8 @@
 //! What is playing, from any app that speaks MPRIS.
 
 use crate::launcher::Media;
-use crate::native::{Pic, pictures};
+use crate::native::{Pic, pictures, storage};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zbus::blocking::{Connection, MessageIterator, Proxy, fdo::DBusProxy};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
@@ -117,9 +116,7 @@ impl Players {
 	fn picture(&self, url: &str) -> Option<Pic> {
 		let mut last = self.art.lock().ok()?;
 		if last.0 != url {
-			let file = url
-				.strip_prefix("file://")
-				.map(|f| PathBuf::from(f.replace("%20", " ")));
+			let file = storage::from_url(url);
 			*last = (
 				url.into(),
 				file.and_then(|f| pictures::square(&f, 144))
