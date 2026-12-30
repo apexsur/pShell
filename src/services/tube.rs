@@ -6,7 +6,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::web;
@@ -40,6 +40,9 @@ pub struct Details {
 pub const DIRECT: &str = "direct";
 
 static SERVER: Mutex<String> = Mutex::new(String::new());
+/// All tests share the servers, so those that change them take turns.
+#[cfg(test)]
+pub static ALONE: Mutex<()> = Mutex::new(());
 
 /// The servers to ask, as Settings has them: see [`servers`].
 pub fn set_server(s: &str) {
@@ -109,7 +112,10 @@ fn server() -> Result<String, String> {
 }
 
 pub fn get(url: &str) -> Result<Value, String> {
-	let o = web::ask(url).map_err(|_| "curl is needed to reach the server.".to_string())?;
+	let o = web::ask(url).map_err(|e| match e.kind() {
+		std::io::ErrorKind::InvalidInput => "The server could not be reached.",
+		_ => "curl is needed to reach the server.",
+	})?;
 	if !o.status.success() {
 		let reason = match o.status.code() {
 			Some(6) => "The server name could not be resolved.",
@@ -163,7 +169,7 @@ pub fn search(q: &str) -> Result<Vec<Video>, String> {
 
 pub fn search_at(s: &str, q: &str) -> Result<Vec<Video>, String> {
 	if s == DIRECT {
-		let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true, false)?;
+		let value = yt_dlp(&format!("ytsearch20:{}", q.trim()), true, None)?;
 		return Ok(direct_list(&value));
 	}
 	any(s, |s| search_one(s, q))
@@ -194,19 +200,20 @@ fn provider_errors(invidious: Result<Value, String>, piped: Result<Value, String
 	format!("Invidious: {} Piped: {}", reason(invidious), reason(piped))
 }
 
-/// Where the sound of a video can be downloaded: AAC in MP4, which the player decodes.
-pub fn audio(id: &str) -> Result<String, String> {
+/// Where the sound of a video can be downloaded: AAC in MP4, which the player decodes. Until nobody waits for it any
+/// more.
+pub fn audio(id: &str, gone: &AtomicBool) -> Result<String, String> {
 	// A song of the queue: a search meanwhile doesn't stop the music.
-	details(&server()?, id, true)?
+	details(&server()?, id, Some(gone))?
 		.audio
 		.ok_or_else(|| "This video has no sound that can be played here.".into())
 }
 
 /// A video's page: what it is, and where its picture and sound are.
 pub fn details_at(s: &str, id: &str) -> Result<Details, String> {
-	details(s, id, false)
+	details(s, id, None)
 }
-fn details(s: &str, id: &str, patient: bool) -> Result<Details, String> {
+fn details(s: &str, id: &str, patient: Option<&AtomicBool>) -> Result<Details, String> {
 	if s == DIRECT {
 		let url = youtube_url(id).ok_or("Invalid YouTube video ID.")?;
 		let value = yt_dlp(&url, false, patient)?;
@@ -260,12 +267,21 @@ const LONGEST: Duration = Duration::from_secs(90);
 
 /// Runs yt-dlp, one at a time: each takes much memory, and several at once can bring a small phone down.
 /// Who asks next ends the one before, whose answer nobody waits for any more. The `patient` wait for their
-/// turn instead, and are left to finish.
-fn alone(mut cmd: Command, patient: bool, longest: Duration) -> Result<Output, String> {
+/// turn instead, and are left to finish, unless this says that nobody waits for them either.
+fn alone(
+	mut cmd: Command,
+	patient: Option<&AtomicBool>,
+	longest: Duration,
+) -> Result<Output, String> {
 	static TURN: Mutex<()> = Mutex::new(());
 	static NEWEST: AtomicU64 = AtomicU64::new(0);
-	let mine = (!patient).then(|| NEWEST.fetch_add(1, Ordering::SeqCst) + 1);
-	let old = || mine.is_some_and(|m| m != NEWEST.load(Ordering::SeqCst));
+	let mine = patient
+		.is_none()
+		.then(|| NEWEST.fetch_add(1, Ordering::SeqCst) + 1);
+	let old = || match patient {
+		Some(gone) => gone.load(Ordering::SeqCst),
+		None => mine.is_some_and(|m| m != NEWEST.load(Ordering::SeqCst)),
+	};
 	let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
 	if old() {
 		return Err(LATER.into());
@@ -317,7 +333,7 @@ fn alone(mut cmd: Command, patient: bool, longest: Duration) -> Result<Output, S
 }
 const LATER: &str = "Something else was asked for meanwhile.";
 
-fn yt_dlp(input: &str, search: bool, patient: bool) -> Result<Value, String> {
+fn yt_dlp(input: &str, search: bool, patient: Option<&AtomicBool>) -> Result<Value, String> {
 	let mut cmd = Command::new("yt-dlp");
 	cmd.args([
 		"--ignore-config",
@@ -680,6 +696,7 @@ mod tests {
 			]
 		);
 		assert!(any("https://down.example", ask).unwrap_err() == "HTTP 502");
+		let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
 		set_server("https://a.example, nonsense");
 		assert!(server().is_err());
 		set_server("ftp://nope");
@@ -698,20 +715,31 @@ fn one_yt_dlp_at_a_time() {
 	};
 	let long = Duration::from_secs(20);
 	let start = Instant::now();
-	let first = std::thread::spawn(move || alone(sh("sleep 15 & sleep 15"), false, long));
+	let first = std::thread::spawn(move || alone(sh("sleep 15 & sleep 15"), None, long));
 	std::thread::sleep(Duration::from_millis(400));
-	let o = alone(sh("echo two"), false, long).unwrap();
+	let o = alone(sh("echo two"), None, long).unwrap();
 	assert_eq!(o.stdout, b"two\n");
 	assert_eq!(first.join().unwrap().unwrap_err(), LATER);
 	// One that waits for its turn is left to finish.
-	let song = std::thread::spawn(move || alone(sh("sleep 1; echo song"), true, long));
+	static GONE: AtomicBool = AtomicBool::new(false);
+	let song = std::thread::spawn(move || alone(sh("sleep 1; echo song"), Some(&GONE), long));
 	std::thread::sleep(Duration::from_millis(400));
-	assert!(alone(sh("true"), false, long).unwrap().status.success());
+	assert!(alone(sh("true"), None, long).unwrap().status.success());
 	assert_eq!(song.join().unwrap().unwrap().stdout, b"song\n");
-	let e = alone(sh("sleep 15"), false, Duration::from_millis(100)).unwrap_err();
+	let e = alone(sh("sleep 15"), None, Duration::from_millis(100)).unwrap_err();
 	assert!(e.contains("too long"));
 	assert!(
 		start.elapsed() < Duration::from_secs(12),
 		"nothing was waited for"
+	);
+	// Unless nobody wants that song any more.
+	let song = std::thread::spawn(move || alone(sh("sleep 15"), Some(&GONE), long));
+	std::thread::sleep(Duration::from_millis(400));
+	GONE.store(true, Ordering::SeqCst);
+	let start = Instant::now();
+	assert_eq!(song.join().unwrap().unwrap_err(), LATER);
+	assert!(
+		start.elapsed() < Duration::from_secs(5),
+		"it was waited for"
 	);
 }

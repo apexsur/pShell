@@ -8,6 +8,7 @@ use crate::services::web;
 use crate::tongue::mine;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 const OPEN: u16 = 1;
 const WATCH: u16 = 2;
@@ -232,7 +233,7 @@ impl Flick {
 			let file = dir.join(format!("{}.jpg", id.replace(['/', '.'], "_")));
 			if !file.exists() {
 				let _ = std::fs::create_dir_all(&dir);
-				web::save(&url, &file, 15);
+				web::save(&url, &file, 15, &AtomicBool::new(false));
 			}
 			Thumb(id, pictures::square(&file, SMALL))
 		});
