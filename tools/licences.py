@@ -79,20 +79,15 @@ def libraries():
 				["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]
 			)
 		)
-		nodes = {n["id"]: n for n in data["resolve"]["nodes"]}
-		all_ = {p["id"]: p for p in data["packages"]}
-		todo, seen = [data["resolve"]["root"]], set()
-		while todo:
-			i = todo.pop()
-			if i in seen:
-				continue
-			seen.add(i)
-			for d in nodes[i]["deps"]:
-				macro = any("proc-macro" in t["kind"] for t in all_[d["pkg"]]["targets"])
-				if not macro and any(k["kind"] is None for k in d["dep_kinds"]):
-					todo.append(d["pkg"])
-		# Ours, under the program's own licence: pshell-kit and the apps that come with the shell.
-		found.update((i, all_[i]) for i in seen if i != data["resolve"]["root"] and all_[i]["name"] not in OURS)
+		# Metadata adds up what the program and its tests switch on in a library. The tree keeps them apart.
+		tree = ["cargo", "tree", "--locked", "--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}"]
+		lines = subprocess.check_output([*tree, "--target", target], text=True).splitlines()
+		linked = {tuple(line.split()[:2]) for line in lines if line}
+		for p in data["packages"]:
+			# Ours, under the program's own licence: pshell-kit and the apps that come with the shell.
+			ours = p["id"] == data["resolve"]["root"] or p["name"] in OURS
+			if (p["name"], "v" + p["version"]) in linked and not ours:
+				found[p["id"]] = p
 	return sorted(found.values(), key=lambda p: (p["name"], p["version"]))
 
 
@@ -178,4 +173,5 @@ def main():
 		sys.exit("packaging/licences.txt is out of date: run tools/licences.py")
 
 
-main()
+if __name__ == "__main__":
+	main()
