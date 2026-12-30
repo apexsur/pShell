@@ -75,15 +75,15 @@ fn start() -> Player {
 	Player { state, send }
 }
 #[cfg(not(test))]
-fn player() -> &'static Player {
-	static P: std::sync::OnceLock<Player> = std::sync::OnceLock::new();
-	P.get_or_init(start)
+fn player() -> Arc<Player> {
+	static P: std::sync::OnceLock<Arc<Player>> = std::sync::OnceLock::new();
+	P.get_or_init(|| Arc::new(start())).clone()
 }
-/// Each test has its own.
+/// Each test has its own, which ends with it.
 #[cfg(test)]
-fn player() -> &'static Player {
-	thread_local!(static P: &'static Player = Box::leak(Box::new(start())));
-	P.with(|p| *p)
+fn player() -> Arc<Player> {
+	thread_local!(static P: Arc<Player> = Arc::new(start()));
+	P.with(Arc::clone)
 }
 
 pub fn state() -> State {
