@@ -283,7 +283,7 @@ fn babble(mut sh: Shell, seed: u64, words: usize) {
 			b = Babbler::new(&mut sh);
 		}
 	}
-	drop(b);
+	sh.ends(b.app);
 	good.show(&win, (300, 200), !0);
 	sh.talk(&mut good);
 	assert_eq!(good.error(), None);
