@@ -194,6 +194,9 @@ fn hand_on(
 		(s.seen.is_none(), shoot)
 	};
 	if let Some(to) = shoot {
+		// The one before may have got this name meanwhile, when both are of the same second.
+		let (folder, name) = (to.parent(), to.file_name().unwrap_or_default());
+		let to = crate::native::storage::free_name(folder.unwrap_or(&to), &name.to_string_lossy());
 		// As others see it, also from the front.
 		let r = (raw.surface(1).ok_or("the picture is broken".to_owned()))
 			.and_then(|s| save(&turned(s, cam.turns, false), &to))

@@ -91,6 +91,12 @@ pub fn memory_now() -> Option<(u64, u64)> {
 	(m.1 > 0).then_some(m)
 }
 
+/// What the kernel says about one program. It cuts long names, also in the middle of a letter such as ä.
+fn stat_of(p: &Path) -> String {
+	let all = std::fs::read(p.join("stat")).unwrap_or_default();
+	String::from_utf8_lossy(&all).into_owned()
+}
+
 /// The name, the ticks and the pages in memory. The name may have spaces and brackets of its own.
 fn process(stat: &str) -> Option<(String, u64, u64)> {
 	let (a, b) = (stat.find('(')?, stat.rfind(')')?);
@@ -131,7 +137,7 @@ impl Counter {
 			let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
 				continue;
 			};
-			let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+			let stat = stat_of(&e.path());
 			let Some((name, t, pages)) = process(&stat) else {
 				continue;
 			};
@@ -170,7 +176,7 @@ impl Counter {
 
 /// Asks a program to end; `now` doesn't ask. Only one that is still the same: numbers are used again.
 pub fn end(p: &Process, now: bool) -> bool {
-	let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.id)).unwrap_or_default();
+	let stat = stat_of(Path::new(&format!("/proc/{}", p.id)));
 	let same = process(&stat).is_some_and(|s| s.0 == p.name);
 	let own = p.id <= 1 || p.id == std::process::id() as i32;
 	let how = if now { libc::SIGKILL } else { libc::SIGTERM };
