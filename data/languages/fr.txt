@@ -974,6 +974,7 @@ Your places	Vos lieux
 Units	Unités
 Asking for the weather…	Récupération de la météo…
 Feels like {}	Ressenti {}
+between {} and {}	entre {} et {}
 Next hours	Prochaines heures
 Now	Maintenant
 Wind	Vent

@@ -30,5 +30,6 @@ pub mod tray;
 pub mod tube;
 pub mod usage;
 pub mod usb;
+pub mod web;
 pub mod wifi;
 pub mod words;

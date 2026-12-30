@@ -2,11 +2,11 @@
 //! Plays music: decodes it here, with symphonia, and hands the sound to `pw-cat`, `pacat` or
 //! `aplay`, so the shell links to no sound library. It lives on after the Music app is closed.
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
@@ -62,18 +62,26 @@ struct Player {
 	send: Sender<Do>,
 }
 
+fn start() -> Player {
+	let state = Arc::new(Mutex::new(State::default()));
+	let (send, todo) = channel();
+	let s = state.clone();
+	std::thread::Builder::new()
+		.name("player".into())
+		.spawn(move || run(s, todo))
+		.expect("a thread");
+	Player { state, send }
+}
+#[cfg(not(test))]
 fn player() -> &'static Player {
-	static P: OnceLock<Player> = OnceLock::new();
-	P.get_or_init(|| {
-		let state = Arc::new(Mutex::new(State::default()));
-		let (send, todo) = channel();
-		let s = state.clone();
-		std::thread::Builder::new()
-			.name("player".into())
-			.spawn(move || run(s, todo))
-			.expect("a thread");
-		Player { state, send }
-	})
+	static P: std::sync::OnceLock<Player> = std::sync::OnceLock::new();
+	P.get_or_init(start)
+}
+/// Each test has its own.
+#[cfg(test)]
+fn player() -> &'static Player {
+	thread_local!(static P: &'static Player = Box::leak(Box::new(start())));
+	P.with(|p| *p)
 }
 
 pub fn state() -> State {
@@ -198,16 +206,7 @@ fn fetch(from: &From) -> Result<PathBuf, String> {
 			let url = super::tube::audio(id)?;
 			std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 			let part = file.with_extension("part");
-			let ok = Command::new("curl")
-				.args(["-fsSL", "--max-time", "600", "-o"])
-				.arg(&part)
-				.arg(&url)
-				.stdin(Stdio::null())
-				.stderr(Stdio::null())
-				.status()
-				.map(|s| s.success())
-				.unwrap_or(false);
-			if !ok {
+			if !super::web::save(&url, &part, 600) {
 				let _ = std::fs::remove_file(&part);
 				return Err("The song couldn't be downloaded.".into());
 			}
@@ -217,8 +216,31 @@ fn fetch(from: &From) -> Result<PathBuf, String> {
 	}
 }
 
+/// Where the sound goes, 16 bits a sample.
+trait Speaker {
+	/// Waits while the sound before it plays: that keeps the time.
+	fn play(&mut self, sound: &[u8]) -> io::Result<()>;
+	/// After what it still has, or at once.
+	fn end(self: Box<Self>, at_once: bool);
+}
+struct Program(Child, ChildStdin);
+impl Speaker for Program {
+	fn play(&mut self, sound: &[u8]) -> io::Result<()> {
+		self.1.write_all(sound)
+	}
+	fn end(self: Box<Self>, at_once: bool) {
+		let Program(mut program, sound) = *self;
+		drop(sound);
+		if at_once {
+			let _ = program.kill();
+		}
+		let _ = program.wait();
+	}
+}
+
 /// The program that plays raw sound, given its rate and channels.
-fn output(rate: u32, channels: usize) -> Option<Child> {
+#[cfg_attr(test, allow(dead_code))]
+fn output(rate: u32, channels: usize) -> Option<Box<dyn Speaker>> {
 	let (r, c) = (rate.to_string(), channels.to_string());
 	let tries: [Vec<String>; 3] = [
 		[
@@ -249,16 +271,22 @@ fn output(rate: u32, channels: usize) -> Option<Child> {
 			.to_vec(),
 	];
 	tries.iter().find_map(|t| {
-		Command::new(&t[0])
+		let mut c = Command::new(&t[0])
 			.args(&t[1..])
 			.env("PIPEWIRE_PROPS", "{ application.name = Music }")
 			.stdin(Stdio::piped())
 			.stdout(Stdio::null())
 			.stderr(Stdio::null())
 			.spawn()
-			.ok()
+			.ok()?;
+		let sound = c.stdin.take()?;
+		Some(Box::new(Program(c, sound)) as Box<dyn Speaker>)
 	})
 }
+#[cfg(not(test))]
+use output as speaker;
+#[cfg(test)]
+use pretend::speaker;
 
 /// Plays one file to its end. Gives back what was asked meanwhile that ends it.
 fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<Do>, String> {
@@ -301,9 +329,8 @@ fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<
 	let mut decoder = symphonia::default::get_codecs()
 		.make(p, &DecoderOptions::default())
 		.map_err(bad)?;
-	let mut out = output(rate, channels)
+	let mut out = speaker(rate, channels)
 		.ok_or("No way to play sound was found: install PipeWire or PulseAudio.")?;
-	let mut pipe = out.stdin.take().ok_or("No way to play sound.")?;
 	set(state, |s| (s.loading, s.len) = (false, len));
 	let mut played = 0u64;
 	let mut paused = false;
@@ -357,19 +384,38 @@ fn one(file: &Path, state: &Mutex<State>, todo: &Receiver<Do>) -> Result<Option<
 		}
 		b.copy_interleaved_ref(audio);
 		let bytes: Vec<u8> = b.samples().iter().flat_map(|v| v.to_le_bytes()).collect();
-		// Blocks while the sound before it plays: that keeps the time.
-		if pipe.write_all(&bytes).is_err() {
-			let _ = out.kill();
+		if out.play(&bytes).is_err() {
+			out.end(true);
 			return Err("The sound stopped.".into());
 		}
 		played += (b.samples().len() / channels.max(1)) as u64;
 		set(state, |s| s.pos = played as f64 / rate as f64);
 	};
-	drop(pipe);
-	if end.is_some() {
-		// Asked to stop or change: now, not after what is still buffered.
-		let _ = out.kill();
-	}
-	let _ = out.wait();
+	// Asked to stop or change: now, not after what is still buffered.
+	out.end(end.is_some());
 	Ok(end)
+}
+
+/// A loudspeaker nobody hears, for tests. It takes as long as a real one.
+#[cfg(test)]
+pub mod pretend {
+	use super::*;
+	use std::time::Duration;
+
+	struct Silent {
+		/// Bytes in a second.
+		speed: usize,
+	}
+	impl Speaker for Silent {
+		fn play(&mut self, sound: &[u8]) -> io::Result<()> {
+			let t = sound.len() as f64 / self.speed as f64;
+			std::thread::sleep(Duration::from_secs_f64(t));
+			Ok(())
+		}
+		fn end(self: Box<Self>, _: bool) {}
+	}
+	pub(super) fn speaker(rate: u32, channels: usize) -> Option<Box<dyn Speaker>> {
+		let speed = rate as usize * channels * 2;
+		Some(Box::new(Silent { speed }))
+	}
 }
