@@ -224,6 +224,8 @@ struct Surf {
 	frames: Vec<WlCallback>,
 	scale: i32,
 	view: View,
+	/// What made it something that can be a window or a menu, and hears of mistakes with those.
+	base: Option<XdgWmBase>,
 	/// It was told on which screen it is.
 	told: bool,
 	/// The part that counts as the window. The rest is shadow.
@@ -325,6 +327,8 @@ struct TextInput {
 	wanted: Option<bool>,
 	commits: u32,
 	sort: Sort,
+	/// It became another sort, and the keyboard doesn't know yet.
+	turned: bool,
 }
 
 pub struct State {
@@ -422,6 +426,12 @@ fn keymap(layout: Option<&str>) -> Option<(OwnedFd, u32)> {
 	f.write_all(text.as_bytes()).ok()?;
 	f.write_all(&[0]).ok()?;
 	Some((f.into(), text.len() as u32 + 1))
+}
+
+/// A place or a length that an app has said. Beyond any screen, it makes no difference how far: so several of them can be
+/// added up, whatever the scale is.
+fn near(n: i32) -> i32 {
+	n.clamp(-1 << 20, 1 << 20)
 }
 
 /// The key that makes this character on a US keyboard, and whether with shift.
@@ -1937,6 +1947,7 @@ impl Dispatch<WlCompositor, ()> for State {
 						frames: vec![],
 						scale: 1,
 						view: View::default(),
+						base: None,
 						told: false,
 						geometry: None,
 						takes: None,
@@ -2055,7 +2066,7 @@ impl Dispatch<WlSubcompositor, ()> for State {
 	fn request(
 		st: &mut State,
 		_: &Client,
-		_: &WlSubcompositor,
+		res: &WlSubcompositor,
 		r: wl_subcompositor::Request,
 		_: &(),
 		_: &DisplayHandle,
@@ -2068,6 +2079,14 @@ impl Dispatch<WlSubcompositor, ()> for State {
 		} = r
 		{
 			let (s, p) = (surface.id(), parent.id());
+			// Everything that draws follows the parts of parts, so there must be no way round in a circle.
+			use wl_subcompositor::Error;
+			if st.taken(&s) {
+				return res.post_error(Error::BadSurface, "it is something else already");
+			}
+			if st.within(&p, &s) {
+				return res.post_error(Error::BadParent, "nothing is a part of itself");
+			}
 			init.init(id, s.clone());
 			let task = st.surfs.get(&p).map_or(0, |p| p.task);
 			if let Some(x) = st.surfs.get_mut(&s) {
@@ -2104,7 +2123,7 @@ impl Dispatch<WlSubsurface, ObjectId> for State {
 					..
 				}) = st.surfs.get_mut(id)
 				{
-					*at = (x, y);
+					*at = (near(x), near(y));
 				}
 				let after = st.all_of(id);
 				if st.seen(id) {
@@ -2289,7 +2308,7 @@ impl Dispatch<WlPointer, ()> for State {
 			&& st.points(&p.id())
 		{
 			match surface {
-				Some(s) => st.look.picture(s.id(), (hotspot_x, hotspot_y)),
+				Some(s) => (st.look).picture(s.id(), (near(hotspot_x), near(hotspot_y))),
 				None => st.look.set(Shape::Hidden),
 			}
 		}
@@ -2465,9 +2484,9 @@ impl Dispatch<WlDataOffer, Copied> for State {
 
 impl Dispatch<XdgWmBase, ()> for State {
 	fn request(
-		_: &mut State,
+		st: &mut State,
 		_: &Client,
-		_: &XdgWmBase,
+		res: &XdgWmBase,
 		r: xdg_wm_base::Request,
 		_: &(),
 		_: &DisplayHandle,
@@ -2477,8 +2496,14 @@ impl Dispatch<XdgWmBase, ()> for State {
 			xdg_wm_base::Request::CreatePositioner { id } => {
 				drop(init.init(id, Mutex::new(Positioner::default())))
 			}
+			xdg_wm_base::Request::GetXdgSurface { surface, .. } if st.taken(&surface.id()) => {
+				res.post_error(xdg_wm_base::Error::Role, "it is something else already")
+			}
 			xdg_wm_base::Request::GetXdgSurface { id, surface } => {
-				drop(init.init(id, surface.id()))
+				init.init(id, surface.id());
+				if let Some(s) = st.surfs.get_mut(&surface.id()) {
+					s.base = Some(res.clone());
+				}
 			}
 			_ => {}
 		}
@@ -2505,14 +2530,14 @@ impl Dispatch<XdgPositioner, Mutex<Positioner>> for State {
 				y,
 				width,
 				height,
-			} => p.anchor = Rect::new(x, y, width, height),
+			} => p.anchor = Rect::new(near(x), near(y), near(width), near(height)),
 			xdg_positioner::Request::SetAnchor { anchor } => {
 				p.edge = anchor.into_result().unwrap_or(Anchor::None) as u32
 			}
 			xdg_positioner::Request::SetGravity { gravity } => {
 				p.gravity = gravity.into_result().unwrap_or(Gravity::None) as u32
 			}
-			xdg_positioner::Request::SetOffset { x, y } => p.offset = (x, y),
+			xdg_positioner::Request::SetOffset { x, y } => p.offset = (near(x), near(y)),
 			xdg_positioner::Request::SetConstraintAdjustment {
 				constraint_adjustment: a,
 			} => p.adjust = a.into(),
@@ -2532,6 +2557,12 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 		init: &mut DataInit<'_, State>,
 	) {
 		match r {
+			xdg_surface::Request::GetToplevel { .. } | xdg_surface::Request::GetPopup { .. }
+				if st.taken(id) =>
+			{
+				let why = "it is something else already";
+				xdg.post_error(xdg_surface::Error::AlreadyConstructed, why)
+			}
 			xdg_surface::Request::GetToplevel { id: new } => {
 				let top = init.init(new, id.clone());
 				let pid = c.get_credentials(&st.dh).map_or(0, |c| c.pid);
@@ -2558,8 +2589,15 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 				parent,
 				positioner,
 			} => {
-				let popup = init.init(new, id.clone());
 				let parent = parent.and_then(|p| p.data::<ObjectId>().cloned());
+				if parent.as_ref().is_some_and(|p| st.within(p, id)) {
+					if let Some(b) = st.surfs.get(id).and_then(|s| s.base.as_ref()) {
+						let why = "a menu doesn't open from itself";
+						b.post_error(xdg_wm_base::Error::InvalidPopupParent, why);
+					}
+					return;
+				}
+				let popup = init.init(new, id.clone());
 				let p = positioner
 					.data::<Mutex<Positioner>>()
 					.and_then(|p| p.lock().ok().map(|p| p.clone()))
@@ -2591,7 +2629,8 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 				height,
 			} => {
 				if let Some(s) = st.surfs.get_mut(id) {
-					s.pending.geometry = Some(Rect::new(x, y, width, height));
+					s.pending.geometry =
+						Some(Rect::new(near(x), near(y), near(width), near(height)));
 				}
 			}
 			_ => {}
@@ -2600,6 +2639,27 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 }
 
 impl State {
+	/// Whether a surface is a window, a menu or a part of something. It is only one thing at a time.
+	fn taken(&self, id: &ObjectId) -> bool {
+		self.surfs.get(id).is_some_and(|s| s.role != Role::None)
+	}
+	/// Whether a surface is this one, or belongs to it: as a part, a menu, or a part or menu of one of those.
+	fn within(&self, id: &ObjectId, whole: &ObjectId) -> bool {
+		let mut at = id;
+		while at != whole {
+			match self.surfs.get(at).map(|s| &s.role) {
+				Some(
+					Role::Part { parent, .. }
+					| Role::Popup {
+						parent: Some(parent),
+						..
+					},
+				) => at = parent,
+				_ => return false,
+			}
+		}
+		true
+	}
 	/// The app took a window or menu away but may still use its surface.
 	fn unrole(&mut self, id: &ObjectId) {
 		let (r, seen) = (self.all_of(id), self.seen(id));
@@ -2831,6 +2891,7 @@ impl Dispatch<ZwpTextInputManagerV3, ()> for State {
 				wanted: None,
 				commits: 0,
 				sort: Sort::Plain,
+				turned: false,
 			});
 		}
 	}
@@ -2856,16 +2917,22 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			// Every field says anew what it is.
 			zwp_text_input_v3::Request::Enable => (t.wanted, t.sort) = (Some(true), Sort::Plain),
 			zwp_text_input_v3::Request::SetContentType { hint, purpose } => {
-				t.sort = sort(hint.into(), purpose.into(), 13)
+				let new = sort(hint.into(), purpose.into(), 13);
+				t.turned |= new != t.sort;
+				t.sort = new;
 			}
 			zwp_text_input_v3::Request::Disable => t.wanted = Some(false),
 			zwp_text_input_v3::Request::Commit => {
 				t.commits = t.commits.wrapping_add(1);
+				let turned = std::mem::take(&mut t.turned);
 				if let Some(on) = t.wanted.take() {
 					t.enabled = on;
 					if focused {
 						st.news.extend([News::Sort(t.sort), News::Keys(on)]);
 					}
+				} else if turned && t.enabled && focused {
+					// Such as when somebody hides a password that could be read until then.
+					st.news.push(News::Sort(t.sort));
 				}
 			}
 			_ => {}
@@ -2902,6 +2969,7 @@ impl Dispatch<ZwpTextInputManagerV2, ()> for State {
 				wanted: None,
 				commits: 0,
 				sort: Sort::Plain,
+				turned: false,
 			});
 		}
 	}
@@ -2939,7 +3007,11 @@ impl Dispatch<ZwpTextInputV2, ()> for State {
 		match r {
 			Request::Enable { .. } => t.enabled = true,
 			Request::SetContentType { hint, purpose } => {
-				t.sort = sort(hint.into(), purpose.into(), 12)
+				let new = sort(hint.into(), purpose.into(), 12);
+				if new != t.sort && t.enabled && focused {
+					st.news.push(News::Sort(new));
+				}
+				t.sort = new;
 			}
 			Request::Disable { .. } => {
 				t.enabled = false;
