@@ -278,12 +278,17 @@ impl App for Calendar {
 			((TURN, by), _) => self.turn(by as i32),
 			((DO, TODAY), _) => self.pick(self.today),
 			((DO, NEW), _) => {
-				let h = agenda::now().hour() + 1;
+				// The next full hour. Late in the evening that is tomorrow.
+				let next = agenda::now() + TimeDelta::hours(1);
 				self.draft = Some(Event {
 					id: 0,
 					title: String::new(),
-					date: self.picked,
-					time: NaiveTime::from_hms_opt(h, 0, 0),
+					date: if self.picked == self.today {
+						next.date()
+					} else {
+						self.picked
+					},
+					time: NaiveTime::from_hms_opt(next.hour(), 0, 0),
 					minutes: 60,
 					repeat: String::new(),
 					remind: 10,

@@ -25,8 +25,7 @@ fn text(v: &Value) -> &str {
 
 /// The first note, for the widget.
 pub fn first(dir: &std::path::Path) -> Option<String> {
-	let all = std::fs::read_to_string(dir.join("apps/notes.json")).ok()?;
-	let all: Vec<Value> = serde_json::from_str(&all).ok()?;
+	let all: Vec<Value> = serde_json::from_str(&kept(dir, "notes")?).ok()?;
 	let mut texts = all.iter().map(|v| unmarked(text(v)).trim().to_owned());
 	texts.find(|t| !t.is_empty())
 }

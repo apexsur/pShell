@@ -4,6 +4,7 @@
 use super::storage::{self as disk, Kind, Order};
 use super::*;
 use crate::services::player::{self, From, Song};
+use crate::tongue::{mine, say, with};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ pub struct Recorder {
 }
 
 /// The programs that can, and what they want to hear for a WAV file.
+#[cfg_attr(test, allow(dead_code))]
 const WAYS: [&[&str]; 3] = [
 	&["pw-record", "--rate", "48000", "--channels", "1"],
 	&[
@@ -41,6 +43,16 @@ const WAYS: [&[&str]; 3] = [
 		"arecord", "-q", "-t", "wav", "-f", "S16_LE", "-r", "48000", "-c", "1",
 	],
 ];
+
+// What a test has instead of those. None of them listens to a real microphone.
+#[cfg(test)]
+thread_local!(pub static PRETEND: std::cell::Cell<&'static [&'static [&'static str]]> = const { std::cell::Cell::new(&[]) });
+fn ways() -> &'static [&'static [&'static str]] {
+	#[cfg(test)]
+	return PRETEND.get();
+	#[cfg(not(test))]
+	&WAYS
+}
 
 fn folder() -> PathBuf {
 	let music = disk::shelves(&disk::home())
@@ -64,7 +76,7 @@ impl Taking {
 		std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
 		let name = chrono::Local::now().format("Recording %Y-%m-%d %H.%M.%S.wav");
 		let file = disk::free_name(folder, &name.to_string());
-		for way in WAYS {
+		for way in ways() {
 			let c = Command::new(way[0])
 				.args(&way[1..])
 				.arg(&file)
@@ -108,7 +120,9 @@ impl Drop for Taking {
 impl Recorder {
 	fn list(&mut self) {
 		self.all = disk::listing(&folder(), Order::Name, false, "").unwrap_or_default();
-		self.all.retain(|e| e.kind != Kind::Folder);
+		// What is recorded just now is no recording yet.
+		let now = self.now.as_ref().map(|t| &t.file);
+		(self.all).retain(|e| e.kind != Kind::Folder && Some(&e.path) != now);
 		self.all.sort_by_key(|e| std::cmp::Reverse(e.at));
 	}
 }
@@ -141,9 +155,7 @@ impl App for Recorder {
 		v.body.extend(self.all.iter().enumerate().map(|(i, e)| {
 			Item::Row(Row {
 				glyph: "mic",
-				title: (e.path.file_stem().unwrap_or_default())
-					.to_string_lossy()
-					.into_owned(),
+				title: mine(e.path.file_stem().unwrap_or_default().to_string_lossy()),
 				// One channel, 48000 times a second, two bytes each.
 				sub: long(Duration::from_secs(e.size.saturating_sub(44) / 96_000)),
 				end: End::Buttons(vec![("delete", (DELETE, i as i64))]),
@@ -190,10 +202,10 @@ impl App for Recorder {
 					let title = e.path.file_stem().unwrap_or_default().to_string_lossy();
 					let song = Song {
 						title: title.into_owned(),
-						artist: "Recorder".into(),
+						artist: say("Recorder"),
 						from: From::File(e.path.clone()),
 					};
-					self.said = format!("Playing {}", song.title);
+					self.said = with("Playing {}", &song.title);
 					player::play(vec![song], 0);
 				}
 			}

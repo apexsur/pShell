@@ -3,6 +3,7 @@
 use super::pictures::{self, Loaded, Small};
 use super::storage::{self as disk, Entry};
 use super::*;
+use crate::tongue::mine;
 use std::ops::Range;
 
 const OPEN: u16 = 1;
@@ -62,7 +63,8 @@ impl Gallery {
 		}
 	}
 	fn find(&mut self, cx: &mut Cx) {
-		cx.work(|| Found(disk::pictures(&disk::home())));
+		let home = disk::home();
+		cx.work(move || Found(disk::pictures(&home)));
 	}
 }
 
@@ -80,11 +82,7 @@ impl App for Gallery {
 		if let Some(p) = self.path() {
 			let mut v = View {
 				back: true,
-				title: p
-					.file_name()
-					.unwrap_or_default()
-					.to_string_lossy()
-					.into_owned(),
+				title: mine(p.file_name().unwrap_or_default().to_string_lossy()),
 				said: self.said.clone(),
 				..Default::default()
 			};
@@ -172,14 +170,11 @@ impl App for Gallery {
 				self.open(cx);
 			}
 			(DO, WALL) => {
-				if let Some(p) = self.path() {
+				if let Some(p) = self.path().filter(|_| !self.failed) {
 					if let Some(c) = crate::draw::theme::seed_of(&p) {
 						cx.set("seed", format!("#{c:06x}"));
 					}
-					cx.set(
-						"wallpaper",
-						format!("file://{}", p.to_string_lossy().replace(' ', "%20")),
-					);
+					cx.set("wallpaper", disk::url(&p));
 					self.said = "Wallpaper changed".into();
 					cx.out.push(Out::Reload);
 				}

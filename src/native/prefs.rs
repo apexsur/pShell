@@ -2381,7 +2381,7 @@ fn paper(p: &std::path::Path) -> String {
 				.trim_end_matches("-tall")
 		)
 	} else {
-		format!("file://{}", p.to_string_lossy().replace(' ', "%20"))
+		disk::url(p)
 	}
 }
 
