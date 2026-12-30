@@ -272,8 +272,7 @@ fn an_app_that_crashes_leaves_nothing_behind() {
 	let s = &sh.server.s;
 	assert_eq!((s.surfs.len(), s.order.len(), s.fingers.len()), (3, 2, 1));
 	assert!(s.focus.is_some() && s.over.is_some());
-	drop(app);
-	sh.server.read();
+	sh.ends(app);
 	assert!(learns(&mut sh, r#"Gone("mail")"#));
 	let s = &sh.server.s;
 	assert_eq!((s.surfs.len(), s.order.len(), s.fingers.len()), (0, 0, 0));

@@ -286,8 +286,7 @@ fn a_film_keeps_the_screen_on_while_somebody_sees_it() {
 	assert!(!sh.server.s.keeps_awake());
 	all.create_inhibitor(&win.surface, &app.hand(), ());
 	sh.talk(&mut app);
-	drop(app);
-	sh.server.read();
+	sh.ends(app);
 	assert!(!sh.server.s.keeps_awake(), "it ended");
 }
 
