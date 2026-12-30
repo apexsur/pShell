@@ -224,6 +224,8 @@ struct Surf {
 	frames: Vec<WlCallback>,
 	scale: i32,
 	view: View,
+	/// What made it something that can be a window or a menu, and hears of mistakes with those.
+	base: Option<XdgWmBase>,
 	/// It was told on which screen it is.
 	told: bool,
 	/// The part that counts as the window. The rest is shadow.
@@ -422,6 +424,12 @@ fn keymap(layout: Option<&str>) -> Option<(OwnedFd, u32)> {
 	f.write_all(text.as_bytes()).ok()?;
 	f.write_all(&[0]).ok()?;
 	Some((f.into(), text.len() as u32 + 1))
+}
+
+/// A place or a length that an app has said. Beyond any screen, it makes no difference how far: so several of them can be
+/// added up, whatever the scale is.
+fn near(n: i32) -> i32 {
+	n.clamp(-1 << 20, 1 << 20)
 }
 
 /// The key that makes this character on a US keyboard, and whether with shift.
@@ -1937,6 +1945,7 @@ impl Dispatch<WlCompositor, ()> for State {
 						frames: vec![],
 						scale: 1,
 						view: View::default(),
+						base: None,
 						told: false,
 						geometry: None,
 						takes: None,
@@ -2112,7 +2121,7 @@ impl Dispatch<WlSubsurface, ObjectId> for State {
 					..
 				}) = st.surfs.get_mut(id)
 				{
-					*at = (x, y);
+					*at = (near(x), near(y));
 				}
 				let after = st.all_of(id);
 				if st.seen(id) {
@@ -2297,7 +2306,7 @@ impl Dispatch<WlPointer, ()> for State {
 			&& st.points(&p.id())
 		{
 			match surface {
-				Some(s) => st.look.picture(s.id(), (hotspot_x, hotspot_y)),
+				Some(s) => (st.look).picture(s.id(), (near(hotspot_x), near(hotspot_y))),
 				None => st.look.set(Shape::Hidden),
 			}
 		}
@@ -2489,7 +2498,10 @@ impl Dispatch<XdgWmBase, ()> for State {
 				res.post_error(xdg_wm_base::Error::Role, "it is something else already")
 			}
 			xdg_wm_base::Request::GetXdgSurface { id, surface } => {
-				drop(init.init(id, surface.id()))
+				init.init(id, surface.id());
+				if let Some(s) = st.surfs.get_mut(&surface.id()) {
+					s.base = Some(res.clone());
+				}
 			}
 			_ => {}
 		}
@@ -2516,14 +2528,14 @@ impl Dispatch<XdgPositioner, Mutex<Positioner>> for State {
 				y,
 				width,
 				height,
-			} => p.anchor = Rect::new(x, y, width, height),
+			} => p.anchor = Rect::new(near(x), near(y), near(width), near(height)),
 			xdg_positioner::Request::SetAnchor { anchor } => {
 				p.edge = anchor.into_result().unwrap_or(Anchor::None) as u32
 			}
 			xdg_positioner::Request::SetGravity { gravity } => {
 				p.gravity = gravity.into_result().unwrap_or(Gravity::None) as u32
 			}
-			xdg_positioner::Request::SetOffset { x, y } => p.offset = (x, y),
+			xdg_positioner::Request::SetOffset { x, y } => p.offset = (near(x), near(y)),
 			xdg_positioner::Request::SetConstraintAdjustment {
 				constraint_adjustment: a,
 			} => p.adjust = a.into(),
@@ -2575,8 +2587,15 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 				parent,
 				positioner,
 			} => {
-				let popup = init.init(new, id.clone());
 				let parent = parent.and_then(|p| p.data::<ObjectId>().cloned());
+				if parent.as_ref().is_some_and(|p| st.within(p, id)) {
+					if let Some(b) = st.surfs.get(id).and_then(|s| s.base.as_ref()) {
+						let why = "a menu doesn't open from itself";
+						b.post_error(xdg_wm_base::Error::InvalidPopupParent, why);
+					}
+					return;
+				}
+				let popup = init.init(new, id.clone());
 				let p = positioner
 					.data::<Mutex<Positioner>>()
 					.and_then(|p| p.lock().ok().map(|p| p.clone()))
@@ -2608,7 +2627,8 @@ impl Dispatch<XdgSurface, ObjectId> for State {
 				height,
 			} => {
 				if let Some(s) = st.surfs.get_mut(id) {
-					s.pending.geometry = Some(Rect::new(x, y, width, height));
+					s.pending.geometry =
+						Some(Rect::new(near(x), near(y), near(width), near(height)));
 				}
 			}
 			_ => {}
@@ -2621,12 +2641,18 @@ impl State {
 	fn taken(&self, id: &ObjectId) -> bool {
 		self.surfs.get(id).is_some_and(|s| s.role != Role::None)
 	}
-	/// Whether a surface is this one, or a part of it, or of one of its parts.
+	/// Whether a surface is this one, or belongs to it: as a part, a menu, or a part or menu of one of those.
 	fn within(&self, id: &ObjectId, whole: &ObjectId) -> bool {
 		let mut at = id;
 		while at != whole {
 			match self.surfs.get(at).map(|s| &s.role) {
-				Some(Role::Part { parent, .. }) => at = parent,
+				Some(
+					Role::Part { parent, .. }
+					| Role::Popup {
+						parent: Some(parent),
+						..
+					},
+				) => at = parent,
 				_ => return false,
 			}
 		}

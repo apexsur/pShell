@@ -92,6 +92,12 @@ assert_eq!(app.told(&win), Some((360, 648, vec![Maximized, Activated])));
 If a test fails, it prints everything that its apps have heard. For another protocol, `app.get::<ExtSomethingV1>()` asks
 for it, once its objects are in the list below `hears!`. `drop(app)` is an app that crashes: nothing of it may be left.
 
+`src/tests/nonsense.rs` has apps that say anything at all, in any order, with numbers beyond any screen. It is the same
+nonsense each time, so that a failure can be repeated: it names its number. After a change of the server, let them say
+something else for a while:
+
+    for n in $(seq 1000 20 3000); do SEED=$n tools/dev test nonsense || break; done
+
 The client only does what the test says, so it doesn't show whether GTK, Qt or a browser get along with a change. Try
 that by hand, and say with which app:
 
