@@ -74,8 +74,7 @@ fn about(s: &State) -> HashMap<String, OwnedValue> {
 			put("mpris:length", ((s.len * SECOND) as i64).into());
 		}
 		if let From::File(p) = &song.from {
-			let p = p.to_string_lossy().replace('%', "%25").replace(' ', "%20");
-			put("xesam:url", format!("file://{p}").into());
+			put("xesam:url", crate::native::storage::url(p).into());
 		}
 	}
 	all

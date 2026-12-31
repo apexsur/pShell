@@ -3,6 +3,7 @@
 use super::storage as disk;
 use super::*;
 use crate::services::camera::{self, Camera, Facing, Stream};
+use crate::tongue::mine;
 
 const DO: u16 = 1;
 const SHOOT: i64 = 0;
@@ -15,6 +16,8 @@ const WAITS: [u8; 3] = [0, 3, 10];
 #[derive(Default)]
 pub struct Cam {
 	all: Vec<Camera>,
+	/// Whether somebody looks at it. Without that no camera goes on.
+	open: bool,
 	/// Whether it was looked for cameras yet.
 	ready: bool,
 	now: usize,
@@ -27,6 +30,10 @@ pub struct Cam {
 	since: Option<std::time::Instant>,
 }
 struct Found(Vec<Camera>);
+
+// How much later it is for a test.
+#[cfg(test)]
+thread_local!(pub static LATER: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) });
 
 /// A name that isn't there yet, with the time in it.
 fn name(folder: &std::path::Path) -> PathBuf {
@@ -42,7 +49,14 @@ impl Cam {
 		self.stream = (self.all.get(self.now)).map(|c| Stream::start(c, side.clamp(320, 1280)));
 	}
 	fn find(&mut self, cx: &mut Cx) {
-		cx.work(|| Found(camera::all()));
+		#[cfg(not(test))]
+		let all = camera::all;
+		#[cfg(test)]
+		let all = {
+			let all = camera::pretend::ALL.with_borrow(Clone::clone);
+			move || all
+		};
+		cx.work(move || Found(all()));
 	}
 	fn shoot(&mut self) {
 		let folder = disk::pictures_dir().join("Camera");
@@ -53,13 +67,16 @@ impl Cam {
 		}
 	}
 	fn left_to_wait(&self) -> Option<f32> {
-		let s = self.since?;
-		Some(WAITS[self.wait] as f32 - s.elapsed().as_secs_f32())
+		let past = self.since?.elapsed();
+		#[cfg(test)]
+		let past = past + LATER.get();
+		Some(WAITS[self.wait] as f32 - past.as_secs_f32())
 	}
 }
 
 impl App for Cam {
 	fn opened(&mut self, _: &str, cx: &mut Cx) {
+		self.open = true;
 		self.said.clear();
 		self.find(cx);
 	}
@@ -107,7 +124,7 @@ impl App for Cam {
 				self.said = match self.all.get(self.now) {
 					Some(c) if c.facing == Facing::Front => "Front".into(),
 					Some(c) if c.facing == Facing::Back => "Back".into(),
-					Some(c) => c.name.clone(),
+					Some(c) => mine(&c.name),
 					None => String::new(),
 				};
 				self.start(cx);
@@ -134,7 +151,9 @@ impl App for Cam {
 			self.all = f.0;
 			let same = self.all.iter().position(|c| Some(&c.path) == last.as_ref());
 			(self.now, self.ready) = (same.unwrap_or(0), true);
-			self.start(cx);
+			if self.open {
+				self.start(cx);
+			}
 		}
 	}
 	fn every(&self) -> Option<f64> {
@@ -170,6 +189,7 @@ impl App for Cam {
 	}
 	fn left(&mut self, _: &mut Cx) {
 		// Off, and nothing of it stays.
+		self.open = false;
 		(self.stream, self.seen, self.since) = (None, None, None);
 	}
 }

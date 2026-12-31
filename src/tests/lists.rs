@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// An app with this in its file, `apps/NAME.json`.
+fn clock(at: &str) {
+	let at = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M");
+	super::super::agenda::NOW.set(Some(at.unwrap()));
+}
 fn kept(id: &str, all: Value) -> Held {
 	let text = all.to_string();
 	Held::with(id, |d| store(d, id, &text))
@@ -135,6 +139,44 @@ fn a_file_that_makes_no_sense_is_left_alone() {
 		a.back();
 		let text = std::fs::read_to_string(a.dir.join(format!("apps/{id}.json")));
 		assert_eq!(text.unwrap(), "[{\"text\": \"half");
+	}
+}
+
+/// A drive that went wrong, or a program that wrote another encoding.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn one_broken_letter_doesnt_cost_the_other_notes_and_tasks() {
+	for (id, hint) in [("notes", PAPER), ("tasks", "Add a task")] {
+		let all = json!([{"text": "Caf~"}, {"text": "Milk"}]).to_string();
+		let mut a = Held::with(id, |d| {
+			store(d, id, "");
+			let bytes = all.bytes().map(|b| if b == b'~' { 0xe9 } else { b });
+			let file = d.join(format!("apps/{id}.json"));
+			std::fs::write(file, bytes.collect::<Vec<_>>()).unwrap();
+		});
+		if id == "notes" {
+			a.tap("add");
+		}
+		a.write(hint, "Bread");
+		a.enter(hint);
+		a.leave();
+		let mut left = texts(&a, id);
+		left.sort();
+		assert_eq!(left, ["Bread", "Caf\u{fffd}", "Milk"]);
+	}
+}
+
+/// It is there, but the drive doesn't give it.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_file_that_cant_be_opened_is_not_an_empty_one() {
+	for id in ["notes", "tasks"] {
+		let file = format!("apps/{id}.json");
+		let mut a = Held::with(id, |d| {
+			std::fs::create_dir_all(d.join(&file)).unwrap();
+		});
+		assert!(a.says("can't be read. It was left as it is."));
+		assert!(!a.offers("add"));
 	}
 }
 
@@ -410,4 +452,108 @@ fn what_people_call_their_things_is_never_translated() {
 		!a.page()[1].contains('\u{2063}'),
 		"nor is there a mark in it"
 	);
+}
+
+// --- what is kept without asking ----------------------------------------
+
+/// Somebody writes, and then the battery is empty.
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn what_is_written_is_kept_within_a_second() {
+	for (id, hint) in [("notes", PAPER), ("tasks", "What is to do")] {
+		let mut a = kept(id, json!([{"text": "Milk"}]));
+		assert_eq!(a.every(), None, "{id}: there is nothing to do");
+		a.tap("Milk");
+		a.write(hint, "Milk and eggs");
+		assert_eq!(texts(&a, id), ["Milk"], "{id}: not with every letter");
+		assert!(a.every().is_some_and(|s| s > 0.0 && s <= 1.0), "{id}");
+		a.beat();
+		assert_eq!(texts(&a, id), ["Milk and eggs"]);
+		assert_eq!(a.every(), None, "{id}: once is enough");
+		// Or they go to another app at once.
+		a.write(hint, "Bread");
+		a.leave();
+		assert_eq!(texts(&a, id), ["Bread"]);
+	}
+}
+
+#[test]
+fn the_widget_gets_the_first_note_with_something_in_it() {
+	let first = super::super::notes::first;
+	let a = Held::new("notes");
+	assert_eq!(first(&a.dir), None);
+	store(
+		&a.dir,
+		"notes",
+		&json!([{"text": " \n"}, {"at": 5}, {"text": " Milk\n"}, {"text": "x"}]).to_string(),
+	);
+	assert_eq!(first(&a.dir).as_deref(), Some("Milk"));
+	store(&a.dir, "notes", "[{");
+	assert_eq!(first(&a.dir), None);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn the_weekend_is_the_next_one() {
+	for (today, weekend) in [
+		("2026-12-14", "2026-12-19"),
+		("2026-12-18", "2026-12-19"),
+		("2026-12-19", "2026-12-26"),
+		("2026-12-20", "2026-12-26"),
+	] {
+		clock(&format!("{today} 10:00"));
+		let mut a = kept("tasks", json!([{"text": "Paint the door"}]));
+		a.tap("Paint the door");
+		a.tap("Weekend");
+		a.back();
+		assert_eq!(stored(&a, "tasks")[0]["due"], weekend, "on {today}");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_star_comes_and_goes() {
+	let mut a = kept("tasks", json!([{"text": "Milk", "star": false}]));
+	for on in [true, false] {
+		a.tap("Milk");
+		a.tap("Important");
+		a.back();
+		assert_eq!(stored(&a, "tasks")[0]["star"], on);
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_new_alarm_begins_at_the_next_full_hour() {
+	for (now, first) in [
+		("2026-12-15 06:40", "07:00"),
+		("2026-12-15 22:00", "23:00"),
+		("2026-12-15 23:05", "00:00"),
+	] {
+		clock(now);
+		let mut a = Held::new("alarms");
+		a.tap("add");
+		assert_eq!(a.page()[1], first, "at {now}");
+	}
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Too slow in Miri")]
+fn a_day_of_an_alarm_comes_and_goes() {
+	let mut a = Held::new("alarms");
+	a.tap("add");
+	let days = |a: &mut Held| {
+		let page = a.page();
+		let l = page
+			.iter()
+			.find(|l| l.contains("Mon, ") || l.contains("*Mon"));
+		l.unwrap().matches('*').count()
+	};
+	assert_eq!(days(&mut a), 0);
+	a.tap("Mon");
+	a.tap("Fri");
+	assert_eq!(days(&mut a), 2);
+	a.tap("Mon");
+	assert_eq!(days(&mut a), 1);
+	assert!(a.says("*Fri"));
 }

@@ -43,6 +43,22 @@ impl Cx<'_> {
 	pub fn change(&mut self, c: Change) {
 		self.kit.out.push(Out::Host(Box::new(c)));
 	}
+	/// What this app keeps under this name.
+	pub fn load(&self, name: &str) -> Option<String> {
+		kept(self.cfg.dir(), name)
+	}
+}
+
+/// What an app keeps in its file, or nothing before there is one.
+///
+/// A broken letter gets a sign of its own, or it would cost everything else in there. And a file that can't be opened
+/// isn't an empty one: what comes then makes no sense to any app, so that none writes over it.
+pub fn kept(dir: &std::path::Path, name: &str) -> Option<String> {
+	match std::fs::read(dir.join("apps").join(format!("{name}.json"))) {
+		Ok(all) => Some(String::from_utf8_lossy(&all).into_owned()),
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+		Err(_) => Some("?".into()),
+	}
 }
 
 /// An app of the shell. Every [`pshell_kit::app::App`] is one: those are the apps that also run on their own.

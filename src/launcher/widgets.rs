@@ -706,8 +706,7 @@ impl Launcher {
 			let updated = self.widgets.modified != modified;
 			if updated {
 				self.widgets.modified = modified;
-				self.widgets.events = std::fs::read_to_string(path)
-					.ok()
+				self.widgets.events = crate::native::kept(self.cfg.dir(), "calendar")
 					.and_then(|text| agenda::read(&text))
 					.unwrap_or_default();
 			}

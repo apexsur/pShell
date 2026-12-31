@@ -2,7 +2,7 @@
 //! Folders and files, for Files and Gallery.
 use std::ffi::CString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -474,6 +474,38 @@ pub fn make(folder: &Path, name: &str) -> bool {
 	fits(name) && std::fs::create_dir(folder.join(name)).is_ok()
 }
 
+/// The address of a file, as the settings and other programs write it.
+pub fn url(p: &Path) -> String {
+	format!("file://{}", percent(p))
+}
+/// Letters and numbers as they are, and the rest of the path as `%20` and the like.
+fn percent(p: &Path) -> String {
+	let mut out = String::new();
+	for b in p.as_os_str().as_bytes() {
+		if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) {
+			out.push(*b as char);
+		} else {
+			out += &format!("%{b:02X}");
+		}
+	}
+	out
+}
+/// The file at such an address. None for everything that isn't on this device.
+pub fn from_url(url: &str) -> Option<PathBuf> {
+	let path = url.strip_prefix("file://")?;
+	let path = path.strip_prefix("localhost").unwrap_or(path).as_bytes();
+	let digit = |at: usize| Some((*path.get(at)? as char).to_digit(16)? as u8);
+	let (mut out, mut at) = (vec![], 0);
+	while let Some(b) = path.get(at) {
+		// A sign that belongs to nothing is one of the name: not everybody writes it as `%25`.
+		let coded = (*b == b'%').then(|| Some(digit(at + 1)? << 4 | digit(at + 2)?));
+		let coded = coded.flatten();
+		out.push(coded.unwrap_or(*b));
+		at += if coded.is_some() { 3 } else { 1 };
+	}
+	Some(std::ffi::OsString::from_vec(out).into())
+}
+
 /// Into the trash of its drive, as other programs do it (the freedesktop.org trash specification).
 pub fn trash(p: &Path) -> io::Result<()> {
 	let data = xdg("XDG_DATA_HOME", ".local/share");
@@ -512,20 +544,9 @@ pub fn trash(p: &Path) -> io::Result<()> {
 		.unwrap_or_default()
 		.to_string_lossy()
 		.into_owned();
-	let written: String = said
-		.as_os_str()
-		.as_bytes()
-		.iter()
-		.map(|b| {
-			if b.is_ascii_alphanumeric() || b"/-_.~".contains(b) {
-				(*b as char).to_string()
-			} else {
-				format!("%{b:02X}")
-			}
-		})
-		.collect();
 	let text = format!(
-		"[Trash Info]\nPath={written}\nDeletionDate={}\n",
+		"[Trash Info]\nPath={}\nDeletionDate={}\n",
+		percent(&said),
 		chrono::Local::now().format("%Y-%m-%dT%H:%M:%S")
 	);
 	for n in 1..10000 {

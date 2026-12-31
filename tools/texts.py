@@ -26,6 +26,8 @@ def texts():
 			continue
 		s = f.read_text().split("#[cfg(test)]\nmod tests")[0]
 		s = re.sub(r"^\s*//.*$", "", s, flags=re.MULTILINE)
+		# A quotation mark by itself begins no text.
+		s = s.replace("'\"'", "")
 		s = re.sub(
 			r"(eprintln|println|panic|expect|assert\w*|debug)!?\s*\((?:[^()\"]|\"(?:[^\"\\]|\\.)*\"|\([^()]*\))*\)",
 			"",
