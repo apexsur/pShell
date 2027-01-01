@@ -420,6 +420,13 @@ fn the_widget_asks_by_itself() {
 	t.warm(17.0);
 	later(6);
 	asked(&a, 2);
+	// The widget is kept after the answer is in.
+	for _ in 0..600 {
+		if glance(&a.dir).is_some_and(|g| g.warm == "17°") {
+			break;
+		}
+		std::thread::sleep(Duration::from_millis(10));
+	}
 	assert_eq!(glance(&a.dir).unwrap().warm, "17°");
 	later(6);
 	asked(&a, 2);

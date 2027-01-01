@@ -200,6 +200,8 @@ fn every_camera_gets_its_turn() {
 	a.open("");
 	a.wait();
 	until(&mut a, "shows Two", |a| pretend::on(&at(a, "Two")));
+	// The one before takes a moment to stop.
+	off(&a, "One");
 	assert!(!pretend::on(&at(&a, "One")));
 }
 
