@@ -43,6 +43,31 @@ struct Plane {
 	props: Props,
 }
 
+/// Another monitor beside the first: it shows the same picture, fitted and centered.
+struct Mirror {
+	con: connector::Handle,
+	crtc: crtc::Handle,
+	plane: Plane,
+	/// Its connector's name, for the log.
+	name: String,
+	mode: Mode,
+	w: i32,
+	h: i32,
+	/// Where the shared picture sits on its mode.
+	area: Rect,
+	dpms: Option<property::Handle>,
+}
+
+impl Mirror {
+	/// A point of the first screen, on this one.
+	fn point(&self, x: i32, y: i32, (w, h): (i32, i32)) -> (i32, i32) {
+		let a = self.area;
+		let x = a.x + (i64::from(x) * i64::from(a.w) / i64::from(w.max(1))) as i32;
+		let y = a.y + (i64::from(y) * i64::from(a.h) / i64::from(h.max(1))) as i32;
+		(x.clamp(a.x, a.x + a.w - 1), y.clamp(a.y, a.y + a.h - 1))
+	}
+}
+
 struct Picture {
 	buffer: DumbBuffer,
 	fb: framebuffer::Handle,
@@ -98,6 +123,10 @@ pub struct Screen {
 	/// What it hangs on was unplugged and nothing else is there: the picture goes on for nobody.
 	lost: bool,
 	planes: Vec<Plane>,
+	/// Other monitors that show the same picture.
+	mirrors: Vec<Mirror>,
+	/// Monitors that were tried and refused, so that hotplug does not retry them on every event.
+	skipped: Vec<(connector::Handle, display::Mode)>,
 	/// The display controller wants colours that aren't multiplied with their opacity.
 	straight: bool,
 	/// Layers as planes. Off when the hardware refuses.
@@ -147,6 +176,129 @@ fn monitor(
 		.collect();
 	all.sort_by_key(|c| Some(c.handle()) != keep);
 	Ok(all.into_iter().next())
+}
+
+/// A controller that can drive this connector and no other output yet.
+fn free_crtc(
+	card: &Card,
+	res: &control::ResourceHandles,
+	con: &connector::Info,
+	taken: &[crtc::Handle],
+) -> Option<crtc::Handle> {
+	let free = |c: crtc::Handle| !taken.contains(&c);
+	let current = con
+		.current_encoder()
+		.and_then(|e| card.get_encoder(e).ok())
+		.and_then(|e| e.crtc());
+	current.filter(|c| free(*c)).or_else(|| {
+		con.encoders()
+			.iter()
+			.filter_map(|e| card.get_encoder(*e).ok())
+			.flat_map(|e| res.filter_crtcs(e.possible_crtcs()))
+			.find(|c| free(*c))
+	})
+}
+
+/// Monitors other than the first that are connected, in a stable order.
+fn other_monitors(card: &Card, primary: connector::Handle) -> Result<Vec<connector::Info>, String> {
+	let res = card.resource_handles().map_err(text)?;
+	let mut all: Vec<_> = res
+		.connectors()
+		.iter()
+		.filter_map(|c| card.get_connector(*c, false).ok())
+		.filter(|c| {
+			c.handle() != primary
+				&& c.state() == connector::State::Connected
+				&& !c.modes().is_empty()
+				&& !matches!(c.interface(), connector::Interface::Writeback)
+		})
+		.collect();
+	all.sort_by_key(|c| u32::from(c.handle()));
+	Ok(all)
+}
+
+/// What it takes to show the first screen's picture on every other connected monitor.
+fn plan_mirrors(
+	card: &Card,
+	primary: connector::Handle,
+	primary_crtc: crtc::Handle,
+	primary_plane: plane::Handle,
+	primary_size: (i32, i32),
+) -> Result<Vec<Mirror>, String> {
+	let res = card.resource_handles().map_err(text)?;
+	let driver = card
+		.get_driver()
+		.map(|d| d.name().to_string_lossy().into_owned())
+		.unwrap_or_default();
+	let mut taken_crtcs = vec![primary_crtc];
+	let mut taken_planes = vec![primary_plane];
+	let mut out = vec![];
+	for c in other_monitors(card, primary)? {
+		let Some(crtc) = free_crtc(card, &res, &c, &taken_crtcs) else {
+			eprintln!("{c}: no display controller is free for it");
+			continue;
+		};
+		let mut choices = vec![];
+		for id in card.plane_handles().map_err(text)? {
+			if taken_planes.contains(&id) {
+				continue;
+			}
+			let Ok(info) = card.get_plane(id) else {
+				continue;
+			};
+			if !res.filter_crtcs(info.possible_crtcs()).contains(&crtc) {
+				continue;
+			}
+			let Ok(props) = card.get_properties(id) else {
+				continue;
+			};
+			let p = named(card, props);
+			let kind = p.get("type").map_or(0, |t| t.1);
+			if kind == PlaneType::Cursor as u32 as u64 && driver != "tegra" {
+				continue;
+			}
+			let needed = [
+				"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y",
+				"CRTC_W", "CRTC_H",
+			];
+			if !needed.iter().all(|k| p.contains_key(*k)) {
+				continue;
+			}
+			let props = p.into_iter().map(|(k, v)| (k, v.0)).collect();
+			choices.push((
+				kind != PlaneType::Primary as u32 as u64,
+				Plane { id, props },
+			));
+		}
+		choices.sort_by_key(|p| p.0);
+		let Some((_, plane)) = choices.into_iter().next() else {
+			eprintln!("{c}: no plane is free for it");
+			continue;
+		};
+		let all = listed(&c);
+		let mode = c.modes()[display::choose(&all, None, None)];
+		let (w, h) = (mode.size().0 as i32, mode.size().1 as i32);
+		let area = display::mirror_area(primary_size, (w, h));
+		let dpms = card
+			.get_properties(c.handle())
+			.ok()
+			.and_then(|p| named(card, p).get("DPMS").map(|v| v.0));
+		let id = plane.id;
+		out.push(Mirror {
+			con: c.handle(),
+			crtc,
+			plane,
+			name: c.to_string(),
+			mode,
+			w,
+			h,
+			area,
+			dpms,
+		});
+		taken_crtcs.push(crtc);
+		taken_planes.push(id);
+	}
+	Ok(out)
 }
 fn plain(m: &Mode) -> display::Mode {
 	let (w, h) = m.size();
@@ -215,7 +367,7 @@ impl Screen {
 				.is_ok_and(|d| left_by_firmware(&d.name().to_string_lossy()))
 		});
 		for card in cards {
-			match Self::start(card, None, modes, None) {
+			match Self::start(card, &[], modes, None) {
 				Ok(s) => return Ok(s),
 				// Another card may fail for another reason, but a monitor can still come to this one.
 				Err(e) if last != NONE => last = e,
@@ -237,12 +389,39 @@ impl Screen {
 		let refused = self.refused.filter(|_| name == self.name);
 		let mode = con.modes()[display::choose(&all, display::wish(modes, &name), refused)];
 		if con.handle() == self.con && mode == self.mode && !self.lost {
-			(self.name, self.modes, self.refused) = (name, all, refused);
-			return Ok(false);
+			let beside = plan_mirrors(
+				&self.card,
+				self.con,
+				self.crtc,
+				self.planes[0].id,
+				(self.w, self.h),
+			);
+			let same = beside.is_ok_and(|plan| {
+				let mut want: Vec<_> = plan
+					.iter()
+					.map(|m| (u32::from(m.con), plain(&m.mode)))
+					.collect();
+				let mut have: Vec<_> = self
+					.mirrors
+					.iter()
+					.map(|m| (u32::from(m.con), plain(&m.mode)))
+					.chain(self.skipped.iter().map(|(c, m)| (u32::from(*c), *m)))
+					.collect();
+				want.sort_by_key(|m| m.0);
+				have.sort_by_key(|m| m.0);
+				want == have
+			});
+			if same {
+				(self.name, self.modes, self.refused) = (name, all, refused);
+				return Ok(false);
+			}
 		}
 		// The same open file: a second one couldn't change what is shown.
 		let card = self.card.again()?;
-		let new = Self::start(card, Some((self.con, self.crtc)), modes, refused)?;
+		let old: Vec<_> = std::iter::once((self.con, self.crtc))
+			.chain(self.mirrors.iter().map(|m| (m.con, m.crtc)))
+			.collect();
+		let new = Self::start(card, &old, modes, refused)?;
 		std::mem::replace(self, new).free();
 		Ok(true)
 	}
@@ -273,6 +452,10 @@ impl Screen {
 		self.card.destroy_dumb_buffer(p.buffer).map_err(text)
 	}
 
+	/// Whether another monitor is showing the same picture.
+	pub fn mirrored(&self) -> bool {
+		!self.mirrors.is_empty()
+	}
 	/// The mode in use.
 	pub fn mode(&self) -> display::Mode {
 		plain(&self.mode)
@@ -284,7 +467,7 @@ impl Screen {
 	pub fn flips(&self) -> Result<Vec<u32>, String> {
 		let all = self.card.receive_events().map_err(text)?;
 		let one = |e| match e {
-			Flip::PageFlip(f) => Some(f.frame),
+			Flip::PageFlip(f) if f.crtc == self.crtc => Some(f.frame),
 			_ => None,
 		};
 		Ok(all.filter_map(one).collect())
@@ -307,20 +490,20 @@ impl Screen {
 	}
 
 	/// Shows the first picture, in the mode that was chosen or, if the display doesn't take that, in its own.
-	/// `was` is the monitor used until now, and what drove it.
+	/// `old` are the outputs used until now, and what drove them.
 	fn start(
 		card: Card,
-		was: Option<(connector::Handle, crtc::Handle)>,
+		old: &[(connector::Handle, crtc::Handle)],
 		modes: &Value,
 		mut refused: Option<display::Mode>,
 	) -> Result<Screen, String> {
-		let con = monitor(&card, was.map(|w| w.0))?.ok_or(NONE)?;
+		let con = monitor(&card, old.first().map(|w| w.0))?.ok_or(NONE)?;
 		let (name, all) = (name(&card, &con), listed(&con));
 		let wish = display::wish(modes, &name);
 		let own = display::choose(&all, None, None);
 		loop {
 			let at = display::choose(&all, wish, refused);
-			match Self::on(card.again()?, was, &con, con.modes()[at]) {
+			match Self::on(card.again()?, old, &con, con.modes()[at]) {
 				Err(e) if at != own => {
 					eprintln!("{} doesn't work, so the display chooses: {e}", all[at].mode);
 					refused = Some(all[at].mode);
@@ -338,7 +521,7 @@ impl Screen {
 	}
 	fn on(
 		card: Card,
-		was: Option<(connector::Handle, crtc::Handle)>,
+		old: &[(connector::Handle, crtc::Handle)],
 		con: &connector::Info,
 		mode: Mode,
 	) -> Result<Screen, String> {
@@ -348,19 +531,7 @@ impl Screen {
 			.map_err(text)?;
 		let res = card.resource_handles().map_err(text)?;
 		// Stay with the controller that shows the picture now, if there is one.
-		let now = con
-			.current_encoder()
-			.and_then(|e| card.get_encoder(e).ok())
-			.and_then(|e| e.crtc());
-		let crtc = now
-			.or_else(|| {
-				con.encoders()
-					.iter()
-					.filter_map(|e| card.get_encoder(*e).ok())
-					.flat_map(|e| res.filter_crtcs(e.possible_crtcs()))
-					.next()
-			})
-			.ok_or("nothing drives this screen")?;
+		let crtc = free_crtc(&card, &res, con, &[]).ok_or("nothing drives this screen")?;
 		let driver = card
 			.get_driver()
 			.map(|d| d.name().to_string_lossy().into_owned())
@@ -390,9 +561,16 @@ impl Screen {
 			return Err("the screen has no planes".into());
 		}
 		let (w, h) = (mode.size().0 as i32, mode.size().1 as i32);
+		let planned =
+			plan_mirrors(&card, con.handle(), crtc, planes[0].id, (w, h)).unwrap_or_else(|e| {
+				eprintln!("monitors beside it: {e}");
+				vec![]
+			});
+		// A second screen shows one picture, so the layers are put together where both can have it.
 		let layered = planes.len() >= 3
 			&& std::env::var_os("PSHELL_NO_PLANES").is_none()
-			&& gpu::wanted() != Some(true);
+			&& gpu::wanted() != Some(true)
+			&& planned.is_empty();
 		let mut s = Screen {
 			chip: None,
 			any: None,
@@ -407,6 +585,8 @@ impl Screen {
 			refused: None,
 			lost: false,
 			planes,
+			mirrors: vec![],
+			skipped: vec![],
 			straight: driver == "tegra",
 			layered,
 			card,
@@ -442,8 +622,8 @@ impl Screen {
 			rp.get("ACTIVE").ok_or("no ACTIVE")?.0,
 			property::Value::Boolean(true),
 		);
-		if let Some(was) = was {
-			s.leave(&mut r, was)?;
+		for was in old {
+			s.leave(&mut r, *was)?;
 		}
 		let all = Rect::new(0, 0, w, h);
 		s.plane(&mut r, 0, Some((s.whole[0].fb, all, all)))?;
@@ -463,7 +643,53 @@ impl Screen {
 			None => "layers put together by the processor".into(),
 		};
 		eprintln!("{driver} {w}x{h}, {} planes, {how}", s.planes.len());
+		s.start_mirrors(planned);
 		Ok(s)
+	}
+
+	/// Turns on each extra monitor, one at a time, so that one that refuses does not take the others down.
+	fn start_mirrors(&mut self, planned: Vec<Mirror>) {
+		for m in planned {
+			let fb = self.whole[0].fb;
+			match self.connect_mirror(&m, fb) {
+				Ok(()) => {
+					eprintln!(
+						"{} shows the same picture: {}x{} in {}x{}",
+						m.name, m.area.w, m.area.h, m.w, m.h
+					);
+					self.mirrors.push(m);
+				}
+				Err(e) => {
+					eprintln!("{} stays dark: {e}", m.name);
+					self.skipped.push((m.con, plain(&m.mode)));
+				}
+			}
+		}
+	}
+	fn connect_mirror(&self, m: &Mirror, fb: framebuffer::Handle) -> Result<(), String> {
+		let mut r = AtomicModeReq::new();
+		let cp = named(&self.card, self.card.get_properties(m.con).map_err(text)?);
+		r.add_property(
+			m.con,
+			cp.get("CRTC_ID").ok_or("no CRTC_ID")?.0,
+			property::Value::CRTC(Some(m.crtc)),
+		);
+		if let Some(id) = m.dpms {
+			r.add_property(m.con, id, property::Value::UnsignedRange(0));
+		}
+		let rp = named(&self.card, self.card.get_properties(m.crtc).map_err(text)?);
+		let blob = self.card.create_property_blob(&m.mode).map_err(text)?;
+		r.add_property(m.crtc, rp.get("MODE_ID").ok_or("no MODE_ID")?.0, blob);
+		r.add_property(
+			m.crtc,
+			rp.get("ACTIVE").ok_or("no ACTIVE")?.0,
+			property::Value::Boolean(true),
+		);
+		let from = Rect::new(0, 0, self.w, self.h);
+		self.set_plane(&mut r, &m.plane, m.crtc, Some((fb, from, m.area)))?;
+		self.card
+			.atomic_commit(Flags::ALLOW_MODESET, r)
+			.map_err(|e| format!("can't take it over: {e}"))
 	}
 
 	/// Looks for a graphics chip to put the layers together.
@@ -533,9 +759,8 @@ impl Screen {
 		let sent = shown.and_then(|fb| {
 			let mut r = AtomicModeReq::new();
 			self.plane(&mut r, 0, Some((fb, all, all)))?;
-			for i in 1..self.planes.len() {
-				self.plane(&mut r, i, None)?;
-			}
+			self.clear_other_planes(&mut r)?;
+			self.mirror_planes(&mut r, fb, all)?;
 			Ok(r)
 		});
 		let sent =
@@ -596,33 +821,46 @@ impl Screen {
 	}
 	/// Takes away blue, and a little green: 0 is as the panel is, 1 is candle light.
 	pub fn warm(&self, much: f32) -> io::Result<()> {
-		let n = self.card.get_crtc(self.crtc)?.gamma_length() as usize;
+		self.gamma(self.crtc, much)?;
+		for m in &self.mirrors {
+			let _ = self.gamma(m.crtc, much);
+		}
+		Ok(())
+	}
+	fn gamma(&self, crtc: crtc::Handle, much: f32) -> io::Result<()> {
+		let n = self.card.get_crtc(crtc)?.gamma_length() as usize;
 		let ramp = |part: f32| -> Vec<u16> {
 			let step = 65535.0 * part / (n.max(2) - 1) as f32;
 			(0..n).map(|i| (i as f32 * step) as u16).collect()
 		};
 		let (r, g, b) = (ramp(1.0), ramp(1.0 - 0.33 * much), ramp(1.0 - 0.68 * much));
-		self.card.set_gamma(self.crtc, &r, &g, &b)
+		self.card.set_gamma(crtc, &r, &g, &b)
 	}
 
-	/// The backlight, where there is one. Other screens are told to show nothing.
+	/// The backlight, where there is one. A screen without one is told to show nothing.
 	pub fn light(&self, on: bool) {
 		if !backlight::set(backlight::ALL.as_ref(), on) {
-			let Ok(props) = self.card.get_properties(self.con) else {
-				return;
-			};
-			for (&id, _) in props.iter() {
-				if self
-					.card
-					.get_property(id)
-					.is_ok_and(|p| p.name().to_bytes() == b"DPMS")
-					&& let Err(e) = self.card.set_property(self.con, id, if on { 0 } else { 3 })
-				{
-					eprintln!(
-						"the screen doesn't turn {}: {e}",
-						if on { "on" } else { "off" }
-					);
-				}
+			self.dpms(self.con, on);
+		}
+		for m in &self.mirrors {
+			self.dpms(m.con, on);
+		}
+	}
+	fn dpms(&self, con: connector::Handle, on: bool) {
+		let Ok(props) = self.card.get_properties(con) else {
+			return;
+		};
+		for (&id, _) in props.iter() {
+			if self
+				.card
+				.get_property(id)
+				.is_ok_and(|p| p.name().to_bytes() == b"DPMS")
+				&& let Err(e) = self.card.set_property(con, id, if on { 0 } else { 3 })
+			{
+				eprintln!(
+					"the screen doesn't turn {}: {e}",
+					if on { "on" } else { "off" }
+				);
 			}
 		}
 	}
@@ -669,12 +907,19 @@ impl Screen {
 			let _ = self
 				.card
 				.set_cursor2(self.crtc, None::<&DumbBuffer>, (0, 0));
+			for m in &self.mirrors {
+				let _ = self.card.set_cursor2(m.crtc, None::<&DumbBuffer>, (0, 0));
+			}
 			return false;
 		}
 		let hot = self.mark.as_ref().map_or((0, 0), |m| m.2);
 		if self.marked != Some((x, y)) {
 			self.marked = Some((x, y));
 			let _ = (self.card).move_cursor(self.crtc, (x - hot.0, y - hot.1));
+			for m in &self.mirrors {
+				let (x, y) = m.point(x, y, (self.w, self.h));
+				let _ = (self.card).move_cursor(m.crtc, (x - hot.0, y - hot.1));
+			}
 		}
 		true
 	}
@@ -723,6 +968,9 @@ impl Screen {
 		drop(map);
 		let p = (self.turn).inside(Rect::new(hot.0, hot.1, 1, 1), s.w, s.h);
 		self.card.set_cursor2(self.crtc, Some(&*b), (p.x, p.y))?;
+		for m in &self.mirrors {
+			let _ = self.card.set_cursor2(m.crtc, Some(&*b), (p.x, p.y));
+		}
 		(*shown, *at, self.marked) = (Some(key), (p.x, p.y), None);
 		Ok(())
 	}
@@ -747,11 +995,20 @@ impl Screen {
 		i: usize,
 		show: Option<(framebuffer::Handle, Rect, Rect)>,
 	) -> Result<(), String> {
-		let p = &self.planes[i];
+		self.set_plane(r, &self.planes[i], self.crtc, show)
+	}
+	fn set_plane(
+		&self,
+		r: &mut AtomicModeReq,
+		plane: &Plane,
+		crtc: crtc::Handle,
+		show: Option<(framebuffer::Handle, Rect, Rect)>,
+	) -> Result<(), String> {
 		let mut set = |k: &str, v: property::Value<'static>| {
-			p.props
+			plane
+				.props
 				.get(k)
-				.map(|id| r.add_property(p.id, *id, v))
+				.map(|id| r.add_property(plane.id, *id, v))
 				.ok_or(format!("the screen has no {k}"))
 		};
 		let Some((fb, from, to)) = show else {
@@ -760,7 +1017,7 @@ impl Screen {
 		};
 		let u = property::Value::UnsignedRange;
 		set("FB_ID", property::Value::Framebuffer(Some(fb)))?;
-		set("CRTC_ID", property::Value::CRTC(Some(self.crtc)))?;
+		set("CRTC_ID", property::Value::CRTC(Some(crtc)))?;
 		for (k, v) in [
 			("SRC_X", from.x),
 			("SRC_Y", from.y),
@@ -774,6 +1031,28 @@ impl Screen {
 		}
 		for (k, v) in [("CRTC_W", to.w), ("CRTC_H", to.h)] {
 			set(k, u(v as u64))?;
+		}
+		Ok(())
+	}
+	/// Switches off the primary planes that no layer and no mirror uses.
+	fn clear_other_planes(&self, r: &mut AtomicModeReq) -> Result<(), String> {
+		for i in 1..self.planes.len() {
+			if self.mirrors.iter().any(|m| m.plane.id == self.planes[i].id) {
+				continue;
+			}
+			self.plane(r, i, None)?;
+		}
+		Ok(())
+	}
+	/// Puts `fb` on every extra monitor, fitted and centered.
+	fn mirror_planes(
+		&self,
+		r: &mut AtomicModeReq,
+		fb: framebuffer::Handle,
+		from: Rect,
+	) -> Result<(), String> {
+		for m in &self.mirrors {
+			self.set_plane(r, &m.plane, m.crtc, Some((fb, from, m.area)))?;
 		}
 		Ok(())
 	}
@@ -822,15 +1101,11 @@ impl Screen {
 				None,
 			)?;
 			let mut r = AtomicModeReq::new();
-			self.plane(
-				&mut r,
-				0,
-				Some((self.halves[self.front].fb, Rect::new(0, 0, w, h), all)),
-			)
-			.map_err(bad)?;
-			for i in 1..self.planes.len() {
-				self.plane(&mut r, i, None).map_err(bad)?;
-			}
+			let from = Rect::new(0, 0, w, h);
+			let fb = self.halves[self.front].fb;
+			self.plane(&mut r, 0, Some((fb, from, all))).map_err(bad)?;
+			self.clear_other_planes(&mut r).map_err(bad)?;
+			self.mirror_planes(&mut r, fb, from).map_err(bad)?;
 			match self
 				.card
 				.atomic_commit(Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT, r)
@@ -992,11 +1267,11 @@ impl Screen {
 			}
 		}
 		let mut r = AtomicModeReq::new();
-		self.plane(&mut r, 0, Some((self.whole[self.front].fb, panel, panel)))
+		let fb = self.whole[self.front].fb;
+		self.plane(&mut r, 0, Some((fb, panel, panel)))
 			.map_err(bad)?;
-		for i in 1..self.planes.len() {
-			self.plane(&mut r, i, None).map_err(bad)?;
-		}
+		self.clear_other_planes(&mut r).map_err(bad)?;
+		self.mirror_planes(&mut r, fb, panel).map_err(bad)?;
 		self.card.atomic_commit(flags, r)
 	}
 

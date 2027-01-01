@@ -256,6 +256,9 @@ it in again, then run `sudo /usr/lib/pshell/pshell-usb --restore` on the device,
   room for Settings are offered, so a small screen may have fewer. **Text size** changes only the letters.
 - **Display > Resolution:** for monitors with more than one mode. A new one goes back by itself after 15 seconds unless
   you keep it. Each display remembers its own; *Automatic* is the one it prefers.
+- **Monitors:** a monitor plugged in beside the phone turns desktop mode on by itself and shows the same picture,
+  centered and without stretching it, in its preferred mode. Unplugging it returns to the phone layout unless Desktop
+  mode was already chosen.
 - **Display > Blur:** off by default below 2 GB of memory.
 - **Display > Font:** any font that is installed, for the shell and for GTK and Qt apps. *Automatic* takes Inter,
   Noto Sans or DejaVu Sans.

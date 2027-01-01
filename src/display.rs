@@ -139,9 +139,63 @@ pub fn identity(edid: &[u8]) -> Option<String> {
 	Some(id.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The biggest centered picture that fits a second screen without stretching it.
+#[cfg(any(target_os = "linux", test))]
+pub fn mirror_area((sw, sh): (i32, i32), (w, h): (i32, i32)) -> crate::draw::surface::Rect {
+	let (dw, dh) = if i64::from(sw) * i64::from(h) <= i64::from(w) * i64::from(sh) {
+		(
+			((i64::from(sw) * i64::from(h) / i64::from(sh)) as i32).max(1),
+			h,
+		)
+	} else {
+		(
+			w,
+			((i64::from(sh) * i64::from(w) / i64::from(sw)) as i32).max(1),
+		)
+	};
+	crate::draw::surface::Rect::new((w - dw) / 2, (h - dh) / 2, dw, dh)
+}
+
+/// Whether a monitor that came or went changes desktop mode, and whether it now owns that choice.
+/// `had` and `now`: whether a monitor is here; `on`: the setting; `mine`: the monitor turned it on.
+pub fn monitor_desktop(had: bool, now: bool, on: bool, mine: bool) -> (Option<bool>, bool) {
+	if now && !had && !on {
+		(Some(true), true)
+	} else if !now && had && mine {
+		(Some(false), false)
+	} else {
+		(None, mine)
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::draw::surface::Rect;
+
+	#[test]
+	fn the_mirror_keeps_the_whole_picture() {
+		let tv = (1920, 1080);
+		assert_eq!(mirror_area((1080, 2400), tv), Rect::new(717, 0, 486, 1080));
+		assert_eq!(mirror_area((2400, 1080), tv), Rect::new(0, 108, 1920, 864));
+		assert_eq!(mirror_area((1280, 720), tv), Rect::new(0, 0, 1920, 1080));
+	}
+
+	#[test]
+	fn a_monitor_turns_desktop_on_and_off() {
+		assert_eq!(
+			monitor_desktop(false, true, false, false),
+			(Some(true), true)
+		);
+		assert_eq!(
+			monitor_desktop(true, false, false, true),
+			(Some(false), false)
+		);
+		// Already chosen, or turned off while it stayed.
+		assert_eq!(monitor_desktop(false, true, true, false), (None, false));
+		assert_eq!(monitor_desktop(true, true, false, false), (None, false));
+		assert_eq!(monitor_desktop(true, false, true, false), (None, false));
+	}
 
 	fn listed(w: i32, h: i32, hz: u32) -> Listed {
 		Listed {

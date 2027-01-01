@@ -163,9 +163,10 @@ pShell is early. Before you put it on the only phone you have:
   `xdg-desktop-portal-gtk`, do.
 - **No screen sharing**, and no screenshots by other apps.
 - **No picture messages** (MMS), and no mobile data settings.
-- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one screen at a
-  time, and no picture under the pointer while something is dragged from one app to another. Apps that
-  don't know fractional scaling are drawn larger and made smaller, which is a little softer.
+- **Desktop mode is new** (Settings > Desktop and tablet, or `pshell --desktop`). It has one desktop at a time, and
+  a monitor plugged in beside the phone turns it on by itself and shows the same picture, fitted and centered. Apps
+  that don't know fractional scaling are drawn larger and made smaller, which is a little softer. There is no picture
+  under the pointer while something is dragged from one app to another.
 - **Five languages:** English, German, Spanish, French and Portuguese.
 - **Drawing on the graphics chip is new**, and has only been tried on an iPhone 5 and in virtual machines. If the screen stays black or
   looks wrong, add `PSHELL_GPU=0` to `/etc/environment`. Blur and text are still drawn by the
