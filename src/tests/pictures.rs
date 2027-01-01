@@ -28,6 +28,8 @@ fn made(p: &Path, days: u64) {
 /// The gallery, with these in the home folder. Each is a day older than the one before.
 fn gallery(names: &[&str]) -> Held {
 	let mut a = Held::at_home("gallery", "");
+	// Let the first look end, or it could still replace the one that finds the pictures.
+	a.wait();
 	for (n, name) in names.iter().enumerate() {
 		paint(&home(&a).join(name), 0x33_66_99, n as u64);
 	}
