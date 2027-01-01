@@ -4,7 +4,7 @@
 
 use crate::launcher::{Change, Leave, News, Note, Radio, System, Which};
 use crate::services::line::{Heard, Order};
-use crate::services::{blue, wifi};
+use crate::services::{blue, bus, wifi};
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -293,11 +293,11 @@ impl Device {
 		let phone = crate::services::modem::start(move |h| {
 			drop(tell.lock().map(|t| t.send(Report::Phone(h))))
 		});
-		let mine = out.clone();
+		let (mine, bus) = (out.clone(), bus::here());
 		// In a window, the buttons and notifications belong to the desktop around it.
 		std::thread::spawn(move || {
 			if !cfg!(feature = "nested")
-				&& let Err(e) = logind(mine)
+				&& let Err(e) = logind(mine, &bus)
 			{
 				eprintln!("no sleep or power button handling: {e}");
 			}
@@ -497,8 +497,8 @@ fn presses() -> u64 {
 	.sum()
 }
 
-fn logind(out: Out) -> zbus::Result<()> {
-	let b = zbus::blocking::Connection::system()?;
+fn logind(out: Out, bus: &bus::Bus) -> zbus::Result<()> {
+	let b = bus.connect()?;
 	let m = manager(&b)?;
 	// The shell decides what the button does. Held as long as this thread lives.
 	let _mine: zbus::zvariant::OwnedFd = m.call(
@@ -531,8 +531,10 @@ pub fn leave(what: Leave) {
 		Leave::Off => "PowerOff",
 		Leave::Lock | Leave::Out => return,
 	};
+	let bus = bus::here();
 	std::thread::spawn(move || {
-		let r = zbus::blocking::Connection::system()
+		let r = bus
+			.connect()
 			.and_then(|b| manager(&b)?.call::<_, _, ()>(name, &false));
 		if let Err(e) = r {
 			eprintln!("{name}: {e}");
@@ -683,6 +685,7 @@ mod tests {
 	fn with_services() {
 		use crate::services::finger::Verdict;
 		use std::io::BufRead;
+		bus::pretend::real();
 		let mut fakes = Command::new("python3")
 			.arg(std::env::var("FAKES").unwrap())
 			.stdin(Stdio::piped())
@@ -722,7 +725,7 @@ mod tests {
 				|| matches!(r, Report::Media(None))),
 			"pause"
 		);
-		assert!(crate::services::finger::count().is_some());
+		assert!(crate::services::finger::known(&bus::here()).is_some());
 		d.scan(true);
 		std::thread::sleep(Duration::from_millis(500));
 		writeln!(say, "no-match").unwrap();

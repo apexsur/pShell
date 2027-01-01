@@ -62,7 +62,8 @@ packaging need neither.
 | Desktop mode | `src/tests/desktop.rs` | the same, with a mouse |
 | How things move | `src/tests/moving.rs` | draws frame after frame |
 | The Wayland server and its protocols | `src/tests/wayland.rs` | `open(shell, name, colour)` gives an app with a window, connected to a shell without a screen |
-| A system service: modem, fingerprint reader, player | beside the service, its name beginning with `with_`, and `#[ignore]` | a pretend service from `tests/fakes.py`. `tools/dev test` starts it on a bus of its own |
+| A system service: Wi-Fi, Bluetooth, fingerprints | a file below the service, such as `src/services/wifi/joins.rs` | `bus::pretend::plug(...)` puts services on a bus that only this test has |
+| What needs a real bus: the modem, notifications | beside the service, its name beginning with `with_`, and `#[ignore]` | a pretend service from `tests/fakes.py`. `tools/dev test` starts it on a bus of its own |
 | Real hardware | beside the code, its name beginning with `on_a_`, and `#[ignore = "needs a camera"]` | run by hand: `cargo test on_a_camera -- --ignored` |
 | `tools/` | `tools/tests/` | Python's `unittest` |
 
@@ -93,6 +94,23 @@ assert!(a.says("Call Ana"));
 | `a.german()` | The same page in German. What people wrote has to be in it as it was |
 
 Try it with names that are also words of the interface, such as "Settings" and "Today", and with nothing at all.
+
+## System services
+
+Wi-Fi, Bluetooth, fingerprints, power and accounts reach the system through `src/services/bus.rs`; the others still
+connect by themselves. A test has nothing there, so it can't reach the real Wi-Fi by mistake. It can bring services of
+its own: a `struct` that answers as NetworkManager, BlueZ or fprintd does. What they share with the test shows what
+arrived, and lets it say what happens next:
+
+```rust
+let s = air(&[("Home", PSK, 90)], &[("Home", "old")]);
+assert_eq!(join(&net("Home"), "correct horse"), Ok(()));
+assert_eq!(kept(&s, "Home"), ["old", "correct horse"]);
+```
+
+Try what goes wrong there too: no service, no radio, two radios, no permission, and a service that stops halfway. The
+answers have to be those of the real one, so look them up in its documents or its source. A thread that belongs to the
+test takes the bus along: `let bus = bus::here();` before it starts.
 
 ## The Wayland server
 

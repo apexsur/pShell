@@ -64,11 +64,22 @@ impl Held {
 	}
 	/// The same, once this has put something into its folder.
 	pub fn with(id: &str, before: impl FnOnce(&Path)) -> Held {
+		let mut h = Held::closed(id, before);
+		h.open("");
+		h
+	}
+	/// One of the pages of Settings.
+	pub fn settings(page: &str, before: impl FnOnce(&Path)) -> Held {
+		let mut h = Held::closed("prefs", before);
+		h.open(page);
+		h
+	}
+	fn closed(id: &str, before: impl FnOnce(&Path)) -> Held {
 		let dir = folder(id);
 		before(&dir);
 		let (id, app) = make(id).unwrap();
 		let (send, done) = channel();
-		let mut h = Held {
+		Held {
 			app,
 			id,
 			cfg: Config::load(&dir.join("settings.json")),
@@ -84,9 +95,7 @@ impl Held {
 			wants: vec![],
 			focus: None,
 			dir,
-		};
-		h.open("");
-		h
+		}
 	}
 	/// The same with a home folder of its own, in which the usual folders have these names.
 	pub fn at_home(id: &str, dirs: &str) -> Held {

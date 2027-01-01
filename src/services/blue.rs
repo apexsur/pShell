@@ -189,9 +189,10 @@ pub use other::{forget, join, leave, rest};
 #[cfg(target_os = "linux")]
 mod linux {
 	use super::*;
+	use crate::services::bus;
 	use std::collections::HashMap;
 	use std::time::Duration;
-	use zbus::blocking::{Connection, Proxy, connection::Builder};
+	use zbus::blocking::{Connection, Proxy};
 	use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 	const BLUEZ: &str = "org.bluez";
@@ -202,11 +203,15 @@ mod linux {
 	/// BlueZ searches for as long as whoever asked for it is there: always the same connection.
 	static BUS: Mutex<Option<Connection>> = Mutex::new(None);
 	fn bus() -> zbus::Result<Connection> {
+		// Tests have a bus each, and run side by side.
+		if cfg!(test) {
+			return bus::connect();
+		}
 		let mut b = BUS.lock().unwrap_or_else(|e| e.into_inner());
 		if let Some(b) = &*b {
 			return Ok(b.clone());
 		}
-		let new = Connection::system()?;
+		let new = bus::connect()?;
 		*b = Some(new.clone());
 		Ok(new)
 	}
@@ -221,12 +226,13 @@ mod linux {
 	fn objects(b: &Connection) -> zbus::Result<Objects> {
 		at(b, "/", "org.freedesktop.DBus.ObjectManager")?.call("GetManagedObjects", &())
 	}
+	/// The radio to use: one that is on, when there are several.
 	fn adapter(all: &Objects) -> Option<(&OwnedObjectPath, &Part)> {
 		let mut found: Vec<_> = all
 			.iter()
 			.filter_map(|(p, i)| Some((p, i.get("org.bluez.Adapter1")?)))
 			.collect();
-		found.sort_by_key(|f| f.0.as_str());
+		found.sort_by_key(|(p, a)| (!yes(a, "Powered"), p.as_str()));
 		found.into_iter().next()
 	}
 	fn yes(p: &Part, k: &str) -> bool {
@@ -364,7 +370,7 @@ mod linux {
 		d.call::<_, _, ()>("Connect", &()).map_err(plain)
 	}
 	fn pair(path: &str) -> zbus::Result<()> {
-		let own = Builder::system()?.serve_at(AGENT, Agent)?.build()?;
+		let own = bus::here().builder()?.serve_at(AGENT, Agent)?.build()?;
 		let me = ObjectPath::try_from(AGENT)?;
 		at(&own, "/org/bluez", "org.bluez.AgentManager1")?
 			.call::<_, _, ()>("RegisterAgent", &(me, "KeyboardDisplay"))?;
@@ -380,17 +386,17 @@ mod linux {
 	}
 	pub fn forget(g: &Gadget) -> Result<(), String> {
 		let go = || -> zbus::Result<()> {
-			let b = bus()?;
-			let all = objects(&b)?;
-			let Some((a, _)) = adapter(&all) else {
-				return Ok(());
-			};
+			// The radio that knows it, which is not always the one in use.
+			let radio = g.path.rsplit_once('/').map_or("/", |p| p.0);
 			let d = ObjectPath::try_from(g.path.as_str())?;
-			at(&b, a.as_str(), "org.bluez.Adapter1")?.call("RemoveDevice", &(d,))
+			at(&bus()?, radio, "org.bluez.Adapter1")?.call("RemoveDevice", &(d,))
 		};
 		go().map_err(plain)
 	}
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod pairs;
 
 #[cfg(test)]
 mod tests {
@@ -480,6 +486,7 @@ mod tests {
 	#[test]
 	#[ignore = "needs a Bluetooth radio that is on"]
 	fn on_a_radio_devices_are_found() {
+		crate::services::bus::pretend::real();
 		let first = look(true).expect("no radio");
 		std::thread::sleep(std::time::Duration::from_secs(8));
 		let all = look(true).unwrap();

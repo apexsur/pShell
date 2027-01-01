@@ -18,10 +18,14 @@ pub struct Person {
 
 /// People's accounts: not system ones, and able to log in.
 pub fn everyone() -> Vec<Person> {
-	read(
-		&std::fs::read_to_string("/etc/passwd").unwrap_or_default(),
-		crate::users::lock::user().as_deref().unwrap_or(""),
-	)
+	let me = crate::users::lock::user();
+	read(&passwd(Path::new(PASSWD)), me.as_deref().unwrap_or(""))
+}
+const PASSWD: &str = "/etc/passwd";
+fn passwd(file: &Path) -> String {
+	// One letter that is broken must not hide everybody.
+	let all = std::fs::read(file).unwrap_or_default();
+	String::from_utf8_lossy(&all).into_owned()
 }
 fn read(passwd: &str, me: &str) -> Vec<Person> {
 	let one = |l: &str| {
@@ -33,11 +37,13 @@ fn read(passwd: &str, me: &str) -> Vec<Person> {
 		if !(1000..60000).contains(&uid) || shell.ends_with("nologin") || shell.ends_with("false") {
 			return None;
 		}
+		let mut rest = name.chars();
+		let first = rest.next()?;
 		let full = about
 			.split(',')
 			.next()
 			.filter(|f| !f.is_empty())
-			.map_or_else(|| name[..1].to_uppercase() + &name[1..], String::from);
+			.map_or_else(|| first.to_uppercase().chain(rest).collect(), String::from);
 		Some(Person {
 			name: name.into(),
 			full,
@@ -69,7 +75,7 @@ pub fn set_face(from: Option<&Path>) -> Result<(), String> {
 		},
 	}
 	#[cfg(all(target_os = "linux", not(test)))]
-	if let Ok(b) = zbus::blocking::Connection::system() {
+	if let Ok(b) = crate::services::bus::connect() {
 		// SAFETY: getuid takes nothing and can't fail.
 		let me = format!("/org/freedesktop/Accounts/User{}", unsafe {
 			libc::getuid()
@@ -252,8 +258,7 @@ pub fn add(mine: &str, name: &str, full: &str, password: &str) -> Result<(), Str
 			"Start the login name with a letter; use small letters, digits, - and _".into(),
 		);
 	}
-	if std::fs::read_to_string("/etc/passwd")
-		.unwrap_or_default()
+	if passwd(Path::new(PASSWD))
 		.lines()
 		.any(|l| l.split(':').next() == Some(name))
 	{
@@ -326,6 +331,31 @@ fn people_not_services() {
 		[("Bo", true), ("Ann Lee", false)]
 	);
 	assert_eq!(login("2 Zoë Müller"), "zoemuller");
+}
+
+/// Whatever is in there, the others can still log in.
+#[cfg(test)]
+#[test]
+fn a_strange_account_hides_nobody() {
+	let names = |s: &str| -> Vec<_> { read(s, "ann").into_iter().map(|p| p.full).collect() };
+	let ann = "ann:x:1000:1000:Ann Lee:/home/ann:/bin/bash\n";
+	assert_eq!(
+		names(&format!("{ann}half a line\n\n+::::::\n")),
+		["Ann Lee"]
+	);
+	let elise = "élise:x:1001:1001::/home/élise:/bin/sh\n";
+	assert_eq!(names(&format!("{ann}{elise}")), ["Ann Lee", "Élise"]);
+	assert_eq!(
+		names(&format!("{ann}:x:1001:1001::/:/bin/sh\n")),
+		["Ann Lee"]
+	);
+	// Written on an old system, where ü was a single byte.
+	let file = std::env::temp_dir().join(format!("pshell-passwd-{}", std::process::id()));
+	let bo = b"bo:x:1001:1001:Bo M\xfcller:/home/bo:/bin/sh\n";
+	std::fs::write(&file, [ann.as_bytes(), bo].concat()).unwrap();
+	let there = names(&passwd(&file));
+	std::fs::remove_file(&file).unwrap();
+	assert_eq!(there, ["Ann Lee", "Bo M\u{fffd}ller"]);
 }
 
 /// With a stand-in for doas, which asks on its terminal as the real one does.
